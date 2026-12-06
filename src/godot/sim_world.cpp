@@ -83,6 +83,8 @@ void SimWorld::_bind_methods() {
         { "CMD_ADD_DATE", cmd::CMD_ADD_DATE },
         { "CMD_SET_DATE", cmd::CMD_SET_DATE },
         { "CMD_SET_LOCATION_OWNER", cmd::CMD_SET_LOCATION_OWNER },
+        { "CMD_CONCEDE_FACTION", cmd::CMD_CONCEDE_FACTION },
+        { "CMD_INJECT_GRIEVANCE", cmd::CMD_INJECT_GRIEVANCE },
     };
     for (const auto& [name, type] : commands) {
         ClassDB::bind_integer_constant(get_class_static(), "CommandType", name, type);
@@ -116,6 +118,17 @@ void SimWorld::_bind_methods() {
     ClassDB::bind_integer_constant(get_class_static(), "CrisisType", "CRISIS_CIVIL_WAR", rc::CRISIS_CIVIL_WAR);
     ClassDB::bind_integer_constant(get_class_static(), "CrisisType", "CRISIS_COUP", rc::CRISIS_COUP);
     static_assert(rc::CRISIS_COUNT == 3, "bind every crisis type");
+
+    // Faction enums
+    ClassDB::bind_integer_constant(get_class_static(), "FactionAim", "AIM_EXPAND_ELITE_POSITIONS", rc::AIM_EXPAND_ELITE_POSITIONS);
+    ClassDB::bind_integer_constant(get_class_static(), "FactionAim", "AIM_LAND_REFORM", rc::AIM_LAND_REFORM);
+    ClassDB::bind_integer_constant(get_class_static(), "FactionAim", "AIM_CHANGE_REGIME", rc::AIM_CHANGE_REGIME);
+    static_assert(rc::FACTION_AIM_COUNT == 3, "bind every faction aim");
+    ClassDB::bind_integer_constant(get_class_static(), "FactionActivity", "ACTIVITY_NONE", rc::ACTIVITY_NONE);
+    ClassDB::bind_integer_constant(get_class_static(), "FactionActivity", "ACTIVITY_ADVOCACY", rc::ACTIVITY_ADVOCACY);
+    ClassDB::bind_integer_constant(get_class_static(), "FactionActivity", "ACTIVITY_PROTEST", rc::ACTIVITY_PROTEST);
+    ClassDB::bind_integer_constant(get_class_static(), "FactionActivity", "ACTIVITY_VIOLENCE", rc::ACTIVITY_VIOLENCE);
+    ClassDB::bind_integer_constant(get_class_static(), "FactionActivity", "ACTIVITY_REBELLION", rc::ACTIVITY_REBELLION);
 
     // Method Binds
     ClassDB::bind_method( D_METHOD("build_from_image", "image", "location_data", "strait_data"), &SimWorld::build_from_image);
@@ -492,6 +505,9 @@ Dictionary SimWorld::get_location_summary(int location_id) const {
     d["commoner_satisfaction"] = s.commoner_satisfaction.to_double();
     d["elite_satisfaction"]   = s.elite_satisfaction.to_double();
     d["effective_radicalism"] = s.effective_radicalism.to_double();
+    d["local_violence"]       = s.local_violence.to_double();
+    d["commoner_exhaustion"]  = s.commoner_exhaustion.to_double();
+    d["elite_exhaustion"]     = s.elite_exhaustion.to_double();
     d["security"]             = s.security.to_double();
     d["control"]              = s.control.to_double();
     d["owner_country"]        = s.owner_country;
@@ -519,9 +535,26 @@ Dictionary SimWorld::country_summary_to_dictionary(int country_id, const rota::q
     d["radicalism"]           = s.radicalism.to_double();
     d["effective_radicalism"] = s.effective_radicalism.to_double();
     d["legitimacy"]           = s.legitimacy.to_double();
+    d["resilience"]           = s.resilience.to_double();
+    d["exhaustion"]           = s.exhaustion.to_double();
     d["treasury"]             = s.treasury.to_double();
-    d["war_weariness"]        = s.war_weariness.to_double();
+    d["patronage_boost"]      = s.patronage_boost.to_double();
+    d["land_reform_level"]    = s.land_reform_level.to_double();
     d["active_crises"]        = (int64_t)s.active_crises;
+    Array factions;
+    for (const auto& f : s.factions) {
+        Dictionary fd;
+        fd["aim"]                 = (int64_t)f.aim;
+        fd["active"]              = f.active != 0;
+        fd["activity"]            = (int64_t)f.activity;
+        fd["in_rebellion"]        = f.in_rebellion != 0;
+        fd["commoner_support"]    = f.commoner_support.to_double();
+        fd["elite_support"]       = f.elite_support.to_double();
+        fd["radicalism"]          = f.radicalism.to_double();
+        fd["political_influence"] = f.political_influence.to_double();
+        factions.push_back(fd);
+    }
+    d["factions"]             = factions;
     return d;
 }
 

@@ -35,6 +35,9 @@ LocationSummary build_location_summary(const rota::core::World& world, rota::map
     s.commoner_satisfaction = cyc.commoner_satisfaction[loc];
     s.elite_satisfaction = cyc.elite_satisfaction[loc];
     s.effective_radicalism = cyc.effective_radicalism[loc];
+    s.local_violence     = cyc.local_violence[loc];
+    s.commoner_exhaustion = world.factions.commoner_exhaustion[loc];
+    s.elite_exhaustion   = world.factions.elite_exhaustion[loc];
     s.security           = cyc.security[loc];
     s.control            = control[loc];
     s.owner_country      = world.countries.is_valid(owner) ? static_cast<std::int32_t>(owner) : -1;

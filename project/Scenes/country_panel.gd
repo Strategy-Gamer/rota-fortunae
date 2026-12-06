@@ -15,6 +15,18 @@ const CRISIS_NAMES := {
 	SimWorld.CRISIS_CIVIL_WAR: "Civil war",
 	SimWorld.CRISIS_COUP: "Coup",
 }
+const AIM_NAMES := {
+	SimWorld.AIM_EXPAND_ELITE_POSITIONS: "Expand Elite Positions",
+	SimWorld.AIM_LAND_REFORM: "Land Reform",
+	SimWorld.AIM_CHANGE_REGIME: "Change Regime",
+}
+const ACTIVITY_NAMES := {
+	SimWorld.ACTIVITY_NONE: "None",
+	SimWorld.ACTIVITY_ADVOCACY: "Advocacy",
+	SimWorld.ACTIVITY_PROTEST: "Protest",
+	SimWorld.ACTIVITY_VIOLENCE: "Violence",
+	SimWorld.ACTIVITY_REBELLION: "Rebellion",
+}
 
 @export var history: CycleHistory
 
@@ -105,14 +117,27 @@ func _refresh() -> void:
 	for bit in CRISIS_NAMES:
 		if s.active_crises & (1 << bit):
 			crises.append(CRISIS_NAMES[bit])
-	_stats.text = "\n".join([
+	var fac_lines: PackedStringArray = []
+	for f in s.factions:
+		if f.active:
+			fac_lines.append("  %s [%s]: E %.0f%% C %.0f%% | Rad %.2f" % [
+				AIM_NAMES.get(f.aim, str(f.aim)),
+				ACTIVITY_NAMES.get(f.activity, str(f.activity)),
+				f.elite_support * 100.0,
+				f.commoner_support * 100.0,
+				f.radicalism,
+			])
+	var lines: PackedStringArray = [
 		"Locations: %d    Population: %s" % [s.location_count, _group(s.population)],
 		"Elites: %s    Wealth per head: %.3f" % [_group(s.elites), s.wealth_per_capita],
-		"Treasury: %s    War-weariness: %.2f" % [_group(int(s.treasury)), s.war_weariness],
-		"Elite satisfaction: %.2f    Radicalism stock: %.2f" % [s.elite_satisfaction, s.radicalism],
-		"Crises: %s" % (", ".join(crises) if not crises.is_empty() else "none"),
-		"Rebels hold: %d locations" % s.occupied,
-	])
+		"Treasury: %s    Resilience: %.2f    Exhaustion: %.2f" % [_group(int(s.treasury)), s.resilience, s.exhaustion],
+		"Elite satisfaction: %.2f    Structural turmoil: %.2f" % [s.elite_satisfaction, s.radicalism],
+		"Policies: patronage %.2f    land reform %.2f" % [s.patronage_boost, s.land_reform_level],
+		"Crises: %s    Rebels hold: %d" % [", ".join(crises) if not crises.is_empty() else "none", s.occupied],
+		"Factions:" if not fac_lines.is_empty() else "Factions: none",
+	]
+	lines.append_array(fac_lines)
+	_stats.text = "\n".join(lines)
 	_plot()
 
 func _plot() -> void:
