@@ -214,6 +214,8 @@ void fragment() {
 		n = vec3(0.0, 1.0, 0.0);
 	} else {
 		vec3 natural = natural_ground(T, ai, wet, p);
+		// red tropical earth wherever it isn't desert
+		float laterite = smoothstep(19.0, 24.0, T) * smoothstep(0.35, 0.8, ai);
 		// bare rock on steep or rocky ground, and above the treeline
 		vec3 rock_col = mix(vec3(0.55, 0.52, 0.48), vec3(0.66, 0.62, 0.56), vnoise(p / (14.0 * rf_level_scale), 41u));
 		rock_col = mix(rock_col, vec3(0.45, 0.42, 0.40), smoothstep(0.9, 1.6, slope));
@@ -224,6 +226,7 @@ void fragment() {
 		float canopy_far = smoothstep(1.0, 3.0, rf_symbol_level);
 		vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), vnoise(p / (6.0 * rf_level_scale), 51u));
 		floor_col = mix(floor_col, mix(vec3(0.30, 0.42, 0.22), vec3(0.17, 0.30, 0.16), step(0.5, vnoise(p / (3.0 * px), 52u))), canopy_far * 0.5);
+		floor_col = mix(floor_col, floor_col * vec3(1.05, 1.22, 0.85), laterite);
 		if (A.g > edge_noise * 0.85 + 0.08) col = mix(col, floor_col, 0.85);
 
 		// grazing
@@ -253,14 +256,14 @@ void fragment() {
 				float border = max(px * 0.9, 1.0) * rf_level_scale * 0.7;
 				bool baulk = abs(P.v) > P.wid * 0.5 - border || abs(P.u) > P.len * 0.5 - border;
 				if (baulk && px * 8.0 < P.wid) fc = mix(fc, vec3(0.46, 0.52, 0.30), 0.55);
-				if (P.edge < max(LANE_HALF_WIDTH * fscale, px * 0.6)) fc = vec3(0.61, 0.57, 0.41);
+				if (P.edge < max(LANE_HALF_WIDTH * fscale, px * 0.6)) fc = mix(vec3(0.61, 0.57, 0.41), vec3(0.66, 0.40, 0.26), laterite);
 				col = fc;
 			}
 		}
 
 		// built-up ground
 		// only dense built-up land keeps its ground at coarse levels, where small places lose their symbols
-		if (A.b > edge_noise * 0.7 + 0.15 + 0.08 * max(0.0, rf_symbol_level - 1.0)) col = mix(vec3(0.63, 0.58, 0.50), vec3(0.55, 0.52, 0.48), step(0.6, vnoise(p / (4.0 * rf_level_scale), 71u)));
+		if (A.b > edge_noise * 0.7 + 0.15 + 0.08 * max(0.0, rf_symbol_level - 1.0)) col = mix(mix(vec3(0.63, 0.58, 0.50), vec3(0.55, 0.52, 0.48), step(0.6, vnoise(p / (4.0 * rf_level_scale), 71u))), vec3(0.64, 0.42, 0.30), laterite * 0.8);
 
 		// beaches where low ground meets the sea
 		// beaches: a strip above the sea's edge, as wide as the shore is gentle

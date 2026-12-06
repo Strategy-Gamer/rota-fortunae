@@ -56,7 +56,9 @@ void push_instance(std::vector<float>& buf, float x, float y, float z, float yaw
     buf.insert(buf.end(), v, v + PhysicalWorld::INSTANCE_FLOATS);
 }
 
-const int SPECIES_COLOUR[SP_COUNT] = { 0x4d7a2c, 0x2d5236, 0x3f6634, 0x2b4a2e, 0x7c8c5a, 0x5d8a38, 0x6a7a3c, 0x5c8a38, 0x2c6428, 0x7a8838, 0x5a8a58 };
+const int SPECIES_COLOUR[SP_COUNT] = { 0x4d7a2c, 0x2d5236, 0x3f6634, 0x2b4a2e, 0x7c8c5a, 0x5d8a38, 0x6a7a3c, 0x5c8a38, 0x3f8c2a, 0x7a8838, 0x5a8a58 };
+const int BLOOM_COLOUR[3] = { 0xd9b83a, 0xc4527a, 0xd8742e }; // flowering crowns that break up a rainforest canopy
+constexpr float JUNGLE_BLOOM = 0.04f;
 
 int building_importance(int kind) {
     switch (kind) {
@@ -602,7 +604,8 @@ std::vector<std::vector<float>> PhysicalWorld::build_chunk(int level, int cx, in
                 if (level == 0 && occupied(px, pz, size * 0.3f)) continue;
                 const float py = terrain_.height_at(px, pz);
                 const float sy = size * (0.85f + 0.35f * unit(rehash(h, 5)));
-                Rgb col = jitter(hex(SPECIES_COLOUR[species]), rehash(h, 6), 0.16f);
+                Rgb col = jitter(hex(SPECIES_COLOUR[species]), rehash(h, 6), species == SP_JUNGLE ? 0.3f : 0.16f);
+                if (species == SP_JUNGLE && unit(rehash(h, 10)) < JUNGLE_BLOOM) col = hex(BLOOM_COLOUR[rehash(h, 11) % 3U]);
                 // drier and higher ground greys the foliage a little
                 const float dry = 1.f - smoothstep(0.3f, 1.f, AI);
                 col = { lerp(col.r, col.r * 1.08f + 0.04f, dry), lerp(col.g, col.g * 1.02f, dry), lerp(col.b, col.b * 0.9f, dry) };
