@@ -430,11 +430,16 @@ conditions start to improve.
   `Rebellion`). Only `Violence`/`Rebellion` damages local security and causes elite attrition;
   `Advocacy` and `Protest` exert political pressure and modest fiscal friction without hurting
   security.
-- **Population-level conflict exhaustion drives intermittent waves** without healing satisfaction.
-  Exhaustion builds locally from active political violence and war fighting (not protest), survives
-  faction turnover and ownership change, and decays in calm. It raises the bar to re-ignite
-  violence (creating father-son lulls where security recovers) while keeping structural turmoil
-  (`country_state.radicalism`) intact so births remain suppressed and excess elites still clear.
+- **Population-level conflict exhaustion drives 30–40 year sawtooth waves** without healing
+  satisfaction. Exhaustion builds locally from active political violence and war fighting (not
+  protest) without suppressing radicalism until crossing a trauma threshold (`EXHAUST_ON`), which
+  flips a per-location hysteresis switch ON. While active, the switch strongly suppresses target
+  radicalism—driving violence to zero and letting security recover for ~22–25 years—until
+  exhaustion decays below `EXHAUST_OFF`, allowing a new wave to erupt if structural pressures
+  remain unresolved. Both the exhaustion stock and switch survive faction turnover and ownership
+  change. Meanwhile, the state's policing bill (`army_cost`) still pays for underlying mobilization
+  potential (`max(effective_radicalism, structural radicalism)`), so a deep calm trough does not
+  let a fractured state refill its treasury and buy off excess elites prematurely.
 - **Concessions must not hide structural overproduction.** Autonomous concessions (`Expand Elite
   Positions`, `Land Reform`, `Change Regime`) create real fiscal and distributional trade-offs, but
   patronage boost only increases absorption of *excess* elites out of available treasury and cannot

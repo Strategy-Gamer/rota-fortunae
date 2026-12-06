@@ -67,6 +67,9 @@ struct FactionStore {
     // Population-level conflict exhaustion: survives faction dissolution and regime change.
     std::vector<Fixed64> commoner_exhaustion;
     std::vector<Fixed64> elite_exhaustion;
+    // Hysteresis switches (0/1): activate suppression once exhaustion crosses EXHAUST_ON until it decays below EXHAUST_OFF.
+    std::vector<std::uint8_t> commoner_exhausted;
+    std::vector<std::uint8_t> elite_exhausted;
 
     void initialize_locations(std::uint32_t location_count);
     void reset_country(CountryID id);

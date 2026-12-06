@@ -65,14 +65,15 @@ const Fixed64 LOC_ELITE_WEIGHT = milli(800);       // local elite share's weight
 const Fixed64 LOC_COMMONER_WEIGHT = milli(350);    // local commoner share's weight
 const Fixed64 VIOLENCE_SUPPRESS_SCALE = milli(850);
 
-// Population-level conflict exhaustion (father-son wave memory)
-const Fixed64 EXHAUST_VIOLENCE_GAIN = milli(260);    // per unit of local violence per year
-const Fixed64 EXHAUST_ELITE_MULT = milli(1150);      // elites bear political violence attrition directly
-const Fixed64 EXHAUST_DECAY = milli(28);             // generational forgetting (~18-25y in calm)
-const Fixed64 EXHAUST_SUPPRESSION = milli(360);      // exhaustion eases radicalism without erasing political crisis
-const Fixed64 EXHAUST_VIOLENCE_AVERSION = milli(620); // exhaustion raises the bar to ignite renewed political violence
-const Fixed64 VIOLENCE_CONTINUATION = milli(160);    // ongoing violence persists slightly past the ignition bar before burning out
-const Fixed64 EXHAUST_POSTWAR_PULSE = milli(350);    // immediate exhaustion when a civil war ends
+// Population-level conflict exhaustion (SRI-inspired hysteresis switch for 30-40y sawtooth waves)
+const Fixed64 EXHAUST_ON = milli(800);               // exhaustion level where conflict trauma activates suppression
+const Fixed64 EXHAUST_OFF = milli(120);              // exhaustion level where trauma clears and a new wave can form
+const Fixed64 EXHAUST_VIOLENCE_GAIN = milli(135);    // buildup per unit of local violence per year (~10-14y wave)
+const Fixed64 EXHAUST_ELITE_MULT = milli(1100);      // elites bear political violence attrition directly
+const Fixed64 EXHAUST_DECAY = milli(30);             // generational forgetting (~22-24y deep calm trough)
+const Fixed64 EXHAUST_SUPPRESSION = milli(880);      // strong target radicalism suppression while switch is active
+const Fixed64 EXHAUST_SWITCH_FLOOR = milli(720);     // minimum active suppression weight while switch stays ON
+const Fixed64 EXHAUST_POSTWAR_PULSE = milli(550);    // civil war ending pushes society into generational exhaustion
 const Fixed64 EXHAUST_COUP_PULSE = milli(220);
 
 // Political strength, concessions & rebellions
@@ -167,6 +168,8 @@ void FactionStore::initialize_locations(std::uint32_t location_count) {
     elite_support.assign(location_count, {});
     commoner_exhaustion.assign(location_count, ZERO);
     elite_exhaustion.assign(location_count, ZERO);
+    commoner_exhausted.assign(location_count, 0);
+    elite_exhausted.assign(location_count, 0);
 }
 
 void FactionStore::reset_country(CountryID id) {
@@ -189,6 +192,8 @@ void FactionStore::clear() {
     elite_support.clear();
     commoner_exhaustion.clear();
     elite_exhaustion.clear();
+    commoner_exhausted.clear();
+    elite_exhausted.clear();
 }
 
 void FactionStore::feed_hash(rota::core::Hasher& h) const {
@@ -213,6 +218,8 @@ void FactionStore::feed_hash(rota::core::Hasher& h) const {
         }
         h.feed(commoner_exhaustion[i].raw_value());
         h.feed(elite_exhaustion[i].raw_value());
+        h.feed(commoner_exhausted[i]);
+        h.feed(elite_exhausted[i]);
     }
 }
 
@@ -264,6 +271,8 @@ void add_war_exhaustion(rota::core::World& w, LocationID loc, Fixed64 commoner_a
     if (loc >= w.factions.commoner_exhaustion.size()) return;
     w.factions.commoner_exhaustion[loc] = clamp01(w.factions.commoner_exhaustion[loc] + commoner_add);
     w.factions.elite_exhaustion[loc] = clamp01(w.factions.elite_exhaustion[loc] + elite_add);
+    if (w.factions.commoner_exhaustion[loc] >= EXHAUST_ON) w.factions.commoner_exhausted[loc] = 1;
+    if (w.factions.elite_exhaustion[loc] >= EXHAUST_ON) w.factions.elite_exhausted[loc] = 1;
 }
 
 void apply_civil_war_aftermath(rota::core::World& w, CountryID c, bool rebel_won, bool gov_won) {
@@ -420,6 +429,13 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
         normalize_shares(c_sup);
         normalize_shares(e_sup);
 
+        const Fixed64 active_c_exh = fs.commoner_exhausted[loc]
+            ? EXHAUST_SWITCH_FLOOR + (ONE - EXHAUST_SWITCH_FLOOR) * fs.commoner_exhaustion[loc]
+            : ZERO;
+        const Fixed64 active_e_exh = fs.elite_exhausted[loc]
+            ? EXHAUST_SWITCH_FLOOR + (ONE - EXHAUST_SWITCH_FLOOR) * fs.elite_exhaustion[loc]
+            : ZERO;
+
         const bool is_cap = w.countries.capital[c] == loc;
         for (std::uint8_t a = 0; a < FACTION_AIM_COUNT; a++) {
             const Fixed64 cs = c_sup[a] * workers;
@@ -429,8 +445,8 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
             g.elite_supporters += es;
             g.commoner_discontent += cs * c_dis;
             g.elite_discontent += es * e_dis;
-            g.commoner_exhaustion += cs * fs.commoner_exhaustion[loc];
-            g.elite_exhaustion += es * fs.elite_exhaustion[loc];
+            g.commoner_exhaustion += cs * active_c_exh;
+            g.elite_exhaustion += es * active_e_exh;
             if (is_cap) g.capital_elite_share = e_sup[a];
         }
     }
@@ -525,15 +541,9 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
             f.radicalism = clamp01(f.radicalism + rate * (rad_target - f.radicalism));
             f.grievance = std::max(ZERO, f.grievance - FACTION_GRIEVANCE_DECAY);
 
-            const Fixed64 vio_start = std::min(ONE, VIOLENCE_ON + EXHAUST_VIOLENCE_AVERSION * fac_exh);
-            const Fixed64 vio_keep = std::max(VIOLENCE_ON, vio_start - VIOLENCE_CONTINUATION);
-            const bool violent_now = (f.activity >= ACTIVITY_VIOLENCE)
-                ? (f.radicalism >= vio_keep)
-                : (f.radicalism >= vio_start);
-
             if (f.in_rebellion && at_war) {
                 f.activity = ACTIVITY_REBELLION;
-            } else if (violent_now && VIOLENCE_ON < milli(990)) {
+            } else if (f.radicalism >= VIOLENCE_ON && VIOLENCE_ON < milli(990)) {
                 f.activity = ACTIVITY_VIOLENCE;
             } else if (f.radicalism >= PROTEST_ON) {
                 f.activity = ACTIVITY_PROTEST;
@@ -737,11 +747,21 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
         cyc.effective_radicalism[loc] = clamp01(std::min(ONE, raw_rad) - suppress);
         cyc.local_violence[loc] = clamp01(std::min(ONE, raw_vio) - suppress * VIOLENCE_SUPPRESS_SCALE);
 
-        // Exhaustion decays in calm (no active violence) and grows from active political violence
+        // Exhaustion builds during active violence until crossing EXHAUST_ON (activating the switch),
+        // then decays in calm until falling below EXHAUST_OFF (ending the generational lull).
         const Fixed64 vio = cyc.local_violence[loc];
-        const Fixed64 decay = vio <= ZERO ? EXHAUST_DECAY : ZERO;
-        fs.commoner_exhaustion[loc] = clamp01(fs.commoner_exhaustion[loc] - decay + EXHAUST_VIOLENCE_GAIN * vio);
-        fs.elite_exhaustion[loc] = clamp01(fs.elite_exhaustion[loc] - decay + EXHAUST_VIOLENCE_GAIN * EXHAUST_ELITE_MULT * vio);
+        const auto step_exhaustion = [&](Fixed64& exh, std::uint8_t& active, Fixed64 gain) {
+            if (active) {
+                exh = clamp01(exh - EXHAUST_DECAY + gain * vio);
+                if (exh <= EXHAUST_OFF) active = 0;
+            } else {
+                const Fixed64 decay = vio <= ZERO ? EXHAUST_DECAY : ZERO;
+                exh = clamp01(exh - decay + gain * vio);
+                if (exh >= EXHAUST_ON) active = 1;
+            }
+        };
+        step_exhaustion(fs.commoner_exhaustion[loc], fs.commoner_exhausted[loc], EXHAUST_VIOLENCE_GAIN);
+        step_exhaustion(fs.elite_exhaustion[loc], fs.elite_exhausted[loc], EXHAUST_VIOLENCE_GAIN * EXHAUST_ELITE_MULT);
 
         const std::int64_t workers = std::max<std::int64_t>(eco.commoners[loc], 1);
         out.effective_radicalism_sum[c] += cyc.effective_radicalism[loc] * workers;

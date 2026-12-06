@@ -371,35 +371,55 @@ static void test_exhaustion_waves_and_persistence() {
         w.location_secular_cycle.elite_satisfaction[loc] = milli(50);
     }
 
-    // Run until violence builds exhaustion, then confirm exhaustion suppresses radicalism while satisfaction stays low
-    bool saw_high_vio = false;
-    bool saw_exh_suppression = false;
-    for (int y = 0; y < 35; y++) {
-        // Hold satisfaction low & legitimacy low to simulate unresolved structural crisis
+    // Run across two full sawtooth cycles under unresolved structural crisis
+    bool saw_wave1 = false;
+    bool saw_switch_on = false;
+    int max_calm_run = 0;
+    int cur_calm_run = 0;
+    bool saw_wave2 = false;
+    Fixed64 min_trough_re(1);
+    for (int y = 0; y < 65; y++) {
         for (std::uint32_t loc = 0; loc < 6; loc++) {
             w.location_secular_cycle.commoner_satisfaction[loc] = milli(150);
             w.location_secular_cycle.elite_satisfaction[loc] = milli(50);
         }
         w.country_state.legitimacy[c] = milli(100);
-        w.country_state.rebellion_cooldown[c] = 10; // isolate violence->exhaustion wave without civil war
+        w.country_state.rebellion_cooldown[c] = 10; // isolate violence->exhaustion sawtooth without civil war
 
         std::vector<Fixed64> wage(6, milli(350));
         std::vector<Fixed64> ctrl = rc::compute_control(w);
         rc::FactionYearInput fin{ wage, ctrl, {6}, {6 * 95'000}, {6 * 7'500}, {Fixed64()}, {milli(2500)}, {milli(350)}, {Fixed64()}, {milli(50)}, {Fixed64()} };
         const auto out = rc::run_factions(w, fin);
         const Fixed64 vio = out.violence_sum[c] / (6 * 95'000);
-        const Fixed64 exh = out.exhaustion_sum[c] / (6 * 95'000);
-        if (vio > milli(200)) saw_high_vio = true;
-        if (saw_high_vio && exh > milli(400) && vio < milli(100)) saw_exh_suppression = true;
+        const Fixed64 re = out.effective_radicalism_sum[c] / (6 * 95'000);
+        if (!saw_wave1 && vio > milli(450)) saw_wave1 = true;
+        if (saw_wave1 && w.factions.commoner_exhausted[0]) saw_switch_on = true;
+        if (saw_switch_on && !saw_wave2) {
+            if (vio == Fixed64()) {
+                cur_calm_run++;
+                if (cur_calm_run > max_calm_run) max_calm_run = cur_calm_run;
+                if (re < min_trough_re) min_trough_re = re;
+            } else if (max_calm_run >= 10 && vio > milli(400)) {
+                saw_wave2 = true;
+            } else {
+                cur_calm_run = 0;
+            }
+        }
     }
-    expect("exhaustion: violence builds then exhaustion calms it", saw_high_vio && saw_exh_suppression);
+    expect("exhaustion: wave 1 erupts strongly (vio > 0.45)", saw_wave1);
+    expect("exhaustion: switch activates after sustained violence", saw_switch_on);
+    expect("exhaustion: deep calm trough (>=15y vio=0, Re<0.25)", max_calm_run >= 15 && min_trough_re < milli(250));
+    expect("exhaustion: wave 2 re-erupts after trauma clears", saw_wave2);
 
-    // Exhaustion persists even if faction dissolves or location changes owner
+    // Exhaustion and switch state persist even if faction dissolves or location changes owner
+    w.factions.commoner_exhaustion[4] = milli(820);
+    w.factions.commoner_exhausted[4] = 1;
     const Fixed64 exh_before = w.factions.commoner_exhaustion[4];
     w.factions.country_factions[c][rc::AIM_EXPAND_ELITE_POSITIONS].active = 0;
     rc::CountryID c2 = rc::create_country(w, "Successor", 0x33AA33, w.calendar.get_year());
     rc::set_location_owner(w, 4, c2);
-    expect("exhaustion: persists across faction/owner change", w.factions.commoner_exhaustion[4] == exh_before && exh_before > milli(100));
+    expect("exhaustion: persists across faction/owner change",
+        w.factions.commoner_exhaustion[4] == exh_before && w.factions.commoner_exhausted[4] == 1);
 }
 
 // 12. Coalition & territorial selection: loyal stronghold resists, low-Control uninvolved stays loyal, no border permanence

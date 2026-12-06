@@ -272,7 +272,9 @@ void population_and_economy(const Pass& p) {
         cy.income += wealth;
         cy.collected += wealth * (ONE - last_radicalism * COLLECTION_RADICALISM) * p.control[loc];
         cy.radicalism_burden += last_radicalism * workers;
-        cy.reached_radicalism += last_radicalism * p.control[loc] * workers;
+        // the state pays to hold down mobilization potential even during exhaustion lulls
+        const Fixed64 policing_need = std::max(last_radicalism, state.radicalism[c]);
+        cy.reached_radicalism += policing_need * p.control[loc] * workers;
         cy.wage_sum += w * workers;
         cy.immiseration_sum += immiseration * workers;
         cy.security_sum += security * workers;

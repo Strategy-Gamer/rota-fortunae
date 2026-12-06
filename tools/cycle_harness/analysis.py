@@ -72,13 +72,32 @@ def fractures(lives):
                     after25 = spell[24] if len(spell) >= 25 else None
                     waves = 0
                     in_wave = False
-                    for r in spell:
+                    wave_starts = []
+                    wave_lens = []
+                    calm_lens = []
+                    cur_len = 0
+                    for idx, r in enumerate(spell):
                         violent = r.get('violence', 0.0) >= 0.05 or r['civil_war'] > 0
-                        if violent and not in_wave:
-                            waves += 1
-                            in_wave = True
-                        elif not violent and in_wave:
-                            in_wave = False
+                        if violent:
+                            if not in_wave:
+                                if waves > 0 and cur_len > 0:
+                                    calm_lens.append(cur_len)
+                                waves += 1
+                                wave_starts.append(idx)
+                                in_wave = True
+                                cur_len = 1
+                            else:
+                                cur_len += 1
+                        else:
+                            if in_wave:
+                                wave_lens.append(cur_len)
+                                in_wave = False
+                                cur_len = 1
+                            elif waves > 0:
+                                cur_len += 1
+                    if in_wave and cur_len > 0:
+                        wave_lens.append(cur_len)
+                    wave_periods = [b - a for a, b in zip(wave_starts, wave_starts[1:])]
                     out.append({
                         'years': j - i,
                         'commoners': spell[-1]['commoners'] / before['commoners'],
@@ -88,6 +107,11 @@ def fractures(lives):
                         'wars': sum(r['civil_war_new'] for r in spell),
                         'coups': sum(r['coup_new'] for r in spell),
                         'waves': waves,
+                        'wave_periods': wave_periods,
+                        'wave_lens': wave_lens,
+                        'calm_lens': calm_lens,
+                        'peak_vio': max(r.get('violence', 0.0) for r in spell),
+                        'min_re_after_first': min((r['effective_radicalism'] for r in spell[wave_starts[0]:]), default=0.0) if wave_starts else 0.0,
                         'starts': Counter({c: sum(r[c + '_new'] for r in spell) for c in CRISES}),
                     })
                 i = j
@@ -175,7 +199,11 @@ def report(lives, name):
     lines.append(f'  fracture elites end/start {quantiles([f["elites"] for f in fr])}')
     if fr and 'waves' in fr[0]:
         wc = Counter(min(f['waves'], 4) for f in fr)
+        periods = [p for f in fr for p in f.get('wave_periods', [])]
+        wlens = [x for f in fr for x in f.get('wave_lens', [])]
+        clens = [x for f in fr for x in f.get('calm_lens', [])]
         lines.append(f'  violence waves/fracture 0:{wc[0]} 1:{wc[1]} 2:{wc[2]} 3:{wc[3]} 4+:{wc[4]}  coups total {sum(f["coups"] for f in fr)}')
+        lines.append(f'  wave period {quantiles(periods)}y  active {quantiles(wlens)}y  calm {quantiles(clens)}y  peak vio {median([f["peak_vio"] for f in fr])}  trough Re {median([f["min_re_after_first"] for f in fr])}')
     lines.append('')
 
     sums = flows_by_phase(lives)
