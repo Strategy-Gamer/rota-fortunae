@@ -59,6 +59,22 @@ static func lonlat_to_world(meta: Dictionary, lon: float, lat: float) -> Vector2
 	var h: float = meta.height * meta.metres_per_sample
 	return Vector2((lon - meta.lon[0]) / (meta.lon[1] - meta.lon[0]) * w, (meta.lat[1] - lat) / (meta.lat[1] - meta.lat[0]) * h)
 
+## Named views as [x, z, metres per pixel] in world metres: a region's own (lon/lat in region.json),
+## or fractions of the map for the procedural continent. An mpp of 0 means "fit the whole map".
+static func views(world: PhysicalWorld, meta: Dictionary) -> Dictionary:
+	var w := world.width_m()
+	var h := world.depth_m()
+	var out := {"overview": [w * 0.5, h * 0.5, 0.0]}
+	if meta.get("procedural", false):
+		for v in [["coast", 0.3, 0.5, 6.0], ["country", 0.5, 0.5, 3.0], ["close", 0.5, 0.5, 1.0], ["region", 0.5, 0.5, 24.0]]:
+			out[v[0]] = [w * v[1], h * v[2], v[3]]
+	else:
+		var named: Dictionary = meta.get("views", {})
+		for name in named:
+			var p := lonlat_to_world(meta, named[name][0], named[name][1])
+			out[name] = [p.x, p.y, named[name][2]]
+	return out
+
 static func load_procedural(world: PhysicalWorld, seed: int, climate: String) -> Dictionary:
 	world.generate_procedural({"seed": seed, "width": 1600, "height": 1200, "spacing": 90.0})
 	apply_climate(world, climate)

@@ -78,6 +78,7 @@ var _snap_offset := Vector2()
 var _level := 0
 var _view_rect := Rect2()
 var _queued_params := {}
+var _queued_changes: Array[Callable] = []
 var _regen_at := -1
 
 const REGEN_DELAY_MS := 250
@@ -257,12 +258,28 @@ func load_procedural(seed: int, climate: String) -> void:
 	start_generate()
 
 func _reset_world() -> void:
+	if _gen_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_gen_task)
+		_gen_task = -1
+		generating = false
 	chunks.clear()
 	_versions.clear()
 
 ## Parameter changes wait while the backend is busy, then regenerate once things settle.
 func queue_param(key: String, value: float) -> void:
 	_queued_params[key] = value
+	_regen_at = Time.get_ticks_msec() + REGEN_DELAY_MS
+
+## True while generating, or while a queued change waits to start one.
+func busy() -> bool:
+	return generating or _regen_at >= 0
+
+func has_queued_param(key: String) -> bool:
+	return _queued_params.has(key)
+
+## Any other change to the backend (seed, overrides) runs here, never during a generation.
+func queue_world_change(change: Callable) -> void:
+	_queued_changes.append(change)
 	_regen_at = Time.get_ticks_msec() + REGEN_DELAY_MS
 
 func queue_regenerate() -> void:
@@ -272,6 +289,9 @@ func queue_regenerate() -> void:
 func start_generate() -> void:
 	if generating:
 		return
+	for change in _queued_changes:
+		change.call()
+	_queued_changes.clear()
 	for key in _queued_params:
 		world.set_param(key, _queued_params[key])
 	_queued_params.clear()
@@ -430,6 +450,8 @@ func _process(delta: float) -> void:
 	if show_objects:
 		chunks.set_view(_level, _view_rect)
 		chunks.update(delta)
+	elif chunks.chunk_count() > 0:
+		chunks.clear()
 	if show_traffic and not generating:
 		_update_traffic()
 	elif not show_traffic:
@@ -550,6 +572,12 @@ func _handle_keys(delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): move.x += 1
 	if move != Vector2():
 		pan_screen(move.normalized() * 420.0 * delta / pixel_scale)
+
+## Centres the view on a world point; an mpp of 0 fits the whole map.
+func frame(p: Vector2, metres_per_pixel: float) -> void:
+	target = p
+	mpp = metres_per_pixel if metres_per_pixel > 0.0 else world.width_m() / maxf(size.x / pixel_scale, 1.0) * 1.02
+	view_changed.emit()
 
 ## Pans by a screen-space amount in internal pixels.
 func pan_screen(d: Vector2) -> void:
