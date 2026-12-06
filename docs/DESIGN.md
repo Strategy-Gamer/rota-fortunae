@@ -91,6 +91,14 @@ that color.
 - **So any new visualization is just a new palette builder** in `map_modes.cpp`. The rendering path
   is already general.
 
+### 3.1 The physical-world renderer (prototype)
+
+A landscape view of the map (terrain, forests, fields, towns, roads) is being prototyped as a
+separate library, `rota_physical`, with its own API class, `PhysicalWorld`. It reads a per-location
+snapshot of sim state and never writes back. It uses floats, because nothing in it is
+authoritative, and it runs standalone on mock data today. Decisions, running it, and the proposed
+path into the game are in [`WORLD_RENDERER.md`](WORLD_RENDERER.md).
+
 ---
 
 ## 4. The command pipeline
@@ -596,5 +604,6 @@ migration) · partial-map re-evaluation on territory change.
 Prediction (cut, §4.3) · threading or a job system (until a profiler shows a freeze; then
 parallelize *within* a tick with a fixed merge order) · stat/modifier/effect/trigger/scope engines
 · an event bus · a flow model · a location→pixel reverse index ·
-multiple Godot API objects · dedicated server mode. Each is noted so it isn't forgotten; none is a
+multiple Godot API objects for the sim (the renderer prototype's separate library is the one
+exception, §3.1) · dedicated server mode. Each is noted so it isn't forgotten; none is a
 prerequisite for the roadmap.
