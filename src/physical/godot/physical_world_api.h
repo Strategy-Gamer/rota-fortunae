@@ -60,7 +60,7 @@ public:
     int max_level() const;
     float chunk_size(int level) const;
     Dictionary build_chunk(int level, int cx, int cz) const;
-    Dictionary traffic(double t, int level) const;
+    Dictionary traffic(double t, int level, const Rect2& area) const;
     Array ribbon_arrays(int what) const;
     int archetype_count() const;
     Dictionary archetype_info(int archetype) const;

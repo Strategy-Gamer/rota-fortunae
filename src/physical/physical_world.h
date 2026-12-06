@@ -129,8 +129,8 @@ public:
     };
     Ribbon build_ribbon(int what) const; // 0 rivers, 1 roads, 2 railways
 
-    // Moving decorations at time t (seconds): ships, carts, trains, as symbols of the given level.
-    std::vector<std::vector<float>> traffic(double t, int level, int* count) const;
+    // Moving decorations at time t (seconds) inside [x0, x1] x [z0, z1]: ships, carts, trains, as symbols of the given level.
+    std::vector<std::vector<float>> traffic(double t, int level, float x0, float z0, float x1, float z1, int* count) const;
 
     // One instance of an archetype at the origin, footprint-sized, in typical colours (for previews).
     std::vector<float> sample_instance(int archetype) const;
@@ -202,6 +202,9 @@ private:
     std::vector<std::vector<Rep>> building_levels_;
     std::map<std::int64_t, std::vector<int>> building_bins_; // level-0 buildings by 64 m cell
     std::map<std::int64_t, std::vector<std::array<float, 3>>> road_bins_;
+    // per route: distance along it at each point, and its bounding box (for traffic)
+    std::vector<std::vector<float>> route_cum_;
+    std::vector<std::array<float, 4>> route_box_;
 };
 
 }

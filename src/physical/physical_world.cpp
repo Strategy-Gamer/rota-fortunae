@@ -445,6 +445,18 @@ void PhysicalWorld::diff_objects(const std::vector<SettlementMark>& settlements,
 }
 
 void PhysicalWorld::prepare_objects() {
+    route_cum_.assign(network_.routes.size(), {});
+    route_box_.assign(network_.routes.size(), { 1e30f, 1e30f, -1e30f, -1e30f });
+    for (std::size_t ri = 0; ri < network_.routes.size(); ++ri) {
+        const Route& r = network_.routes[ri];
+        auto& cum = route_cum_[ri];
+        auto& box = route_box_[ri];
+        cum.assign(r.x.size(), 0.f);
+        for (std::size_t i = 0; i < r.x.size(); ++i) {
+            if (i > 0) cum[i] = cum[i - 1] + std::hypot(r.x[i] - r.x[i - 1], r.z[i] - r.z[i - 1]);
+            box = { std::min(box[0], r.x[i]), std::min(box[1], r.z[i]), std::max(box[2], r.x[i]), std::max(box[3], r.z[i]) };
+        }
+    }
     // building symbols per level: one representative per cell, the cell doubling each level
     building_levels_.assign(MAX_LEVEL + 1, {});
     const auto& B = human_.buildings;
@@ -877,7 +889,7 @@ std::vector<float> PhysicalWorld::sample_instance(int archetype) const {
     return buf;
 }
 
-std::vector<std::vector<float>> PhysicalWorld::traffic(double t, int level, int* count) const {
+std::vector<std::vector<float>> PhysicalWorld::traffic(double t, int level, float x0, float z0, float x1, float z1, int* count) const {
     std::vector<std::vector<float>> out(A_COUNT);
     int n = 0;
     const float busy = state_.traffic;
@@ -890,8 +902,10 @@ std::vector<std::vector<float>> PhysicalWorld::traffic(double t, int level, int*
         const Route& r = network_.routes[ri];
         if (r.x.size() < 2) continue;
         if (level > 2 && r.kind != ROUTE_SEA && r.kind != ROUTE_RAIL) continue; // carts vanish before they would crowd the roads
-        std::vector<float> cum(r.x.size(), 0.f);
-        for (std::size_t i = 1; i < r.x.size(); ++i) cum[i] = cum[i - 1] + std::hypot(r.x[i] - r.x[i - 1], r.z[i] - r.z[i - 1]);
+        if (r.kind == ROUTE_TRACK && busy < 0.6f) continue;
+        const auto& box = route_box_[ri];
+        if (box[0] > x1 || box[2] < x0 || box[1] > z1 || box[3] < z0) continue;
+        const std::vector<float>& cum = route_cum_[ri];
         const float L = cum.back();
         if (L < 200.f) continue;
         int movers;
@@ -908,8 +922,7 @@ std::vector<std::vector<float>> PhysicalWorld::traffic(double t, int level, int*
             size = 16.f * scale;
             arche = A_TRAIN;
         } else {
-            if (r.kind == ROUTE_TRACK && busy < 0.6f) continue;
-            movers = static_cast<int>(busy * L / (r.kind == ROUTE_TRACK ? 4000.f : 1500.f) + 0.3f);
+            movers = static_cast<int>(busy * L / (r.kind == ROUTE_TRACK ? 500.f : 150.f) + 0.3f);
             speed = 2.5f;
             size = 6.f * scale;
             arche = A_CART;
@@ -927,6 +940,7 @@ std::vector<std::vector<float>> PhysicalWorld::traffic(double t, int level, int*
                 const std::size_t i1 = std::clamp<std::size_t>(k, 1, cum.size() - 1), i0 = i1 - 1;
                 const float f = (sdist - cum[i0]) / std::max(1e-3f, cum[i1] - cum[i0]);
                 const float x = r.x[i0] + (r.x[i1] - r.x[i0]) * f, z = r.z[i0] + (r.z[i1] - r.z[i0]) * f;
+                if (x < x0 || x > x1 || z < z0 || z > z1) continue;
                 float ang = std::atan2(r.z[i1] - r.z[i0], r.x[i1] - r.x[i0]);
                 if (back) ang += PI;
                 const float side = (r.kind == ROUTE_SEA || r.kind == ROUTE_RAIL) ? 0.f : (back ? -1.5f : 1.5f);

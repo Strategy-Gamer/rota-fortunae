@@ -533,7 +533,7 @@ func _update_light() -> void:
 
 func _update_traffic() -> void:
 	var t := Time.get_ticks_usec()
-	var data: Dictionary = world.traffic(_time, mini(_level, 6))
+	var data: Dictionary = world.traffic(_time, mini(_level, 6), _view_rect.grow(_view_rect.size.x * 0.1))
 	traffic_count = data.count
 	var buffers: Dictionary = data.buffers
 	for a in _traffic:

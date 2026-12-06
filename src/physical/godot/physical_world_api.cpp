@@ -195,9 +195,9 @@ Dictionary PhysicalWorld::build_chunk(int level, int cx, int cz) const {
     return buffers_to_dict(buffers, count);
 }
 
-Dictionary PhysicalWorld::traffic(double t, int level) const {
+Dictionary PhysicalWorld::traffic(double t, int level, const Rect2& area) const {
     int count = 0;
-    const auto buffers = world_->traffic(t, level, &count);
+    const auto buffers = world_->traffic(t, level, area.position.x, area.position.y, area.get_end().x, area.get_end().y, &count);
     return buffers_to_dict(buffers, count);
 }
 
@@ -433,7 +433,7 @@ void PhysicalWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("max_level"), &PhysicalWorld::max_level);
     ClassDB::bind_method(D_METHOD("chunk_size", "level"), &PhysicalWorld::chunk_size);
     ClassDB::bind_method(D_METHOD("build_chunk", "level", "cx", "cz"), &PhysicalWorld::build_chunk);
-    ClassDB::bind_method(D_METHOD("traffic", "time", "level"), &PhysicalWorld::traffic);
+    ClassDB::bind_method(D_METHOD("traffic", "time", "level", "area"), &PhysicalWorld::traffic);
     ClassDB::bind_method(D_METHOD("ribbon_arrays", "what"), &PhysicalWorld::ribbon_arrays);
     ClassDB::bind_method(D_METHOD("archetype_count"), &PhysicalWorld::archetype_count);
     ClassDB::bind_method(D_METHOD("archetype_info", "archetype"), &PhysicalWorld::archetype_info);
