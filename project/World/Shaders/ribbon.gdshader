@@ -32,7 +32,8 @@ void vertex() {
 		min_px = importance > show_from ? (importance > 4000.0 ? 2.0 : 1.0) : 0.0;
 		if (importance < show_from * 0.25) width = 0.0;
 	} else if (what == 1) {
-		if (kind < 0.5) min_px = lvl < 3.5 ? 1.0 : 0.0;
+		if (kind > 4.5) min_px = lvl < (kind > 6.5 ? 0.5 : 1.5) ? 1.0 : 0.0; // town streets (5 main .. 7 lane)
+		else if (kind < 0.5) min_px = lvl < 3.5 ? 1.0 : 0.0;
 		else if (kind < 1.5) min_px = lvl < 3.5 ? 2.0 : (lvl < 6.5 ? 1.0 : 0.0);
 		else min_px = lvl < 5.5 ? 2.0 : 1.0;
 		if (min_px == 0.0) width = 0.0;
@@ -41,7 +42,7 @@ void vertex() {
 	}
 	float core = width > 0.0 ? max(width * 0.5, min_px * 0.5 * rf_mpp) : 0.0;
 	// roads close up get a dark pixel each side so they read against fields of the same hue
-	float edge_px = what == 1 && kind > 0.5 && lvl < 2.5 ? 1.0 : 0.0;
+	float edge_px = what == 1 && kind > 0.5 && kind < 4.5 && lvl < 2.5 ? 1.0 : 0.0;
 	float w = core > 0.0 ? core + edge_px * rf_mpp : 0.0;
 	vec2 xz = VERTEX.xz + side * sgn * w;
 	vec2 uvf = xz / rf_world_size;
@@ -70,6 +71,7 @@ void fragment() {
 		bool paved = v_kind > 1.5 ? rf_era > 2.5 : rf_era > 3.6;
 		col = paved ? vec3(0.46, 0.46, 0.48) : vec3(0.74, 0.65, 0.48);
 		if (v_kind < 0.5) col = vec3(0.68, 0.60, 0.44);
+		if (v_kind > 4.5) col = rf_era > 3.6 ? vec3(0.40, 0.40, 0.42) : (rf_era > 1.5 && v_kind < 5.5 ? vec3(0.66, 0.64, 0.60) : vec3(0.76, 0.70, 0.57));
 		if (a * v_width > v_core) col = paved ? vec3(0.30, 0.30, 0.32) : vec3(0.44, 0.38, 0.28);
 		if (paved && v_kind > 1.5 && v_core > px * 6.0 && a < px / v_width && fract(v_dist / 12.0) < 0.5) col = vec3(0.92, 0.9, 0.82);
 	} else {

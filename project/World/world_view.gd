@@ -305,7 +305,7 @@ func _finish_generate() -> void:
 			mpp = maxf(world.width_m() / maxf(size.x / pixel_scale, 1.0) * 1.05, 4.0)
 	if changed.call(1) or changed.call(6):
 		_upload_ground()
-	if changed.call(4):
+	if changed.call(4) or changed.call(5):
 		_upload_ribbon(1)
 		_upload_ribbon(2)
 	if changed.call(2) or changed.call(3) or changed.call(5):

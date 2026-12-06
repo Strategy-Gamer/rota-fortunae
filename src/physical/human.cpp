@@ -468,6 +468,7 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
                 Street road;
                 road.level = 0;
                 road.width = 7.f;
+                road.road = true;
                 float acc = 0.f;
                 float best_d = 1e30f;
                 for (std::size_t k = 0; k + 1 < rp.size(); k += 2) {

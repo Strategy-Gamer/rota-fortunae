@@ -81,6 +81,7 @@ struct Street {
     float width = 5.f;
     float start_distance = 0.f; // network distance from the centre at its first point
     int level = 0;              // 0 main, 1 side, 2 lane
+    bool road = false;          // a network road through town (drawn with the roads)
 };
 
 struct Settlement {

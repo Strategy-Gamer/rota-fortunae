@@ -24,6 +24,7 @@ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std:
 constexpr float SYMBOL_POPULATION = 25.f; // people a settlement needs per 2^level to keep a symbol
 constexpr float LANE_HALF_WIDTH = 1.25f; // farm lanes between field blocks; terrain.gdshader draws them
 constexpr int DIFF_TILE = 16;            // base cells per side of a change-tracking tile
+constexpr int ROUTE_STREET_KIND = 5;     // ribbon kinds 5..7: town streets by level; ribbon.gdshader matches
 
 std::int64_t bin_key(int a, int b) { return (static_cast<std::int64_t>(a) << 32) ^ static_cast<std::uint32_t>(b); }
 
@@ -840,6 +841,24 @@ PhysicalWorld::Ribbon PhysicalWorld::build_ribbon(int what) const {
             if ((what == 2) != (r.kind == ROUTE_RAIL)) continue;
             const float width = r.kind == ROUTE_HIGHWAY ? 12.f : (r.kind == ROUTE_ROAD ? 6.f : (r.kind == ROUTE_RAIL ? 5.f : 3.5f));
             emit(r.x, r.z, nullptr, nullptr, width, r.kind, r.importance);
+        }
+        // town streets, as far as the town is built
+        if (what == 1) {
+            std::vector<float> xs, zs;
+            for (const Settlement& S : human_.settlements) {
+                if (S.built == 0) continue;
+                const float reach = S.radius + 15.f;
+                for (const Street& st : S.streets) {
+                    if (st.road) continue;
+                    xs.clear();
+                    zs.clear();
+                    for (std::size_t i = 0; i < st.x.size() && std::hypot(st.x[i] - S.x, st.z[i] - S.z) < reach; ++i) {
+                        xs.push_back(st.x[i]);
+                        zs.push_back(st.z[i]);
+                    }
+                    emit(xs, zs, nullptr, nullptr, st.width, ROUTE_STREET_KIND + st.level, S.population);
+                }
+            }
         }
     }
     return rb;
