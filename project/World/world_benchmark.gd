@@ -120,8 +120,11 @@ func _measure(view: WorldView, tree: SceneTree, setting: String, name: String, p
 
 ## What a result depends on: hardware, driver, engine, build, window, world and its parameters.
 static func environment_info(view: WorldView) -> Dictionary:
+	var repo := ProjectSettings.globalize_path("res://")
 	var commit := []
-	OS.execute("git", ["-C", ProjectSettings.globalize_path("res://"), "rev-parse", "--short", "HEAD"], commit)
+	OS.execute("git", ["-C", repo, "rev-parse", "--short", "HEAD"], commit)
+	var changes := []
+	OS.execute("git", ["-C", repo, "status", "--porcelain", "--untracked-files=no"], changes)
 	return {
 		"adapter": RenderingServer.get_video_adapter_name(),
 		"vendor": RenderingServer.get_video_adapter_vendor(),
@@ -131,7 +134,8 @@ static func environment_info(view: WorldView) -> Dictionary:
 		"os": "%s %s" % [OS.get_name(), OS.get_version()],
 		"engine": Engine.get_version_info().string,
 		"debug_build": OS.is_debug_build(),
-		"commit": (commit[0] as String).strip_edges() if not commit.is_empty() else "",
+		"commit": ((commit[0] as String).strip_edges() if not commit.is_empty() else "")
+			+ ("+uncommitted" if not changes.is_empty() and (changes[0] as String).strip_edges() != "" else ""),
 		"window": view.get_viewport_rect().size,
 		"world": view.meta.get("name", ""),
 		"seed": view.world.get_seed(),
