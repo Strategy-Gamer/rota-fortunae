@@ -65,16 +65,16 @@ const Fixed64 LOC_ELITE_WEIGHT = milli(800);       // local elite share's weight
 const Fixed64 LOC_COMMONER_WEIGHT = milli(350);    // local commoner share's weight
 const Fixed64 VIOLENCE_SUPPRESS_SCALE = milli(850);
 
-// Population-level conflict exhaustion (SRI-inspired hysteresis switch for 30-40y sawtooth waves)
+// Population-level conflict exhaustion (SRI-inspired hysteresis switch for ~34-38y ~50/50 sawtooth waves)
 const Fixed64 EXHAUST_ON = milli(800);               // exhaustion level where conflict trauma activates suppression
 const Fixed64 EXHAUST_OFF = milli(120);              // exhaustion level where trauma clears and a new wave can form
-const Fixed64 EXHAUST_VIOLENCE_GAIN = milli(135);    // buildup per unit of local violence per year (~10-14y wave)
+const Fixed64 EXHAUST_VIOLENCE_GAIN = milli(80);     // buildup per unit of local violence per year (~16-19y violent phase)
 const Fixed64 EXHAUST_ELITE_MULT = milli(1100);      // elites bear political violence attrition directly
-const Fixed64 EXHAUST_DECAY = milli(30);             // generational forgetting (~22-24y deep calm trough)
+const Fixed64 EXHAUST_DECAY = milli(40);             // generational forgetting (~17-19y deep calm trough)
 const Fixed64 EXHAUST_SUPPRESSION = milli(880);      // strong target radicalism suppression while switch is active
 const Fixed64 EXHAUST_SWITCH_FLOOR = milli(720);     // minimum active suppression weight while switch stays ON
-const Fixed64 EXHAUST_POSTWAR_PULSE = milli(550);    // civil war ending pushes society into generational exhaustion
-const Fixed64 EXHAUST_COUP_PULSE = milli(220);
+const Fixed64 EXHAUST_POSTWAR_PULSE = milli(240);    // post-war exhaustion added when a civil war ends
+const Fixed64 EXHAUST_COUP_PULSE = milli(180);
 
 // Political strength, concessions & rebellions
 const Fixed64 INFLUENCE_ELITE_W = milli(750);
@@ -95,8 +95,8 @@ const Fixed64 COALITION_JOIN_RAD = milli(380);     // compatible factions near v
 const Fixed64 COALITION_JOIN_POWER = milli(50);
 const Fixed64 REBELLION_RESILIENCE_SCALE = milli(620);
 const Fixed64 REBELLION_MIN_POWER = milli(110);    // tiny radical factions cannot ignite nationwide rebellion
-const Fixed64 REBELLION_BASE_HAZARD = milli(170);  // set to 0 to disable rebellions & coups
-const Fixed64 REBELLION_HAZARD_CAP = milli(500);
+const Fixed64 REBELLION_BASE_HAZARD = milli(140);  // set to 0 to disable rebellions & coups
+const Fixed64 REBELLION_HAZARD_CAP = milli(450);
 
 const Fixed64 COUP_CAPITAL_ELITE_MIN = milli(650); // decisive elite opposition in the capital
 const Fixed64 COUP_ELITE_SAT_MAX = milli(250);
@@ -156,7 +156,7 @@ void apply_aim_effect(rota::core::World& w, CountryID c, FactionAim aim, bool fr
             break;
     }
     f.grievance = ZERO;
-    f.radicalism = from_victory ? f.radicalism * milli(250) : f.radicalism * CONCESSION_RAD_KEEP;
+    f.radicalism = from_victory ? f.radicalism * milli(550) : f.radicalism * CONCESSION_RAD_KEEP;
     f.years_active = 0;
     f.concession_cooldown = CONCESSION_COOLDOWN_YEARS;
 }
@@ -294,7 +294,7 @@ void apply_civil_war_aftermath(rota::core::World& w, CountryID c, bool rebel_won
         state.legitimacy[c] = std::min(ONE, state.legitimacy[c] + GOV_VICTORY_LEGIT_GAIN);
         for (std::uint8_t a = 0; a < FACTION_AIM_COUNT; a++) {
             if (mask & (1U << a)) {
-                facs[a].radicalism = facs[a].radicalism * milli(450);
+                facs[a].radicalism = facs[a].radicalism * milli(650);
             }
         }
     }

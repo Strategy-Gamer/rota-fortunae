@@ -434,9 +434,9 @@ conditions start to improve.
   satisfaction. Exhaustion builds locally from active political violence and war fighting (not
   protest) without suppressing radicalism until crossing a trauma threshold (`EXHAUST_ON`), which
   flips a per-location hysteresis switch ON. While active, the switch strongly suppresses target
-  radicalism—driving violence to zero and letting security recover for ~22–25 years—until
-  exhaustion decays below `EXHAUST_OFF`, allowing a new wave to erupt if structural pressures
-  remain unresolved. Both the exhaustion stock and switch survive faction turnover and ownership
+  radicalism—driving violence to zero and letting security recover for ~17–19 years (roughly half
+  of each 35–38 year wave)—until exhaustion decays below `EXHAUST_OFF`, allowing a new wave to
+  erupt if structural pressures remain unresolved. Both the exhaustion stock and switch survive faction turnover and ownership
   change. Meanwhile, the state's policing bill (`army_cost`) still pays for underlying mobilization
   potential (`max(effective_radicalism, structural radicalism)`), so a deep calm trough does not
   let a fractured state refill its treasury and buy off excess elites prematurely.

@@ -38,10 +38,10 @@ const Fixed64 LOC_HOLD_BASE = milli(320);          // control's baseline hold ev
 const Fixed64 LOC_REVOLT_ADJ_BONUS = milli(140);   // adjacency to revolting territory helps uprisings cluster
 
 // War-driven population exhaustion (builds locally where fighting and mobilization occur)
-const Fixed64 WAR_EXHAUST_ELITE = milli(55);
-const Fixed64 FRONT_EXHAUST_COMMONER = milli(120);
-const Fixed64 FRONT_EXHAUST_ELITE = milli(110);
-const Fixed64 PILLAGE_EXHAUST_COMMONER = milli(50);
+const Fixed64 WAR_EXHAUST_ELITE = milli(35);
+const Fixed64 FRONT_EXHAUST_COMMONER = milli(75);
+const Fixed64 FRONT_EXHAUST_ELITE = milli(70);
+const Fixed64 PILLAGE_EXHAUST_COMMONER = milli(35);
 
 const Fixed64 FRONT_TAKE = milli(500); // chance a front falls, times the enemy's share of strength
 const Fixed64 WAR_COMMONER_WEIGHT = milli(8); // commoner combat weight per head relative to 1 elite (~125:1)
