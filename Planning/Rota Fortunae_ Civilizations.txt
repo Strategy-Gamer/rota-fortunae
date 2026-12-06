@@ -193,6 +193,8 @@ Affinity is calculated from categorical distance between a culture’s Values an
 
 
 
+
+
 Value
 	Question
 	Extreme A
@@ -249,6 +251,13 @@ Value
 	Particular
 	Inclusive
 	Universal
+	Gender Roles
+	Social expectations of men & women
+	Patriarchal
+	Paternal
+	Complementary
+	Equitable
+	Matriarchal
 	
 
 Organization
@@ -427,6 +436,14 @@ Exclusionary - There are peoples beyond our own whom we can recognize and respec
 Particular - The world contains many peoples, each with their own ways and worth. Some are familiar enough to understand and respect, and the rest are either savages or too alien to be of concern.
 Inclusive - Civilized life is not the possession of a single people. Many different cultures are worthy of tolerance and respect, though some are simply beyond the pale.
 Universal - Every human being possesses moral worth by merit of being human. We may condemn their actions, oppose their beliefs, or even wage war against them, but they remain, ultimately, human.
+
+
+Gender Roles
+Patriarchal, Paternal, Complementary, Equitable, Matriarchal
+1. Helps simplify which societies are baseline polygamous.
+2. Dictates elite reproduction rate and general birthrate
+
+
 Cultural Traits
 While values provide the general cultural environment, traits provide the bespoke ideas that distinguish one culture from another.
 
@@ -809,29 +826,27 @@ Port Suitability
    * Moderate naval capacity
 * Tier 3: Natural Harbor (Natural location for a port)
    * Large naval capacity
+   * Automatically a port
 * Tier 4: World Harbor (God has designed this place to be a port)
+   * Automatically a port
    * Cheap to build a port
    * Unlimited naval capacity
 
 
 Climates:
-* Tropical (Af, Am)
+* Tropical (Af, Am, Aw, As)
+   * Hot & Wet
    * Cultivated output bonus
-* Savannah (Aw, As)
-* Desert (BWh, BWk)
-   * Agriculture penalty
-* Steppe (BSh, BSk)
-   * Pastoral output bonus
-* Mediterranean (Csa, Csb, Csc)
-   * Agriculture output bonus
-* Subtropical (Cwa, Cfa)
-   * Cultivated output bonus
-* Oceanic (Cwb, Cwc, Cfb, Cfc)
+* Arid (BWh, BWk, BSh, BSk)
+   * Hot or Cold, but always Dry
+   * Cultivated penalty.
+* Temperate (Cwb, Cwc, Cfb, Cfc, Cwa, Cfa, Csa, Csb, Csc)
+   * Moderate temperatures
    * Cultivated output bonus
 * Continental (Dsa, Dwa, Dfa, Dsb, Dwb, Dfb)
-* Subpolar (Dsc, Dsd, Dwc, Dwd, Dfc, Dfd)
-   * Agriculture penalty
-* Polar (ET, EF)
+   * Cold Temperatures
+* Polar (Dsc, Dsd, Dwc, Dwd, Dfc, Df, ET, EF)
+   * Frigid temperatures
    * Agriculture penalty
 
 
@@ -922,9 +937,6 @@ Goods
 Goods are produced on-time. There is no stockpiling and if they are not used they are discarded.
 
 
-Goods are agglomerated per location, per region (in each country), and then per country. Effective distance to the capital of the region and then to the capital of the country determines how much is transported. Trade, then, can be conducted between countries for food, with the cost of import being the price of food multiplied by effective distance.
-
-
 Food
 Food is literally food. It provides the baseline for carrying capacity. Grown on Cultivated Land and Raised on Pastoral Land.
 
@@ -932,11 +944,21 @@ Food is literally food. It provides the baseline for carrying capacity. Grown on
 Food demand is determined by the quantity of the population. High food demand relative to supply induces population stress. Having more food demand than supply creates a famine. As such, it is very important to keep food supply higher than food demand at all times, though in pre-modern societies this will be rather difficult.
 
 
+Food is difficult to transport, particularly overland before the invention of the railroad. As such it’s highly sensitive to trade distance.
+
+
 Consumables
 Consumables represent general urban manufactured goods. They are produced on Urban Land.
 
 
 Consumables demand depends on wealth per capita. The wealthier a pop is, the more goods they will demand. Relative goods demand changes the wealth output of urban land. High goods demand increases its wealth output whilst low goods demand decreases it. In addition to that, a low or negative goods balance will make wealthier pops more upset, being compoundingly worse in materialistic societies.
+
+
+Whilst relatively difficult to transport, consumable’s high trade value means it is very valuable to trade.
+
+
+Commerce
+Commerce represents all economically valuable trade not modeled through either food or consumables. It exists primarily to represent the commercial value of trade itself without need to have dozens of goods, and the production of commerce also generates its demand.
 
 
 Wealth
@@ -950,6 +972,55 @@ Wealth can either be consumed or be invested. This can be sourced from either co
 
 
 Whether sourced locally or nationally, wealth is invested into either Rural Capital or Urban Capital. Rural Capital boosts Cultivated & Pastoral Land output (though weighted Cultivated) and is used to maintain Cultivated Land, whilst Urban Capital is used to boost & maintain Urban Land. The amount to reinvest is determined by a few factors, notably security, country-level incentives, and culture-wide attitudes. Invested Capital may be raided during times of war.
+Trade
+Trade is modeled as a geographic network connecting locations to regions, and regions to other regions. The goal is to simulate trade flows & which locations benefit from it based upon geography like rivers and mountains, infrastructure like harbors and rail, security, urbanization, and other factors. In short: economic geography should matter.
+
+
+Only urban locations can serve as centers of trade. Rural locations may lie along trade routes and benefit from that directly, but they cannot independently function as trade centers.
+
+
+Regional Markets
+Every region contains a shared regional market. 
+
+
+Locations do not equally participate. Their participation relies upon the Market Access of the location, which represents what % of that location’s supply & demand are exchanged with the region. Low market access results in isolated location economies which are unable to trade. High market access means locations are able to trade, but they become vulnerable to regional (or global) market conditions. Market access is crucial for urbanized locations that are population sinks and require imported food.
+
+
+Every town & higher tier have a regional Access Cost. It is primarily based on the effective distance between the town and the economic mass of the region.
+
+
+Access Cost(t) = Base Cost(t) + Sum(Mass(l) * Distance(t, l)) where l is any location in the region and t is the urban location. Economic mass is derived from a composite of population and wealth production. Base Cost is derived from the urban tier & infrastructure.
+
+
+A town surrounded by the majority of a region’s population & wealth will have a low access cost whilst an isolated mountain city, while it may have a lower base cost, will have a high access cost.
+
+
+In order to, then, calculate market access, a multi-source Dijkstra search is employed, restricted to that region and water connections. Every town+ acts as a source with the base cost of their Access Cost.
+
+
+Trade distance calculations use effective distance, a measurement of how difficult movement is across the transportation network. Terrain, rivers, seas, roads, rails, ports, technology, and political barriers all affect it. Low security severely affects it (multiplicatively).
+
+
+Interregional Trade
+Regional markets then trade with other regional markets.
+
+
+Interregional trade uses the same physical transportation graph as internal trade but operates at a much larger scale, but because the regional market is an abstract entity, certain towns+ must act as gateways between the regional market and the interregional trade network.
+
+
+Gateway locations are not predetermined. The system determines gateways by performing a multi-source Dijkstra search from each town. The search expands outwards throughout the world. For each destination region, each town+ in that region represents a potential entry point, determined by the Access Costs of town A + B, and the effective distance between the two. The shortest total cost between each region is then used to determine the gateway points of each region as well as the actual path from region to region. As such, different region pairs may use different gateways.
+
+
+Interregional pathfinding uses a hard Trade Range cutoff for performance and gameplay reasons. The search stops when the path distance exceeds the region’s current trade range. Trade range can increase through technology, and, as said above, effective distance can be reduced through a variety of factors.
+
+
+Once two regional markets are connected, the route carries all tradable goods: Food, Consumables, and Commerce. Food & Consumables both rely on source surpluses and destination deficits to determine quantity. Commerce relies on commerce of loc A + commerce of loc B.
+
+
+The locations along the path between regional markets receive a corresponding wealth bonus. Towns+ receive a greater bonus. This creates chokepoint and entrepot cities similar to Constantinople, Venice, Samarkand, Hamburg, and Canton. Gateway cities would receive especially strong commercial benefits.
+
+
+The reduction of effective trade distance increases trade. For this reason, political unification that reduces border friction, increases security, builds infrastructure, and more don’t merely redistribute a pool of trade but increase the amount of trade. This may end up enriching particular gateway cities and leaving others aside.
 Land
 Each location has a certain amount of arable land. It gets divided into three types:
 * Cultivated Land
