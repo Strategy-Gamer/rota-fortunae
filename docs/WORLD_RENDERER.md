@@ -137,8 +137,10 @@ Nothing here is built yet. This is the proposed path, and it keeps the boundary 
 **Location correspondence.**
 - The renderer partitions its region into its own locations (30 on Olympus): seeds on a
   jittered grid over land, grown outward by travel cost.
-- Map each one once, at load, to the sim `LocationID` under its centre. Both maps are
-  georeferenced, so this needs the projection of the sim's map.
+- Map each one once, at load, to the sim `LocationID` under its centre. The renderer's region
+  is georeferenced, but the sim's map carries no coordinates, only a ground scale per location
+  (`Geography::metres_per_pixel_x`). So each region needs a few fitted control points, or the
+  map data needs longitude and latitude.
 - Store the result as a derived int array. Several renderer locations may share one sim
   location.
 
