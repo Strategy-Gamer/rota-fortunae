@@ -3,7 +3,7 @@ extends SceneTree
 ## Repeatable render benchmark from the command line (see WorldBenchmark). Needs a real window.
 ##
 ## godot --path project -s res://World/Tools/world_bench.gd -- out=C:/tmp/bench [region=olympus | procedural=7 climate=arid]
-##     [size=1920x1080] [settings=low,medium,high] [views=overview,thessaloniki,...] [frames=240]
+##     [size=1920x1080] [settings=low,medium,high,native] [views=overview,name@lon/lat/mpp,...] [frames=240]
 
 var view: WorldView
 var args := {}
@@ -37,14 +37,19 @@ func _run() -> void:
 	var all := RegionLoader.views(view.world, view.meta)
 	var views := {}
 	for name in args.get("views", ",".join(all.keys())).split(","):
-		if all.has(name):
+		if name.contains("@"):
+			var parts: PackedStringArray = name.split("@")
+			var spec: Array = Array(parts[1].split("/")).map(func(x): return float(x))
+			var p := RegionLoader.lonlat_to_world(view.meta, spec[0], spec[1])
+			views[parts[0]] = [p.x, p.y, spec[2]]
+		elif all.has(name):
 			views[name] = all[name]
 		else:
 			push_error("unknown view " + name)
 	var bench := WorldBenchmark.new()
 	bench.frames = int(args.get("frames", "240"))
 	bench.progress.connect(func(t): print(t))
-	var settings: Array = Array(args.get("settings", "low,medium,high").split(","))
+	var settings: Array = Array(args.get("settings", "low,medium,high,native").split(","))
 	var result: Dictionary = await bench.run(view, views, settings, out)
 	print(result.info)
 	for r in result.rows:

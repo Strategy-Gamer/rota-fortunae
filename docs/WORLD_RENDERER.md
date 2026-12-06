@@ -26,7 +26,7 @@ The data needs credits; see [`tools/world_import/ATTRIBUTION.md`](../tools/world
 |---|---|---|
 | **Rota World Studio** | `<godot> --path project res://World/studio.tscn` | Every backend parameter live, the mock sim, the "why" inspector, debug layers, archetype previews, A/B, screenshots, benchmarks |
 | **Shots** | `<godot> --path project -s res://World/Tools/world_shots.gd -- out=<dir> [region=olympus \| procedural=7 climate=arid] [views=a,b] [set=key:value,...]` | Repeatable screenshots of named views (`RegionLoader.views`) or `name@lon/lat/mpp[/yaw/pitch]`; prints the content hash |
-| **Benchmark** | `<godot> --path project -s res://World/Tools/world_bench.gd -- out=<dir> [region=… \| procedural=…] [settings=low,medium,high] [views=…]` | Frame times (mean, percentiles), GPU time, primitives and draw calls per setting and view, still and panning; CSV and JSON with hardware, engine, commit and parameters |
+| **Benchmark** | `<godot> --path project -s res://World/Tools/world_bench.gd -- out=<dir> [region=… \| procedural=…] [settings=low,medium,high,native] [views=…]` | Frame times (mean, percentiles), GPU time, primitives and draw calls per setting and view (named or `name@lon/lat/mpp`), still and panning; CSV and JSON with hardware, engine, commit and parameters |
 | **Lab** | `py tools/physical_lab/lab.py <region \| procedural:SEED> <out_dir> [key=value ...]` | The backend without Godot, built with g++ `-Wall -Wextra`: stage timings, content hash, a PNG per layer |
 
 Shots and the benchmark need a window. Under `--headless` nothing renders and they never settle.
