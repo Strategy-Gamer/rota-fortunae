@@ -70,5 +70,15 @@ library = env.SharedLibrary(
 
 copy = env.Install("{}/bin/{}/".format(projectdir, env["platform"]), library)
 
-default_args = [library, copy]
+# The physical-world renderer's backend is a library of its own, independent of the simulation.
+physical_env = env.Clone()
+physical_sources = Glob("src/physical/*.cpp") + Glob("src/physical/godot/*.cpp")
+physical_filename = "{}rota_physical{}{}".format(env.subst('$SHLIBPREFIX'), suffix, env.subst('$SHLIBSUFFIX'))
+physical_library = physical_env.SharedLibrary(
+    "bin/{}/{}".format(env['platform'], physical_filename),
+    source=physical_sources,
+)
+physical_copy = physical_env.Install("{}/bin/{}/".format(projectdir, env["platform"]), physical_library)
+
+default_args = [library, copy, physical_library, physical_copy]
 Default(*default_args)

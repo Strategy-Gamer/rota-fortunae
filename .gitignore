@@ -62,6 +62,12 @@ compile_commands.json
 cmake-build*
 CMakeUserPresets.json
 
+# Physical-world backend binaries (built by SCons; the sim's DLL is tracked separately)
+bin/*/*rota_physical*
+
+# Region heightmaps are fetched by tools/world_import/fetch_region.py (see docs/WORLD_RENDERER.md)
+project/World/Regions/*/height.png
+
 # Cycle harness build and runs
 tools/cycle_harness/build/
 tools/cycle_harness/runs/
