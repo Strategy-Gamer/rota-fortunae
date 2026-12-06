@@ -35,7 +35,7 @@ EXE = BUILD / ('harness.exe' if os.name == 'nt' else 'harness')
 MAP_PNG = REPO / 'project/MapData/provinces.png'
 LOCATIONS = REPO / 'project/MapData/provinces_locations.txt'
 STRAITS = REPO / 'project/MapData/provinces_straits.txt'
-KNOBBED = ['src/economy/secular_cycle_system.cpp', 'src/countries/civil_war.cpp']
+KNOBBED = ['src/economy/secular_cycle_system.cpp', 'src/countries/civil_war.cpp', 'src/countries/factions.cpp']
 NOT_KNOBS = {'ZERO', 'ONE'}
 
 
@@ -118,8 +118,8 @@ def cmd_run(args):
             close = [k for k in known if name.lower() in k.lower()]
             sys.exit(f'unknown knob {name}' + (f' (did you mean {", ".join(close)}?)' if close else ''))
         overrides[name] = value
-    if args.no_crises:  # wins over any crisis knob, so one set of knobs serves both runs
-        overrides.update({k: '0' for k in known if k.startswith('CRISIS_') and k.endswith('_BASE')})
+    if args.no_crises:  # wins over any crisis/rebellion knob, so one set of knobs serves both runs
+        overrides.update({k: '0' for k in known if (k.startswith('CRISIS_') and k.endswith('_BASE')) or k == 'REBELLION_BASE_HAZARD'})
     env.update(overrides)
 
     rgb, (width, height) = map_rgb()
@@ -127,7 +127,10 @@ def cmd_run(args):
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    controls = ([f'radicalism={args.hold_radicalism}'] if args.hold_radicalism else []) +         ([f'start={args.start_density}'] if args.start_density else []) +         ([f'growth={args.growth}'] if args.growth else [])
+    controls = (([f'radicalism={args.hold_radicalism}'] if args.hold_radicalism else [])
+                + ([f'start={args.start_density}'] if args.start_density else [])
+                + ([f'growth={args.growth}'] if args.growth else [])
+                + ([f'grievance={args.grievance}'] if args.grievance else []))
     (out / 'knobs.txt').write_text(''.join(f'{k}={v}\n' for k, v in sorted(overrides.items())) + ''.join(f'{c}\n' for c in controls))
     procs = [subprocess.Popen([str(EXE), str(rgb), width, height, str(LOCATIONS), str(STRAITS), str(seed),
                                str(args.countries), str(args.years), str(out / f's{seed}.csv'), *controls],
@@ -155,6 +158,7 @@ def main():
     run.add_argument('--hold-radicalism', metavar='X@A-B')
     run.add_argument('--start-density', metavar='X')
     run.add_argument('--growth', metavar='G')
+    run.add_argument('--grievance', metavar='AIM:X@A-B')
     run.add_argument('knobs', nargs='*', metavar='KNOB=VALUE')
     summary = sub.add_parser('summary')
     summary.add_argument('name')

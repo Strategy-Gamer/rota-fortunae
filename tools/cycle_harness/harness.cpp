@@ -1,16 +1,13 @@
-// Native secular-cycle runner, built and driven by cycle.py.
+// Native secular-cycle & faction runner, built and driven by cycle.py.
 //   harness <map.rgb> <width> <height> <locations.txt> <straits.txt> <seed> <countries> <years> <out.csv> [control ...]
 //   harness --knobs
 // Writes one row per country with land per year, and prints the final state hash, which matches the
 // playtest runner's for the same seed and years while no knob is overridden and no control is given.
-//
-// Controls are test interventions: radicalism=X@A-B sets every country's radicalism to X at the
-// start of each year from A to B, start=X starts every owned location at X commoners per head of
-// capacity, and growth=G grows every location's capacity by G a year (a stand-in for economic growth).
 
 #include "knobs.h"
 
 #include "core/world.h"
+#include "countries/factions.h"
 #include "economy/location_economy.h"
 #include "map/map_builder.h"
 #include "queries/country_summary.h"
@@ -44,6 +41,10 @@ struct Controls {
     bool set_start = false;
     rota::Fixed64 start;
     rota::Fixed64 growth;
+    bool hold_grievance = false;
+    std::uint32_t grievance_aim = 0;
+    rota::Fixed64 grievance;
+    std::uint32_t g_from = 0, g_to = 0;
 };
 
 Controls parse_controls(int argc, char** argv, int first) {
@@ -51,12 +52,18 @@ Controls parse_controls(int argc, char** argv, int first) {
     for (int i = first; i < argc; i++) {
         const std::string arg = argv[i];
         char x[32];
-        unsigned a, b;
+        unsigned aim = 0, a = 0, b = 0;
         if (std::sscanf(arg.c_str(), "radicalism=%31[0-9.]@%u-%u", x, &a, &b) == 3) {
             c.hold_radicalism = true;
             c.radicalism = rota::Fixed64::from_raw(knobs::parse("radicalism", x));
             c.from = a;
             c.to = b;
+        } else if (std::sscanf(arg.c_str(), "grievance=%u:%31[0-9.]@%u-%u", &aim, x, &a, &b) == 4) {
+            c.hold_grievance = true;
+            c.grievance_aim = aim;
+            c.grievance = rota::Fixed64::from_raw(knobs::parse("grievance", x));
+            c.g_from = a;
+            c.g_to = b;
         } else if (std::sscanf(arg.c_str(), "start=%31[0-9.]", x) == 1) {
             c.set_start = true;
             c.start = rota::Fixed64::from_raw(knobs::parse("start", x));
@@ -78,9 +85,16 @@ void apply_controls(const Controls& c, rota::core::World& w) {
     if (c.hold_radicalism && year >= c.from && year < c.to) {
         for (auto& r : w.country_state.radicalism) r = c.radicalism;
     }
+    if (c.hold_grievance && year >= c.g_from && year < c.g_to && c.grievance_aim < rota::countries::FACTION_AIM_COUNT) {
+        for (rota::countries::CountryID id = 0; id < w.countries.alive.size(); id++) {
+            if (w.countries.is_valid(id) && w.countries.rebels_against[id] == rota::countries::INVALID_COUNTRY_ID) {
+                rota::countries::inject_faction_grievance(w, id, static_cast<rota::countries::FactionAim>(c.grievance_aim), c.grievance);
+            }
+        }
+    }
 }
 
-}
+} // namespace
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--knobs") {
@@ -114,11 +128,13 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::fprintf(out, "year,country,generation,locations,occupied,capacity,commoners,elites,phase,"
-        "legitimacy,treasury,war_weariness,in_lull,revolt,revolt_new,civil_war,civil_war_new,coup,coup_new,"
+        "legitimacy,treasury,exhaustion,resilience,patronage_boost,land_reform_level,"
+        "revolt,revolt_new,civil_war,civil_war_new,coup,coup_new,concessions,"
         "births,natural_deaths,crisis_deaths,war_deaths,"
         "elite_births,promotions,demotions,attrition,elite_crisis_deaths,elite_war_deaths,"
         "wage,immiseration,security,commoner_satisfaction,commoner_satisfaction_target,elite_satisfaction,elite_satisfaction_target,"
-        "radicalism,radicalism_target,effective_radicalism,violence,overproduction,felt_overproduction,army_shortfall\n");
+        "radicalism,radicalism_target,effective_radicalism,violence,overproduction,felt_overproduction,army_shortfall,"
+        "f0_act,f0_e,f0_r,f1_act,f1_c,f1_r,f2_act,f2_e,f2_r\n");
 
     const std::uint32_t years = std::stoul(argv[8]);
     for (std::uint32_t y = 0; y < years; y++) {
@@ -131,24 +147,30 @@ int main(int argc, char** argv) {
             if (!w.countries.is_valid(c) || s.location_count == 0) continue;
             const auto& r = w.cycle_ledger.countries[c];
             const auto& cr = state.crises[c];
-            const auto crisis = [&](int t) { return cr[t].active; };
-            const auto fresh = [&](int t) { return cr[t].active && cr[t].age == 0 ? 1 : 0; };
-            std::fprintf(out, "%u,%u,%u,%u,%u,%llu,%llu,%llu,%u,%.6f,%.3f,%.4f,%u,%u,%d,%u,%d,%u,%d,"
+            const auto& f = r.factions;
+            std::fprintf(out, "%u,%u,%u,%u,%u,%llu,%llu,%llu,%u,%.6f,%.3f,%.4f,%.4f,%.4f,%.4f,"
+                "%u,%u,%u,%u,%u,%u,%u,"
                 "%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,"
-                "%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f\n",
+                "%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,"
+                "%u,%.4f,%.4f,%u,%.4f,%.4f,%u,%.4f,%.4f\n",
                 w.calendar.get_year(), c, s.generation, s.location_count, s.occupied,
                 static_cast<unsigned long long>(s.capacity),
                 static_cast<unsigned long long>(s.population - s.elites), static_cast<unsigned long long>(s.elites),
-                s.phase, d(state.legitimacy[c]), d(state.treasury[c]), d(state.war_weariness[c]), state.in_lull[c],
-                crisis(0), fresh(0), crisis(1), fresh(1), crisis(2), fresh(2),
+                s.phase, d(state.legitimacy[c]), d(state.treasury[c]), d(r.exhaustion), d(r.resilience),
+                d(r.patronage_boost), d(r.land_reform_level),
+                cr[0].active, 0U, cr[1].active, static_cast<unsigned>(r.civil_war_new), cr[2].active, static_cast<unsigned>(r.coup_new),
+                static_cast<unsigned>(r.concessions),
                 d(r.births), d(r.natural_deaths), d(r.crisis_deaths), d(r.war_deaths),
                 d(r.elite_births), d(r.promotions), d(r.demotions), d(r.attrition), d(r.elite_crisis_deaths), d(r.elite_war_deaths),
                 d(r.wage), d(r.immiseration), d(r.security), d(r.commoner_satisfaction), d(r.commoner_satisfaction_target),
                 d(r.elite_satisfaction), d(r.elite_satisfaction_target), d(r.radicalism), d(r.radicalism_target),
-                d(r.effective_radicalism), d(r.violence), d(r.overproduction), d(r.felt_overproduction), d(r.army_shortfall));
+                d(r.effective_radicalism), d(r.violence), d(r.overproduction), d(r.felt_overproduction), d(r.army_shortfall),
+                static_cast<unsigned>(f[0].activity), d(f[0].elite_support), d(f[0].radicalism),
+                static_cast<unsigned>(f[1].activity), d(f[1].commoner_support), d(f[1].radicalism),
+                static_cast<unsigned>(f[2].activity), d(f[2].elite_support), d(f[2].radicalism));
         }
     }
     std::fclose(out);
-    std::printf("hash %lld year %u\n", static_cast<long long>(rota::core::state_hash(w)), w.calendar.get_year()); // signed, as the playtest runner prints it
+    std::printf("hash %lld year %u\n", static_cast<long long>(rota::core::state_hash(w)), w.calendar.get_year());
     return 0;
 }

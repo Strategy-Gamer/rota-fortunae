@@ -11,7 +11,8 @@ COMMONER_FLOWS = (('births', 1), ('natural_deaths', -1), ('crisis_deaths', -1), 
 ELITE_FLOWS = (('elite_births', 1), ('promotions', 1), ('demotions', -1), ('attrition', -1),
                ('elite_crisis_deaths', -1), ('elite_war_deaths', -1))
 INTS = {'year', 'country', 'generation', 'locations', 'occupied', 'phase', 'in_lull',
-        'revolt', 'revolt_new', 'civil_war', 'civil_war_new', 'coup', 'coup_new'}
+        'revolt', 'revolt_new', 'civil_war', 'civil_war_new', 'coup', 'coup_new',
+        'concessions', 'f0_act', 'f1_act', 'f2_act'}
 
 
 def load(run_dir):
@@ -69,6 +70,15 @@ def fractures(lives):
                 if j < len(rows):
                     before, spell = rows[i - 1], rows[i:j]
                     after25 = spell[24] if len(spell) >= 25 else None
+                    waves = 0
+                    in_wave = False
+                    for r in spell:
+                        violent = r.get('violence', 0.0) >= 0.05 or r['civil_war'] > 0
+                        if violent and not in_wave:
+                            waves += 1
+                            in_wave = True
+                        elif not violent and in_wave:
+                            in_wave = False
                     out.append({
                         'years': j - i,
                         'commoners': spell[-1]['commoners'] / before['commoners'],
@@ -76,6 +86,8 @@ def fractures(lives):
                         'low': min(r['commoners'] for r in spell) / before['commoners'],
                         'elites': spell[-1]['elites'] / before['elites'],
                         'wars': sum(r['civil_war_new'] for r in spell),
+                        'coups': sum(r['coup_new'] for r in spell),
+                        'waves': waves,
                         'starts': Counter({c: sum(r[c + '_new'] for r in spell) for c in CRISES}),
                     })
                 i = j
@@ -161,6 +173,9 @@ def report(lives, name):
     lines.append(f'  fracture commoners end/start {quantiles([f["commoners"] for f in fr])}, lowest/start {quantiles([f["low"] for f in fr])}')
     lines.append(f'  fracture commoners after 25 years {quantiles([f["commoners_25"] for f in fr if f["commoners_25"]])}')
     lines.append(f'  fracture elites end/start {quantiles([f["elites"] for f in fr])}')
+    if fr and 'waves' in fr[0]:
+        wc = Counter(min(f['waves'], 4) for f in fr)
+        lines.append(f'  violence waves/fracture 0:{wc[0]} 1:{wc[1]} 2:{wc[2]} 3:{wc[3]} 4+:{wc[4]}  coups total {sum(f["coups"] for f in fr)}')
     lines.append('')
 
     sums = flows_by_phase(lives)
@@ -189,8 +204,8 @@ def trace(lives, seed, country, start, end, every):
     rows = next((r for r in lives if r[0]['seed'] == seed and r[0]['country'] == country), None)
     if rows is None:
         raise SystemExit(f'no country {country} in seed {seed}')
-    head = ('year ph  dens  wage     E  felt  Sc/t*     Se/t*     R/R*      Re   vio legit   sec armsh |'
-            ' births  natd  over  cris   war   net |  ebir  prom  demo  attr  ecri  ewar   net | crises')
+    head = ('year ph  dens  wage     E  felt  Sc/t*     Se/t*     R/R*      Re   vio  exh  res legit   sec |'
+            ' births  natd  cris   war   net |  ebir  prom  demo  attr  ecri  ewar   net | crises  f0/f1/f2')
     out = [head]
     for prev, row in zip(rows, rows[1:]):
         if not (start <= row['year'] <= end) or row['year'] % every:
@@ -200,15 +215,16 @@ def trace(lives, seed, country, start, end, every):
         cf = [sign * row[n] / c * 100 for n, sign in COMMONER_FLOWS]
         ef = [sign * row[n] / e * 100 for n, sign in ELITE_FLOWS]
         crises = ''.join(ch.upper() if row[k + '_new'] else ch if row[k] else '.' for ch, k in zip('rwc', CRISES))
+        facs = f'{row.get("f0_act",0)}:{row.get("f0_r",0):.2f}/{row.get("f1_act",0)}:{row.get("f1_r",0):.2f}/{row.get("f2_act",0)}:{row.get("f2_r",0):.2f}'
         out.append(f'{row["year"]:4} {row["phase"]:2} {row["density"]:5.2f} {row["wage"]:5.2f} {row["overproduction"]:5.2f}'
                    f' {row["felt_overproduction"]:5.2f}'
                    f' {row["commoner_satisfaction"]:4.2f}/{row["commoner_satisfaction_target"]:4.2f}'
                    f' {row["elite_satisfaction"]:4.2f}/{row["elite_satisfaction_target"]:4.2f}'
                    f' {row["radicalism"]:4.2f}/{row["radicalism_target"]:4.2f}'
-                   f' {row["effective_radicalism"]:5.2f} {row["violence"]:5.2f} {row["legitimacy"]:5.2f}'
-                   f' {row["security"]:5.2f} {row["army_shortfall"]:5.2f} |'
+                   f' {row["effective_radicalism"]:5.2f} {row["violence"]:5.2f} {row.get("exhaustion",0):4.2f} {row.get("resilience",0):4.2f}'
+                   f' {row["legitimacy"]:5.2f} {row["security"]:5.2f} |'
                    + ''.join(f'{x:6.2f}' for x in cf) + f'{(row["commoners"] - prev["commoners"]) / c * 100:6.2f} |'
-                   + ''.join(f'{x:6.2f}' for x in ef) + f'{(row["elites"] - prev["elites"]) / e * 100:6.2f} | {crises}')
+                   + ''.join(f'{x:6.2f}' for x in ef) + f'{(row["elites"] - prev["elites"]) / e * 100:6.2f} | {crises} {facs}')
     return '\n'.join(out)
 
 
