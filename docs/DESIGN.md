@@ -4,8 +4,9 @@
 > source. It is not a map of the code (read the code), and it is not a changelog (read git). When a
 > decision changes, rewrite the section here rather than appending a second account.
 >
-> Raw research lives in [`design-notes/`](design-notes/) and the economy model in
-> [`../Planning/`](../Planning/). Where a decision departs from a note, it says so.
+> Raw research lives in [`design-notes/`](design-notes/), the economy prototypes in
+> [`../Planning/`](../Planning/), and the canonical target specification for secular cycles in
+> [`SECULAR_CYCLES.md`](SECULAR_CYCLES.md). Where a decision departs from a note, it says so.
 
 ---
 
@@ -310,6 +311,10 @@ Choose the lightest storage that fits each store's churn (design-notes/05):
 
 ## 10. The secular-cycle simulation
 
+> Target trajectories, causal ideals, regime benchmarks, and known gaps against the ideal live in
+> [`SECULAR_CYCLES.md`](SECULAR_CYCLES.md). This section records how the current C++ simulation is
+> structured and the implementation traps around it.
+
 The model began as `FinalSim` in [`Planning/new_model.py`](../Planning/new_model.py) (with
 `economy.py` and `extra_functions.py`), ported to
 [`secular_cycle_system.cpp`](../src/economy/secular_cycle_system.cpp) with its update rules, their
@@ -581,6 +586,9 @@ migration) · partial-map re-evaluation on territory change.
   being overfull, should be what breaks commoner satisfaction then.
 - **Elite satisfaction reads only felt overproduction**, not elite income per head, so the squeeze
   on elites late in a fracture shows in demotion rather than in their discontent.
+- **Legitimacy still multiplies elite births** alongside elite dissatisfaction; per
+  [`SECULAR_CYCLES.md`](SECULAR_CYCLES.md) §4.3, elite biological reproduction should depend on
+  elite dissatisfaction / income squeeze rather than legitimacy.
 - **The cycle ledger isn't shown in game.** It is the hook for a panel of a country's flows.
 
 ## 13. Explicitly NOT now (guard against scope creep)
