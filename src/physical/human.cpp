@@ -27,6 +27,38 @@ constexpr float PI = 3.14159265f;
 constexpr int DX8[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
 constexpr int DY8[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 constexpr float DD8[8] = { 1.f, 1.4142f, 1.f, 1.4142f, 1.f, 1.4142f, 1.f, 1.4142f };
+constexpr float SHORE_PULL = 0.6f; // rank added per metre a plot lies further from the sea than the town centre
+constexpr float SHORE_BAND = 0.5f; // the toll stops this far inland, as a share of the layout radius
+
+// Metres from each cell to the nearest cell of the given kind (two-pass chamfer distance).
+void distance_to(const Grid<std::uint8_t>& kind, std::uint8_t target, float spacing, Grid<float>& out) {
+    out.resize(kind.w, kind.h, 1e30f);
+    for (std::size_t i = 0; i < kind.size(); ++i)
+        if (kind[i] == target) out[i] = 0.f;
+    const float d1 = spacing, d2 = spacing * 1.41421356f;
+    for (int y = 0; y < kind.h; ++y) {
+        for (int x = 0; x < kind.w; ++x) {
+            float& v = out.at(x, y);
+            if (x > 0) v = std::min(v, out.at(x - 1, y) + d1);
+            if (y > 0) {
+                v = std::min(v, out.at(x, y - 1) + d1);
+                if (x > 0) v = std::min(v, out.at(x - 1, y - 1) + d2);
+                if (x + 1 < kind.w) v = std::min(v, out.at(x + 1, y - 1) + d2);
+            }
+        }
+    }
+    for (int y = kind.h - 1; y >= 0; --y) {
+        for (int x = kind.w - 1; x >= 0; --x) {
+            float& v = out.at(x, y);
+            if (x + 1 < kind.w) v = std::min(v, out.at(x + 1, y) + d1);
+            if (y + 1 < kind.h) {
+                v = std::min(v, out.at(x, y + 1) + d1);
+                if (x + 1 < kind.w) v = std::min(v, out.at(x + 1, y + 1) + d2);
+                if (x > 0) v = std::min(v, out.at(x - 1, y + 1) + d2);
+            }
+        }
+    }
+}
 
 // Multi-source Dijkstra over a per-cell cost. Sources carry a starting cost and a label.
 void dijkstra(const Grid<float>& cost, const std::vector<std::pair<int, float>>& sources,
@@ -206,6 +238,7 @@ void Human::build_locations(const Terrain& t, const Ecology& e, const HumanParam
         const float alluvial = 0.3f * e.wetness[i] * (1.f - smoothstep(0.02f, 0.06f, sl));
         farm_suit[i] = saturate((slope_fit * warm * moist + alluvial) * (1.f - e.rock[i]) * (1.f - 0.6f * marsh));
     }
+    distance_to(t.water_kind, WATER_SEA, s, sea_distance);
 
     // seeds on a jittered grid over land
     const float spacing_m = std::sqrt(p.location_km2) * 1000.f;
@@ -321,6 +354,43 @@ void Human::build_settlements(const Terrain& t, const Ecology& e, const WorldSta
         settlements.push_back(std::move(S));
     }
 
+    // a port's centre is its harbour, on the shore nearest its site
+    for (Settlement& S : settlements) {
+        if (!S.port) continue;
+        const int r = static_cast<int>(3000.f / s);
+        const int cx = static_cast<int>(S.x / s);
+        const int cz = static_cast<int>(S.z / s);
+        float best = 1e30f;
+        for (int z = cz - r; z <= cz + r; ++z) {
+            for (int x = cx - r; x <= cx + r; ++x) {
+                if (!t.water_kind.inside(x, z) || t.water_kind.at(x, z) != WATER_NONE) continue;
+                float wx = 0.f, wz = 0.f;
+                int wet = 0;
+                for (int k = 0; k < 8; ++k) {
+                    if (t.water_kind.inside(x + DX8[k], z + DY8[k]) && t.water_kind.at(x + DX8[k], z + DY8[k]) == WATER_SEA) {
+                        wx += static_cast<float>(DX8[k]);
+                        wz += static_cast<float>(DY8[k]);
+                        ++wet;
+                    }
+                }
+                if (wet == 0) continue;
+                const float d = std::hypot(static_cast<float>(x - cx), static_cast<float>(z - cz));
+                if (d < best) {
+                    best = d;
+                    S.port_x = (static_cast<float>(x) + 0.5f) * s;
+                    S.port_z = (static_cast<float>(z) + 0.5f) * s;
+                    S.port_angle = std::atan2(wz, wx);
+                    S.has_port_site = true;
+                }
+            }
+        }
+        if (S.has_port_site) {
+            S.x = S.port_x;
+            S.z = S.port_z;
+            S.location = locations.at(S.x, S.z, s);
+        }
+    }
+
     // village sites: best-first with a minimum spacing, independent of population
     struct Cand {
         float x, z, score;
@@ -377,37 +447,6 @@ void Human::build_settlements(const Terrain& t, const Ecology& e, const WorldSta
         }
     }
 
-    // a shore site for ports
-    for (Settlement& S : settlements) {
-        if (!S.port) continue;
-        const int r = static_cast<int>(3000.f / s);
-        const int cx = static_cast<int>(S.x / s);
-        const int cz = static_cast<int>(S.z / s);
-        float best = 1e30f;
-        for (int z = cz - r; z <= cz + r; ++z) {
-            for (int x = cx - r; x <= cx + r; ++x) {
-                if (!t.water_kind.inside(x, z) || t.water_kind.at(x, z) != WATER_NONE) continue;
-                float wx = 0.f, wz = 0.f;
-                int wet = 0;
-                for (int k = 0; k < 8; ++k) {
-                    if (t.water_kind.inside(x + DX8[k], z + DY8[k]) && t.water_kind.at(x + DX8[k], z + DY8[k]) == WATER_SEA) {
-                        wx += static_cast<float>(DX8[k]);
-                        wz += static_cast<float>(DY8[k]);
-                        ++wet;
-                    }
-                }
-                if (wet == 0) continue;
-                const float d = std::hypot(static_cast<float>(x - cx), static_cast<float>(z - cz));
-                if (d < best) {
-                    best = d;
-                    S.port_x = (static_cast<float>(x) + 0.5f) * s;
-                    S.port_z = (static_cast<float>(z) + 0.5f) * s;
-                    S.port_angle = std::atan2(wz, wx);
-                    S.has_port_site = true;
-                }
-            }
-        }
-    }
     settlements_ms = ms_since(t0);
 }
 
@@ -448,6 +487,10 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
             while (R < r_need * 1.25f) R *= 1.41421356f;
             S.layout_radius = R;
             S.radius = r_need;
+            const float band = SHORE_BAND * R;
+            auto shore_at = [&](float x, float z) { return std::min(sea_distance.bilinear(x / s - 0.5f, z / s - 0.5f), band); };
+            const float shore0 = shore_at(S.x, S.z);
+            auto rank_at = [&](float x, float z, float netd) { return netd + SHORE_PULL * (shore_at(x, z) - shore0); };
 
             // --- streets: grown best-first by network distance, so inner streets never depend on R ---
             struct Branch {
@@ -460,7 +503,8 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
             std::priority_queue<Branch, std::vector<Branch>, decltype(cmp)> open(cmp);
             DiscHash street_hash(40.f);
             const float step = 20.f;
-            // roads through town become its main streets
+            // roads through town become its main streets, and side streets leave them as they leave main streets
+            std::vector<Branch> road_branches;
             for (std::size_t ri = 0; ri < road_points.size(); ++ri) {
                 const auto& bx = road_box[ri];
                 if (bx[0] > S.x + R || bx[2] < S.x - R || bx[1] > S.z + R || bx[3] < S.z - R) continue;
@@ -469,24 +513,47 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
                 road.level = 0;
                 road.width = 7.f;
                 road.road = true;
-                float acc = 0.f;
-                float best_d = 1e30f;
                 for (std::size_t k = 0; k + 1 < rp.size(); k += 2) {
-                    const float d = std::hypot(rp[k] - S.x, rp[k + 1] - S.z);
-                    if (d < R) {
+                    if (std::hypot(rp[k] - S.x, rp[k + 1] - S.z) < R) {
                         road.x.push_back(rp[k]);
                         road.z.push_back(rp[k + 1]);
-                        best_d = std::min(best_d, d);
                     } else if (!road.x.empty()) {
                         break;
                     }
                 }
-                (void)acc;
-                if (road.x.size() >= 2 && best_d < 150.f) {
-                    road.start_distance = best_d;
-                    for (std::size_t k = 0; k < road.x.size(); ++k) street_hash.add(road.x[k], road.z[k], 4.f);
-                    S.streets.push_back(std::move(road));
+                const std::size_t n = road.x.size();
+                if (n < 2) continue;
+                // network distance runs both ways from the road's point nearest the centre
+                std::vector<float> cum(n, 0.f);
+                std::size_t near = 0;
+                float best_d = 1e30f;
+                for (std::size_t k = 0; k < n; ++k) {
+                    if (k > 0) cum[k] = cum[k - 1] + std::hypot(road.x[k] - road.x[k - 1], road.z[k] - road.z[k - 1]);
+                    const float d = std::hypot(road.x[k] - S.x, road.z[k] - S.z);
+                    if (d < best_d) {
+                        best_d = d;
+                        near = k;
+                    }
                 }
+                if (best_d >= 150.f) continue;
+                road.rank.resize(n);
+                float next_spawn = 40.f;
+                for (std::size_t k = 0; k < n; ++k) {
+                    const float netd = best_d + std::fabs(cum[k] - cum[near]);
+                    road.rank[k] = rank_at(road.x[k], road.z[k], netd);
+                    street_hash.add(road.x[k], road.z[k], 4.f);
+                    if (k == 0 || k + 1 == n || cum[k] < next_spawn) continue;
+                    const std::uint32_t hk = hash2(static_cast<std::int32_t>(road.x[k]), static_cast<std::int32_t>(road.z[k]), S.seed ^ SALT_STREET);
+                    next_spawn = cum[k] + 70.f + 60.f * unit(hk);
+                    const float a = std::atan2(road.z[k + 1] - road.z[k - 1], road.x[k + 1] - road.x[k - 1]);
+                    for (int side = -1; side <= 1; side += 2) {
+                        const std::uint32_t ch = rehash(hk, static_cast<std::uint32_t>(side + 2));
+                        if (unit(ch) > 0.72f) continue;
+                        const float ca = a + static_cast<float>(side) * (PI * 0.5f + (unit(rehash(ch, 1)) - 0.5f) * 0.5f);
+                        road_branches.push_back({ road.x[k], road.z[k], ca, netd, 1, ch, 250.f + 450.f * unit(rehash(ch, 2)) });
+                    }
+                }
+                S.streets.push_back(std::move(road));
             }
             // a settlement whose site, size class and roads are unchanged keeps its exact layout
             std::uint64_t key = fnv1a(FNV_BASIS, &S.seed, sizeof S.seed);
@@ -506,16 +573,19 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
                     const float a = 2.f * PI * (static_cast<float>(m) + 0.35f * unit(rehash(S.seed, static_cast<std::uint32_t>(m)))) / static_cast<float>(mains);
                     open.push({ S.x, S.z, a, 0.f, 0, rehash(S.seed, 100U + static_cast<std::uint32_t>(m)), R });
                 }
+                for (const Branch& b : road_branches) open.push(b);
+                // lanes keep branching until they run into each other, so the network fills the disc
+                const int max_streets = 1000 + static_cast<int>(R * R / 1000.f);
                 int guard = 0;
-                while (!open.empty() && guard++ < 4000) {
+                while (!open.empty() && guard++ < max_streets) {
                     Branch b = open.top();
                     open.pop();
                     Street str;
                     str.level = b.level;
                     str.width = b.level == 0 ? 6.f : (b.level == 1 ? 4.5f : 3.5f);
-                    str.start_distance = b.dist;
                     str.x.push_back(b.x);
                     str.z.push_back(b.z);
+                    str.rank.push_back(rank_at(b.x, b.z, b.dist));
                     float x = b.x, z = b.z, a = b.angle, d = b.dist, len = 0.f;
                     const float spawn_every = 70.f + 60.f * unit(rehash(b.id, 7));
                     float next_spawn = spawn_every * (0.5f + 0.5f * unit(rehash(b.id, 8)));
@@ -546,15 +616,16 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
                         const bool near_other = street_hash.hits(x, z, b.level == 0 ? 6.f : 10.f);
                         str.x.push_back(x);
                         str.z.push_back(z);
+                        str.rank.push_back(rank_at(x, z, d));
                         if (near_other && k > 2) break;
-                        if (len >= next_spawn && b.level < 2) {
+                        if (len >= next_spawn) {
                             next_spawn += spawn_every;
                             for (int side = -1; side <= 1; side += 2) {
                                 const std::uint32_t ch = rehash(b.id, 2000U + static_cast<std::uint32_t>(k * 2 + (side > 0)));
                                 if (unit(ch) > 0.72f) continue;
                                 const float ca = a + static_cast<float>(side) * (PI * 0.5f + (unit(rehash(ch, 1)) - 0.5f) * 0.5f);
                                 const float budget = b.level == 0 ? 250.f + 450.f * unit(rehash(ch, 2)) : 90.f + 200.f * unit(rehash(ch, 2));
-                                open.push({ x, z, ca, d, b.level + 1, ch, budget });
+                                open.push({ x, z, ca, d, std::min(b.level + 1, 2), ch, budget });
                             }
                         }
                     }
@@ -564,7 +635,7 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
                     }
                 }
 
-                // --- plots along both sides of every street, accepted in order of network distance ---
+                // --- plots along both sides of every street, accepted in order of rank ---
                 struct Cand {
                     Plot plot;
                     float priority;
@@ -583,7 +654,7 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
                             const float f = (next - along) / sl;
                             const float px = str.x[q] + sx * f;
                             const float pz = str.z[q] + sz * f;
-                            const float netd = str.start_distance + next;
+                            const float rk = str.rank[q] + (str.rank[q + 1] - str.rank[q]) * f;
                             for (int side = -1; side <= 1; side += 2) {
                                 for (int row = 0; row < 2; ++row) {
                                     const std::uint32_t hh = hash2(static_cast<std::int32_t>(px * 4.f), static_cast<std::int32_t>(pz * 4.f), SALT_PLOT + static_cast<std::uint32_t>(side + 2 + row * 4));
@@ -596,10 +667,10 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
                                     pl.angle = std::atan2(dz, dx);
                                     pl.width = wdt;
                                     pl.depth = dep;
-                                    pl.centrality = netd + off;
+                                    pl.centrality = rk + off;
                                     pl.hash = hh;
                                     pl.row = static_cast<std::uint8_t>(row);
-                                    const float pr = netd + off * 0.5f + 8.f * unit(rehash(hh, 2)) + (row ? R * 0.22f : 0.f) + static_cast<float>(str.level) * 12.f;
+                                    const float pr = rk + off * 0.5f + 8.f * unit(rehash(hh, 2)) + (row ? R * 0.22f : 0.f) + static_cast<float>(str.level) * 12.f;
                                     cands.push_back({ pl, pr });
                                 }
                             }

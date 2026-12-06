@@ -857,7 +857,7 @@ PhysicalWorld::Ribbon PhysicalWorld::build_ribbon(int what) const {
                 if (st.road) continue;
                 xs.clear();
                 zs.clear();
-                for (std::size_t i = 0; i < st.x.size() && std::hypot(st.x[i] - S.x, st.z[i] - S.z) < reach; ++i) {
+                for (std::size_t i = 0; i < st.x.size() && st.rank[i] < reach; ++i) {
                     xs.push_back(st.x[i]);
                     zs.push_back(st.z[i]);
                 }

@@ -71,7 +71,7 @@ struct Plot {
     float x, z;          // world metres
     float angle;         // facing, radians about +y
     float width, depth;  // footprint, metres
-    float centrality;    // network distance from the centre, metres
+    float centrality;    // rank: distance from the centre along streets, plus the shore toll (metres)
     std::uint32_t hash;
     std::uint8_t row;    // 0 fronts the street, 1 behind it
 };
@@ -79,7 +79,7 @@ struct Plot {
 struct Street {
     std::vector<float> x, z;
     float width = 5.f;
-    float start_distance = 0.f; // network distance from the centre at its first point
+    std::vector<float> rank;    // centrality at each point, as for plots
     int level = 0;              // 0 main, 1 side, 2 lane
     bool road = false;          // a network road through town (drawn with the roads)
 };
@@ -116,6 +116,7 @@ struct Building {
 struct Human {
     Locations locations;
     Grid<float> travel_cost;   // hours to cross a base cell
+    Grid<float> sea_distance;  // metres to the nearest sea cell
     Grid<float> access;        // hours from the nearest settlement, discounted by its size
     Grid<float> farm_suit;     // 0..1 cultivation suitability
     std::vector<Settlement> settlements;
