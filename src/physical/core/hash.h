@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace rota::physical {
@@ -29,6 +30,14 @@ inline float unit(std::uint32_t h) { return static_cast<float>(h >> 8) * (1.0f /
 
 // A second independent draw from the same hash.
 inline std::uint32_t rehash(std::uint32_t h, std::uint32_t salt) { return hash_u32(h ^ (salt * 0x9e3779b9U)); }
+
+// FNV-1a over raw bytes, for content keys and change detection.
+inline std::uint64_t fnv1a(std::uint64_t h, const void* data, std::size_t n) {
+    const auto* b = static_cast<const unsigned char*>(data);
+    for (std::size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ULL;
+    return h;
+}
+constexpr std::uint64_t FNV_BASIS = 14695981039346656037ULL;
 
 // Stream salts: one per kind of decision, so two decisions at one place never share a draw.
 enum Salt : std::uint32_t {

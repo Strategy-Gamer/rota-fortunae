@@ -363,6 +363,7 @@ Dictionary PhysicalWorld::stats() const {
     d["bridges"] = static_cast<int64_t>(N.bridges.size());
     d["mines"] = static_cast<int64_t>(N.mines.size());
     d["rivers"] = visible;
+    d["layouts_reused"] = H.layouts_reused;
     return d;
 }
 

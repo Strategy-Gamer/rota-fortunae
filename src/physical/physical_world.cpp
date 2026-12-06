@@ -23,6 +23,7 @@ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std:
 
 constexpr float SYMBOL_POPULATION = 25.f; // people a settlement needs per 2^level to keep a symbol
 constexpr float LANE_HALF_WIDTH = 1.25f; // farm lanes between field blocks; terrain.gdshader draws them
+constexpr int DIFF_TILE = 16;            // base cells per side of a change-tracking tile
 
 std::int64_t bin_key(int a, int b) { return (static_cast<std::int64_t>(a) << 32) ^ static_cast<std::uint32_t>(b); }
 
@@ -263,6 +264,7 @@ void PhysicalWorld::generate() {
         timings_.emplace_back(name, ms_since(t));
     };
     if (from <= STAGE_TERRAIN) {
+        human_.layout_cache.clear();
         timed("terrain", [&] { terrain_.build(terrain_params_); });
         timings_.emplace_back("  smooth", terrain_.timings.smooth_ms);
         timings_.emplace_back("  water", terrain_.timings.water_ms);
@@ -311,28 +313,69 @@ void PhysicalWorld::generate() {
 
     for (int s = from; s < STAGE_NONE; ++s) ++versions_[s];
     // what changed, for selective re-rendering
-    if (from <= STAGE_LOCATIONS) {
+    auto settlements = settlement_marks();
+    auto routes = route_marks();
+    if (from <= STAGE_LOCATIONS || from == STAGE_OBJECTS) {
         dirty_rects_.push_back({ 0.f, 0.f, terrain_.width_m(), terrain_.depth_m() });
     } else {
-        if (from <= STAGE_LAND_USE) diff_land_use();
-        if (from == STAGE_OBJECTS) dirty_rects_.push_back({ 0.f, 0.f, terrain_.width_m(), terrain_.depth_m() });
+        diff_objects(settlements, routes);
     }
     prev_cultivated_ = human_.cultivated;
     prev_forest_ = human_.forest;
     prev_urban_ = human_.urban;
-    prev_built_.clear();
-    for (const auto& s : human_.settlements) prev_built_.push_back(s.built);
+    prev_settlements_ = std::move(settlements);
+    prev_routes_ = std::move(routes);
     dirty_ = STAGE_NONE;
 }
 
-void PhysicalWorld::diff_land_use() {
-    // tiles of 16 base cells whose land use moved noticeably, merged into rows of runs
+std::vector<PhysicalWorld::SettlementMark> PhysicalWorld::settlement_marks() const {
+    std::vector<std::uint64_t> content(human_.settlements.size(), FNV_BASIS);
+    for (const Building& b : human_.buildings) {
+        std::uint64_t& h = content[static_cast<std::size_t>(b.settlement)];
+        h = fnv1a(h, &b.x, sizeof(float) * 5);
+        h = fnv1a(h, &b.kind, sizeof b.kind);
+        h = fnv1a(h, &b.lit, sizeof b.lit);
+    }
+    std::vector<SettlementMark> out;
+    out.reserve(human_.settlements.size());
+    for (std::size_t i = 0; i < human_.settlements.size(); ++i) {
+        const Settlement& S = human_.settlements[i];
+        out.push_back({ S.seed, content[i], S.x, S.z, std::max(S.layout_radius, S.radius) + 60.f });
+    }
+    std::sort(out.begin(), out.end(), [](const SettlementMark& a, const SettlementMark& b) { return a.id < b.id || (a.id == b.id && a.x < b.x); });
+    return out;
+}
+
+std::vector<PhysicalWorld::RouteMark> PhysicalWorld::route_marks() const {
+    constexpr int T = DIFF_TILE;
+    const int tw = (terrain_.source.w + T - 1) / T, th = (terrain_.source.h + T - 1) / T;
+    const float ts = T * terrain_.spacing;
+    std::vector<RouteMark> out;
+    for (const Route& r : network_.routes) {
+        if (r.kind == ROUTE_SEA || r.x.empty()) continue;
+        RouteMark m;
+        m.id = fnv1a(fnv1a(fnv1a(FNV_BASIS, &r.kind, sizeof r.kind), r.x.data(), r.x.size() * sizeof(float)), r.z.data(), r.z.size() * sizeof(float));
+        for (std::size_t i = 0; i < r.x.size(); ++i) {
+            const int tx = std::clamp(static_cast<int>(r.x[i] / ts), 0, tw - 1);
+            const int ty = std::clamp(static_cast<int>(r.z[i] / ts), 0, th - 1);
+            m.tiles.push_back(ty * tw + tx);
+        }
+        std::sort(m.tiles.begin(), m.tiles.end());
+        m.tiles.erase(std::unique(m.tiles.begin(), m.tiles.end()), m.tiles.end());
+        out.push_back(std::move(m));
+    }
+    std::sort(out.begin(), out.end(), [](const RouteMark& a, const RouteMark& b) { return a.id < b.id; });
+    return out;
+}
+
+void PhysicalWorld::diff_objects(const std::vector<SettlementMark>& settlements, const std::vector<RouteMark>& routes) {
+    // tiles of base cells whose land use, buildings or roads changed, merged into rows of runs
     const int w = terrain_.source.w, h = terrain_.source.h;
     if (prev_cultivated_.w != w || prev_cultivated_.h != h) {
         dirty_rects_.push_back({ 0.f, 0.f, terrain_.width_m(), terrain_.depth_m() });
         return;
     }
-    constexpr int T = 16;
+    constexpr int T = DIFF_TILE;
     const int tw = (w + T - 1) / T, th = (h + T - 1) / T;
     std::vector<char> tile(static_cast<std::size_t>(tw) * th, 0);
     for (int y = 0; y < h; ++y) {
@@ -344,21 +387,49 @@ void PhysicalWorld::diff_land_use() {
             }
         }
     }
-    // settlements whose buildings changed
-    for (std::size_t si = 0; si < human_.settlements.size(); ++si) {
-        const auto& s = human_.settlements[si];
-        const int before = si < prev_built_.size() ? prev_built_[si] : -1;
-        if (before == s.built && si < prev_built_.size()) continue;
-        const float r = std::max(s.layout_radius, s.radius) + 50.f;
-        for (int ty = std::max(0, static_cast<int>((s.z - r) / (T * terrain_.spacing))); ty <= std::min(th - 1, static_cast<int>((s.z + r) / (T * terrain_.spacing))); ++ty)
-            for (int tx = std::max(0, static_cast<int>((s.x - r) / (T * terrain_.spacing))); tx <= std::min(tw - 1, static_cast<int>((s.x + r) / (T * terrain_.spacing))); ++tx)
-                tile[static_cast<std::size_t>(ty) * tw + tx] = 1;
-    }
-    if (prev_built_.size() != human_.settlements.size()) {
-        dirty_rects_.push_back({ 0.f, 0.f, terrain_.width_m(), terrain_.depth_m() });
-        return;
-    }
     const float ts = T * terrain_.spacing;
+    auto mark_disc = [&](float x, float z, float r) {
+        for (int ty = std::max(0, static_cast<int>((z - r) / ts)); ty <= std::min(th - 1, static_cast<int>((z + r) / ts)); ++ty)
+            for (int tx = std::max(0, static_cast<int>((x - r) / ts)); tx <= std::min(tw - 1, static_cast<int>((x + r) / ts)); ++tx)
+                tile[static_cast<std::size_t>(ty) * tw + tx] = 1;
+    };
+    // settlements that appeared, vanished, or whose buildings changed (both lists sorted by id)
+    for (std::size_t i = 0, j = 0; i < settlements.size() || j < prev_settlements_.size();) {
+        const SettlementMark* a = i < settlements.size() ? &settlements[i] : nullptr;
+        const SettlementMark* b = j < prev_settlements_.size() ? &prev_settlements_[j] : nullptr;
+        if (a && (!b || a->id < b->id)) {
+            mark_disc(a->x, a->z, a->r);
+            ++i;
+        } else if (b && (!a || b->id < a->id)) {
+            mark_disc(b->x, b->z, b->r);
+            ++j;
+        } else {
+            if (a->content != b->content) {
+                mark_disc(a->x, a->z, a->r);
+                mark_disc(b->x, b->z, b->r);
+            }
+            ++i;
+            ++j;
+        }
+    }
+    // routes that appeared or vanished (a rerouted road is both)
+    for (std::size_t i = 0, j = 0; i < routes.size() || j < prev_routes_.size();) {
+        const RouteMark* a = i < routes.size() ? &routes[i] : nullptr;
+        const RouteMark* b = j < prev_routes_.size() ? &prev_routes_[j] : nullptr;
+        const RouteMark* changed = nullptr;
+        if (a && (!b || a->id < b->id)) {
+            changed = a;
+            ++i;
+        } else if (b && (!a || b->id < a->id)) {
+            changed = b;
+            ++j;
+        } else {
+            ++i;
+            ++j;
+        }
+        if (changed)
+            for (const int t : changed->tiles) tile[static_cast<std::size_t>(t)] = 1;
+    }
     for (int ty = 0; ty < th; ++ty) {
         int run = -1;
         for (int tx = 0; tx <= tw; ++tx) {

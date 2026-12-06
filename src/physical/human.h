@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace rota::physical {
@@ -135,6 +136,15 @@ struct Human {
     void build_land_use(const Terrain& t, const Ecology& e, const WorldState& s, const HumanParams& p, std::uint32_t seed);
 
     double locations_ms = 0, settlements_ms = 0, layouts_ms = 0, land_use_ms = 0;
+
+    // Streets and plots by everything they depend on (site, size class, roads through town), so
+    // a settlement whose inputs didn't change keeps its exact layout. Clear it when the terrain changes.
+    struct CachedLayout {
+        std::vector<Street> streets;
+        std::vector<Plot> plots;
+    };
+    std::unordered_map<std::uint64_t, CachedLayout> layout_cache;
+    int layouts_reused = 0;
 
     // Index of rows sorted by farm value within each location, cached between population changes.
     std::vector<std::vector<int>> farm_rank;

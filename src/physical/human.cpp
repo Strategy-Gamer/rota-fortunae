@@ -5,6 +5,7 @@
 #include "core/parallel.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <numeric>
@@ -416,189 +417,230 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
     buildings.clear();
     const float era = st.era;
 
-    for (std::size_t si = 0; si < settlements.size(); ++si) {
-        Settlement& S = settlements[si];
-        S.streets.clear();
-        S.plots.clear();
-        S.built = 0;
-        if (S.population < 20.f) continue;
-        const float pph = p.people_per_house * (S.population > 3000.f ? 1.6f : 1.f) * (era >= 3.f ? 1.4f : 1.f);
-        const int need = static_cast<int>(std::ceil(S.population / pph));
-        const float plot_area = p.house_spacing * p.house_spacing * 1.6f;
-        // grow the layout for comfortably more plots than needed, rounded up to a power of two so
-        // a modest change in population re-grows nothing
-        const float r_need = std::sqrt(static_cast<float>(need) * plot_area * 2.2f / PI) + 60.f;
-        float R = 120.f;
-        while (R < r_need * 1.25f) R *= 1.41421356f;
-        S.layout_radius = R;
-        S.radius = r_need;
-
-        // --- streets: grown best-first by network distance, so inner streets never depend on R ---
-        struct Branch {
-            float x, z, angle, dist;
-            int level;
-            std::uint32_t id;
-            float budget;
-        };
-        auto cmp = [](const Branch& a, const Branch& b) { return a.dist > b.dist || (a.dist == b.dist && a.id > b.id); };
-        std::priority_queue<Branch, std::vector<Branch>, decltype(cmp)> open(cmp);
-        DiscHash street_hash(40.f);
-        const float step = 20.f;
-        // roads through town become its main streets
-        for (const auto& rp : road_points) {
-            Street road;
-            road.level = 0;
-            road.width = 7.f;
-            float acc = 0.f;
-            float best_d = 1e30f;
-            for (std::size_t k = 0; k + 1 < rp.size(); k += 2) {
-                const float d = std::hypot(rp[k] - S.x, rp[k + 1] - S.z);
-                if (d < R) {
-                    road.x.push_back(rp[k]);
-                    road.z.push_back(rp[k + 1]);
-                    best_d = std::min(best_d, d);
-                } else if (!road.x.empty()) {
-                    break;
-                }
-            }
-            (void)acc;
-            if (road.x.size() >= 2 && best_d < 150.f) {
-                road.start_distance = best_d;
-                for (std::size_t k = 0; k < road.x.size(); ++k) street_hash.add(road.x[k], road.z[k], 4.f);
-                S.streets.push_back(std::move(road));
-            }
-        }
-        const int mains = 3 + static_cast<int>(S.seed % 3U);
-        for (int m = 0; m < mains; ++m) {
-            const float a = 2.f * PI * (static_cast<float>(m) + 0.35f * unit(rehash(S.seed, static_cast<std::uint32_t>(m)))) / static_cast<float>(mains);
-            open.push({ S.x, S.z, a, 0.f, 0, rehash(S.seed, 100U + static_cast<std::uint32_t>(m)), R });
-        }
-        int guard = 0;
-        while (!open.empty() && guard++ < 4000) {
-            Branch b = open.top();
-            open.pop();
-            Street str;
-            str.level = b.level;
-            str.width = b.level == 0 ? 6.f : (b.level == 1 ? 4.5f : 3.5f);
-            str.start_distance = b.dist;
-            str.x.push_back(b.x);
-            str.z.push_back(b.z);
-            float x = b.x, z = b.z, a = b.angle, d = b.dist, len = 0.f;
-            const float spawn_every = 70.f + 60.f * unit(rehash(b.id, 7));
-            float next_spawn = spawn_every * (0.5f + 0.5f * unit(rehash(b.id, 8)));
-            int k = 0;
-            while (len < b.budget) {
-                const std::uint32_t sh = rehash(b.id, 1000U + static_cast<std::uint32_t>(k));
-                a += (unit(sh) - 0.5f) * 0.5f * p.street_wander;
-                // try straight, then turn away from steep ground
-                bool moved = false;
-                for (int tr = 0; tr < 5 && !moved; ++tr) {
-                    const float ta = a + (tr == 0 ? 0.f : (tr % 2 ? 1.f : -1.f) * 0.45f * static_cast<float>((tr + 1) / 2));
-                    const float nx = x + std::cos(ta) * step;
-                    const float nz = z + std::sin(ta) * step;
-                    if (nx < 0 || nz < 0 || nx >= t.width_m() || nz >= t.depth_m()) continue;
-                    const int ci = cell_of(nx, nz, s, t.prepared.w, t.prepared.h);
-                    if (t.water_kind[static_cast<std::size_t>(ci)] != WATER_NONE) continue;
-                    if (t.slope_at(nx, nz) > 0.32f) continue;
-                    if (std::hypot(nx - S.x, nz - S.z) > R) continue;
-                    a = ta;
-                    x = nx;
-                    z = nz;
-                    moved = true;
-                }
-                if (!moved) break;
-                len += step;
-                d += step;
-                ++k;
-                const bool near_other = street_hash.hits(x, z, b.level == 0 ? 6.f : 10.f);
-                str.x.push_back(x);
-                str.z.push_back(z);
-                if (near_other && k > 2) break;
-                if (len >= next_spawn && b.level < 2) {
-                    next_spawn += spawn_every;
-                    for (int side = -1; side <= 1; side += 2) {
-                        const std::uint32_t ch = rehash(b.id, 2000U + static_cast<std::uint32_t>(k * 2 + (side > 0)));
-                        if (unit(ch) > 0.72f) continue;
-                        const float ca = a + static_cast<float>(side) * (PI * 0.5f + (unit(rehash(ch, 1)) - 0.5f) * 0.5f);
-                        const float budget = b.level == 0 ? 250.f + 450.f * unit(rehash(ch, 2)) : 90.f + 200.f * unit(rehash(ch, 2));
-                        open.push({ x, z, ca, d, b.level + 1, ch, budget });
-                    }
-                }
-            }
-            if (str.x.size() >= 2) {
-                for (std::size_t q = 1; q < str.x.size(); ++q) street_hash.add(str.x[q], str.z[q], str.width * 0.5f);
-                S.streets.push_back(std::move(str));
-            }
-        }
-
-        // --- plots along both sides of every street, accepted in order of network distance ---
-        struct Cand {
-            Plot plot;
-            float priority;
-        };
-        std::vector<Cand> cands;
-        for (const Street& str : S.streets) {
-            float along = 0.f;
-            float next = p.house_spacing * 0.5f;
-            for (std::size_t q = 0; q + 1 < str.x.size(); ++q) {
-                const float sx = str.x[q + 1] - str.x[q];
-                const float sz = str.z[q + 1] - str.z[q];
-                const float sl = std::hypot(sx, sz);
-                if (sl < 1e-3f) continue;
-                const float dx = sx / sl, dz = sz / sl;
-                while (next <= along + sl) {
-                    const float f = (next - along) / sl;
-                    const float px = str.x[q] + sx * f;
-                    const float pz = str.z[q] + sz * f;
-                    const float netd = str.start_distance + next;
-                    for (int side = -1; side <= 1; side += 2) {
-                        for (int row = 0; row < 2; ++row) {
-                            const std::uint32_t hh = hash2(static_cast<std::int32_t>(px * 4.f), static_cast<std::int32_t>(pz * 4.f), SALT_PLOT + static_cast<std::uint32_t>(side + 2 + row * 4));
-                            const float wdt = p.house_spacing * (0.62f + 0.25f * unit(hh));
-                            const float dep = p.house_spacing * (0.55f + 0.3f * unit(rehash(hh, 1)));
-                            const float off = str.width * 0.5f + 1.5f + dep * 0.5f + static_cast<float>(row) * (dep + 3.f);
-                            Plot pl;
-                            pl.x = px - dz * off * static_cast<float>(side);
-                            pl.z = pz + dx * off * static_cast<float>(side);
-                            pl.angle = std::atan2(dz, dx);
-                            pl.width = wdt;
-                            pl.depth = dep;
-                            pl.centrality = netd + off;
-                            pl.hash = hh;
-                            pl.row = static_cast<std::uint8_t>(row);
-                            const float pr = netd + off * 0.5f + 8.f * unit(rehash(hh, 2)) + (row ? R * 0.22f : 0.f) + static_cast<float>(str.level) * 12.f;
-                            cands.push_back({ pl, pr });
-                        }
-                    }
-                    next += p.house_spacing * (0.85f + 0.3f * unit(hash2(static_cast<std::int32_t>(px), static_cast<std::int32_t>(pz), SALT_PLOT)));
-                }
-                along += sl;
-            }
-        }
-        std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
-            return a.priority < b.priority || (a.priority == b.priority && a.plot.hash < b.plot.hash);
-        });
-        DiscHash plot_hash(30.f);
-        for (const Cand& c : cands) {
-            const Plot& pl = c.plot;
-            const float rad = 0.5f * std::max(pl.width, pl.depth) * 0.92f;
-            if (plot_hash.hits(pl.x, pl.z, rad)) continue;
-            if (street_hash.hits(pl.x, pl.z, rad * 0.75f)) continue;
-            if (pl.x < 0 || pl.z < 0 || pl.x >= t.width_m() || pl.z >= t.depth_m()) continue;
-            const int ci = cell_of(pl.x, pl.z, s, t.prepared.w, t.prepared.h);
-            if (t.water_kind[static_cast<std::size_t>(ci)] != WATER_NONE) continue;
-            if (t.height_at(pl.x, pl.z) < t.water_level[static_cast<std::size_t>(ci)] + 0.8f) continue;
-            if (t.slope_at(pl.x, pl.z) > 0.45f) continue;
-            plot_hash.add(pl.x, pl.z, rad);
-            S.plots.push_back(pl);
-        }
-        S.built = std::min(static_cast<int>(S.plots.size()), need);
-        if (S.built > 0) {
-            float maxc = 0.f;
-            for (int q = 0; q < S.built; ++q) maxc = std::max(maxc, S.plots[static_cast<std::size_t>(q)].centrality);
-            S.radius = maxc;
+    std::vector<std::array<float, 4>> road_box(road_points.size());
+    for (std::size_t ri = 0; ri < road_points.size(); ++ri) {
+        auto& bx = road_box[ri];
+        bx = { 1e30f, 1e30f, -1e30f, -1e30f };
+        for (std::size_t k = 0; k + 1 < road_points[ri].size(); k += 2) {
+            bx[0] = std::min(bx[0], road_points[ri][k]);
+            bx[1] = std::min(bx[1], road_points[ri][k + 1]);
+            bx[2] = std::max(bx[2], road_points[ri][k]);
+            bx[3] = std::max(bx[3], road_points[ri][k + 1]);
         }
     }
+    std::vector<std::uint64_t> keys(settlements.size(), 0);
+    std::vector<char> fresh(settlements.size(), 0);
+    // each settlement writes only itself, so the layouts don't depend on scheduling
+    parallel_ranges(static_cast<int>(settlements.size()), [&](int first, int last) {
+        for (std::size_t si = static_cast<std::size_t>(first); si < static_cast<std::size_t>(last); ++si) {
+            Settlement& S = settlements[si];
+            S.streets.clear();
+            S.plots.clear();
+            S.built = 0;
+            if (S.population < 20.f) continue;
+            const float pph = p.people_per_house * (S.population > 3000.f ? 1.6f : 1.f) * (era >= 3.f ? 1.4f : 1.f);
+            const int need = static_cast<int>(std::ceil(S.population / pph));
+            const float plot_area = p.house_spacing * p.house_spacing * 1.6f;
+            // grow the layout for comfortably more plots than needed, rounded up to a power of two so
+            // a modest change in population re-grows nothing
+            const float r_need = std::sqrt(static_cast<float>(need) * plot_area * 2.2f / PI) + 60.f;
+            float R = 120.f;
+            while (R < r_need * 1.25f) R *= 1.41421356f;
+            S.layout_radius = R;
+            S.radius = r_need;
+
+            // --- streets: grown best-first by network distance, so inner streets never depend on R ---
+            struct Branch {
+                float x, z, angle, dist;
+                int level;
+                std::uint32_t id;
+                float budget;
+            };
+            auto cmp = [](const Branch& a, const Branch& b) { return a.dist > b.dist || (a.dist == b.dist && a.id > b.id); };
+            std::priority_queue<Branch, std::vector<Branch>, decltype(cmp)> open(cmp);
+            DiscHash street_hash(40.f);
+            const float step = 20.f;
+            // roads through town become its main streets
+            for (std::size_t ri = 0; ri < road_points.size(); ++ri) {
+                const auto& bx = road_box[ri];
+                if (bx[0] > S.x + R || bx[2] < S.x - R || bx[1] > S.z + R || bx[3] < S.z - R) continue;
+                const auto& rp = road_points[ri];
+                Street road;
+                road.level = 0;
+                road.width = 7.f;
+                float acc = 0.f;
+                float best_d = 1e30f;
+                for (std::size_t k = 0; k + 1 < rp.size(); k += 2) {
+                    const float d = std::hypot(rp[k] - S.x, rp[k + 1] - S.z);
+                    if (d < R) {
+                        road.x.push_back(rp[k]);
+                        road.z.push_back(rp[k + 1]);
+                        best_d = std::min(best_d, d);
+                    } else if (!road.x.empty()) {
+                        break;
+                    }
+                }
+                (void)acc;
+                if (road.x.size() >= 2 && best_d < 150.f) {
+                    road.start_distance = best_d;
+                    for (std::size_t k = 0; k < road.x.size(); ++k) street_hash.add(road.x[k], road.z[k], 4.f);
+                    S.streets.push_back(std::move(road));
+                }
+            }
+            // a settlement whose site, size class and roads are unchanged keeps its exact layout
+            std::uint64_t key = fnv1a(FNV_BASIS, &S.seed, sizeof S.seed);
+            for (const float v : { S.x, S.z, R, p.house_spacing, p.street_wander }) key = fnv1a(key, &v, sizeof v);
+            for (const Street& rs : S.streets) {
+                key = fnv1a(key, rs.x.data(), rs.x.size() * sizeof(float));
+                key = fnv1a(key, rs.z.data(), rs.z.size() * sizeof(float));
+            }
+            keys[si] = key;
+            if (const auto it = layout_cache.find(key); it != layout_cache.end()) {
+                S.streets = it->second.streets;
+                S.plots = it->second.plots;
+            } else {
+                fresh[si] = 1;
+                const int mains = 3 + static_cast<int>(S.seed % 3U);
+                for (int m = 0; m < mains; ++m) {
+                    const float a = 2.f * PI * (static_cast<float>(m) + 0.35f * unit(rehash(S.seed, static_cast<std::uint32_t>(m)))) / static_cast<float>(mains);
+                    open.push({ S.x, S.z, a, 0.f, 0, rehash(S.seed, 100U + static_cast<std::uint32_t>(m)), R });
+                }
+                int guard = 0;
+                while (!open.empty() && guard++ < 4000) {
+                    Branch b = open.top();
+                    open.pop();
+                    Street str;
+                    str.level = b.level;
+                    str.width = b.level == 0 ? 6.f : (b.level == 1 ? 4.5f : 3.5f);
+                    str.start_distance = b.dist;
+                    str.x.push_back(b.x);
+                    str.z.push_back(b.z);
+                    float x = b.x, z = b.z, a = b.angle, d = b.dist, len = 0.f;
+                    const float spawn_every = 70.f + 60.f * unit(rehash(b.id, 7));
+                    float next_spawn = spawn_every * (0.5f + 0.5f * unit(rehash(b.id, 8)));
+                    int k = 0;
+                    while (len < b.budget) {
+                        const std::uint32_t sh = rehash(b.id, 1000U + static_cast<std::uint32_t>(k));
+                        a += (unit(sh) - 0.5f) * 0.5f * p.street_wander;
+                        // try straight, then turn away from steep ground
+                        bool moved = false;
+                        for (int tr = 0; tr < 5 && !moved; ++tr) {
+                            const float ta = a + (tr == 0 ? 0.f : (tr % 2 ? 1.f : -1.f) * 0.45f * static_cast<float>((tr + 1) / 2));
+                            const float nx = x + std::cos(ta) * step;
+                            const float nz = z + std::sin(ta) * step;
+                            if (nx < 0 || nz < 0 || nx >= t.width_m() || nz >= t.depth_m()) continue;
+                            const int ci = cell_of(nx, nz, s, t.prepared.w, t.prepared.h);
+                            if (t.water_kind[static_cast<std::size_t>(ci)] != WATER_NONE) continue;
+                            if (t.slope_at(nx, nz) > 0.32f) continue;
+                            if (std::hypot(nx - S.x, nz - S.z) > R) continue;
+                            a = ta;
+                            x = nx;
+                            z = nz;
+                            moved = true;
+                        }
+                        if (!moved) break;
+                        len += step;
+                        d += step;
+                        ++k;
+                        const bool near_other = street_hash.hits(x, z, b.level == 0 ? 6.f : 10.f);
+                        str.x.push_back(x);
+                        str.z.push_back(z);
+                        if (near_other && k > 2) break;
+                        if (len >= next_spawn && b.level < 2) {
+                            next_spawn += spawn_every;
+                            for (int side = -1; side <= 1; side += 2) {
+                                const std::uint32_t ch = rehash(b.id, 2000U + static_cast<std::uint32_t>(k * 2 + (side > 0)));
+                                if (unit(ch) > 0.72f) continue;
+                                const float ca = a + static_cast<float>(side) * (PI * 0.5f + (unit(rehash(ch, 1)) - 0.5f) * 0.5f);
+                                const float budget = b.level == 0 ? 250.f + 450.f * unit(rehash(ch, 2)) : 90.f + 200.f * unit(rehash(ch, 2));
+                                open.push({ x, z, ca, d, b.level + 1, ch, budget });
+                            }
+                        }
+                    }
+                    if (str.x.size() >= 2) {
+                        for (std::size_t q = 1; q < str.x.size(); ++q) street_hash.add(str.x[q], str.z[q], str.width * 0.5f);
+                        S.streets.push_back(std::move(str));
+                    }
+                }
+
+                // --- plots along both sides of every street, accepted in order of network distance ---
+                struct Cand {
+                    Plot plot;
+                    float priority;
+                };
+                std::vector<Cand> cands;
+                for (const Street& str : S.streets) {
+                    float along = 0.f;
+                    float next = p.house_spacing * 0.5f;
+                    for (std::size_t q = 0; q + 1 < str.x.size(); ++q) {
+                        const float sx = str.x[q + 1] - str.x[q];
+                        const float sz = str.z[q + 1] - str.z[q];
+                        const float sl = std::hypot(sx, sz);
+                        if (sl < 1e-3f) continue;
+                        const float dx = sx / sl, dz = sz / sl;
+                        while (next <= along + sl) {
+                            const float f = (next - along) / sl;
+                            const float px = str.x[q] + sx * f;
+                            const float pz = str.z[q] + sz * f;
+                            const float netd = str.start_distance + next;
+                            for (int side = -1; side <= 1; side += 2) {
+                                for (int row = 0; row < 2; ++row) {
+                                    const std::uint32_t hh = hash2(static_cast<std::int32_t>(px * 4.f), static_cast<std::int32_t>(pz * 4.f), SALT_PLOT + static_cast<std::uint32_t>(side + 2 + row * 4));
+                                    const float wdt = p.house_spacing * (0.62f + 0.25f * unit(hh));
+                                    const float dep = p.house_spacing * (0.55f + 0.3f * unit(rehash(hh, 1)));
+                                    const float off = str.width * 0.5f + 1.5f + dep * 0.5f + static_cast<float>(row) * (dep + 3.f);
+                                    Plot pl;
+                                    pl.x = px - dz * off * static_cast<float>(side);
+                                    pl.z = pz + dx * off * static_cast<float>(side);
+                                    pl.angle = std::atan2(dz, dx);
+                                    pl.width = wdt;
+                                    pl.depth = dep;
+                                    pl.centrality = netd + off;
+                                    pl.hash = hh;
+                                    pl.row = static_cast<std::uint8_t>(row);
+                                    const float pr = netd + off * 0.5f + 8.f * unit(rehash(hh, 2)) + (row ? R * 0.22f : 0.f) + static_cast<float>(str.level) * 12.f;
+                                    cands.push_back({ pl, pr });
+                                }
+                            }
+                            next += p.house_spacing * (0.85f + 0.3f * unit(hash2(static_cast<std::int32_t>(px), static_cast<std::int32_t>(pz), SALT_PLOT)));
+                        }
+                        along += sl;
+                    }
+                }
+                std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+                    return a.priority < b.priority || (a.priority == b.priority && a.plot.hash < b.plot.hash);
+                });
+                DiscHash plot_hash(30.f);
+                for (const Cand& c : cands) {
+                    const Plot& pl = c.plot;
+                    const float rad = 0.5f * std::max(pl.width, pl.depth) * 0.92f;
+                    if (plot_hash.hits(pl.x, pl.z, rad)) continue;
+                    if (street_hash.hits(pl.x, pl.z, rad * 0.75f)) continue;
+                    if (pl.x < 0 || pl.z < 0 || pl.x >= t.width_m() || pl.z >= t.depth_m()) continue;
+                    const int ci = cell_of(pl.x, pl.z, s, t.prepared.w, t.prepared.h);
+                    if (t.water_kind[static_cast<std::size_t>(ci)] != WATER_NONE) continue;
+                    if (t.height_at(pl.x, pl.z) < t.water_level[static_cast<std::size_t>(ci)] + 0.8f) continue;
+                    if (t.slope_at(pl.x, pl.z) > 0.45f) continue;
+                    plot_hash.add(pl.x, pl.z, rad);
+                    S.plots.push_back(pl);
+                }
+            }
+            S.built = std::min(static_cast<int>(S.plots.size()), need);
+            if (S.built > 0) {
+                float maxc = 0.f;
+                for (int q = 0; q < S.built; ++q) maxc = std::max(maxc, S.plots[static_cast<std::size_t>(q)].centrality);
+                S.radius = maxc;
+            }
+        }
+    }, 4);
+    std::unordered_map<std::uint64_t, CachedLayout> next;
+    layouts_reused = 0;
+    for (std::size_t si = 0; si < settlements.size(); ++si) {
+        if (keys[si] == 0) continue;
+        layouts_reused += fresh[si] ? 0 : 1;
+        next[keys[si]] = { settlements[si].streets, settlements[si].plots };
+    }
+    layout_cache.swap(next);
 
     // --- buildings: what stands on each plot follows its centrality, the town's size and era ---
     for (std::size_t si = 0; si < settlements.size(); ++si) {

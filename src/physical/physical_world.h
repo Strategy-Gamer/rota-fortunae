@@ -144,7 +144,20 @@ private:
     void define_params();
     void compose_state();
     void prepare_objects();
-    void diff_land_use();
+    // Where objects must be rebuilt: land use that moved, and settlements and routes that changed,
+    // compared by identity so an added village doesn't shift every other one.
+    struct SettlementMark {
+        std::uint32_t id;
+        std::uint64_t content;
+        float x, z, r;
+    };
+    struct RouteMark {
+        std::uint64_t id;
+        std::vector<int> tiles;
+    };
+    std::vector<SettlementMark> settlement_marks() const;
+    std::vector<RouteMark> route_marks() const;
+    void diff_objects(const std::vector<SettlementMark>& settlements, const std::vector<RouteMark>& routes);
 
     std::uint32_t seed_ = 1;
     TerrainParams terrain_params_;
@@ -172,7 +185,8 @@ private:
 
     // previous land use, to report what changed
     Grid<float> prev_cultivated_, prev_forest_, prev_urban_;
-    std::vector<int> prev_built_;
+    std::vector<SettlementMark> prev_settlements_; // sorted by id
+    std::vector<RouteMark> prev_routes_;           // sorted by id
 
     // buildings aggregated per symbol level, and an occupancy hash for keeping trees off them
     struct Rep {
