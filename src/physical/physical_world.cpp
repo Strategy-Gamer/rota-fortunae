@@ -1198,19 +1198,13 @@ std::vector<std::pair<std::string, std::string>> PhysicalWorld::inspect(float x,
 }
 
 std::uint64_t PhysicalWorld::content_hash() const {
-    std::uint64_t h = 1469598103934665603ULL;
-    auto mix = [&](const void* p, std::size_t n) {
-        const auto* b = static_cast<const unsigned char*>(p);
-        for (std::size_t i = 0; i < n; ++i) {
-            h ^= b[i];
-            h *= 1099511628211ULL;
-        }
-    };
-    for (std::size_t i = 0; i < terrain_.height.size(); i += 97) mix(&terrain_.height[i], 4);
-    for (const auto& b : human_.buildings) mix(&b, sizeof(float) * 5);
+    std::uint64_t h = FNV_BASIS;
+    for (std::size_t i = 0; i < terrain_.height.size(); i += 97) h = fnv1a(h, &terrain_.height[i], 4);
+    for (const auto& b : human_.buildings) h = fnv1a(h, &b, sizeof(float) * 5);
     for (const auto& r : network_.routes)
-        if (!r.x.empty()) mix(r.x.data(), r.x.size() * 4);
-    for (std::size_t i = 0; i < human_.cultivated.size(); i += 31) mix(&human_.cultivated[i], 4);
+        if (!r.x.empty()) h = fnv1a(h, r.x.data(), r.x.size() * 4);
+    for (const Grid<float>* g : { &human_.cultivated, &human_.forest, &human_.urban })
+        for (std::size_t i = 0; i < g->size(); i += 31) h = fnv1a(h, &(*g)[i], 4);
     return h;
 }
 

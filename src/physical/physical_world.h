@@ -104,7 +104,7 @@ public:
     int dirty_stage() const { return dirty_; }
     const std::vector<std::pair<std::string, double>>& timings() const { return timings_; }
     const std::vector<DirtyRect>& dirty_rects() const { return dirty_rects_; }
-    std::uint64_t content_hash() const;
+    std::uint64_t content_hash() const; // sampled terrain, buildings, routes and land cover, for determinism checks
     std::uint32_t version(int stage) const { return versions_[static_cast<std::size_t>(stage)]; }
 
     // --- products ---
