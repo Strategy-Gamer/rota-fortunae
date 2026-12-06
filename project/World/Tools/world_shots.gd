@@ -4,7 +4,7 @@ extends SceneTree
 ## generation and for every visible chunk, then saves one PNG per view. Needs a real window.
 ##
 ## godot --path project -s res://World/Tools/world_shots.gd -- out=C:/tmp/shots [region=olympus | procedural=7 climate=arid]
-##     [size=1600x900] [views=overview,thessaloniki] [set=key:value,key:value] [scale=3] [hour=15]
+##     [size=1600x900] [views=overview,thessaloniki] [set=key:value,key:value] [scale=1] [hour=15]
 ##
 ## A view is name@lon/lat/mpp[/yaw/pitch] or one of the region's named views (RegionLoader.views).
 
@@ -32,7 +32,7 @@ func _run() -> void:
 		quit(1)
 		return
 	DirAccess.make_dir_recursive_absolute(out)
-	view.set_pixel_scale(int(args.get("scale", "3")))
+	view.set_pixel_scale(int(args.get("scale", "1")))
 	view.hour = float(args.get("hour", "14"))
 	view.shadows = args.get("shadows", "1") == "1"
 	view.outline_strength = float(args.get("outline", "1"))

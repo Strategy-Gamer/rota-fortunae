@@ -12,6 +12,7 @@ const SETTINGS := {
 	"low": {"pixel_scale": 4, "shadows": false, "outline": 0.0},
 	"medium": {"pixel_scale": 3, "shadows": true, "outline": 1.0},
 	"high": {"pixel_scale": 2, "shadows": true, "outline": 1.0},
+	"native": {"pixel_scale": 1, "shadows": true, "outline": 1.0},
 }
 const COLUMNS := ["setting", "view", "motion", "mpp", "level", "internal", "frames", "mean_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms",
 	"gpu_ms", "render_cpu_ms", "script_ms", "draw_calls", "shadow_draw_calls", "primitives", "vram_mb", "instances", "chunks",

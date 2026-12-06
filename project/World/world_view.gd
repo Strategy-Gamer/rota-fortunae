@@ -22,7 +22,7 @@ var world := PhysicalWorld.new()
 var meta: Dictionary = {}
 
 # view
-var pixel_scale := 3
+var pixel_scale := 1
 var yaw := 0.0
 var pitch := 52.0
 var target := Vector2()        # world x, z the view centres on
