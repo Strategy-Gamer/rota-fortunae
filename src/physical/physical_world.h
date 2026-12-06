@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -127,7 +128,9 @@ public:
         std::vector<float> data;   // width_m, distance along, kind, importance
         std::vector<int> idx;
     };
-    Ribbon build_ribbon(int what) const; // 0 rivers, 1 roads, 2 railways
+    Ribbon build_ribbon(int what) const; // 0 rivers, 1 roads and highways, 2 railways, 3 town streets, 4 tracks
+    // A ribbon cut into square tiles so each can be culled: (tile x, tile z, part), sorted by tile.
+    static std::vector<std::tuple<int, int, Ribbon>> tile_ribbon(const Ribbon& rb, float tile);
 
     // Moving decorations at time t (seconds) inside [x0, x1] x [z0, z1]: ships, carts, trains, as symbols of the given level.
     std::vector<std::vector<float>> traffic(double t, int level, float x0, float z0, float x1, float z1, int* count) const;

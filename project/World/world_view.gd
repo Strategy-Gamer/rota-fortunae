@@ -14,6 +14,9 @@ const MIN_MPP := 0.25
 const MAX_MPP := 600.0
 const SYMBOL_BASE_MPP := 1.5   # metres per pixel at which level-0 objects are drawn at their size
 const GRID_N := 384            # terrain grid quads per side
+# Ribbons seen only close up, cut into tiles that are culled one by one and hidden when zoomed out:
+# what -> [tile metres, highest symbol level drawn]. ribbon.gdshader hides them above these levels.
+const TILED_RIBBONS := {3: [4096.0, 1], 4: [8192.0, 3]}  # town streets, tracks
 
 var world := PhysicalWorld.new()
 var meta: Dictionary = {}
@@ -54,6 +57,8 @@ var _terrain: MeshInstance3D
 var _terrain_mat: ShaderMaterial
 var _ribbons: Array = []
 var _ribbon_mats: Array = []
+var _ribbon_tiles := {}          # what -> [[mesh, instance], ...] on the RenderingServer
+var _ribbon_tiles_visible := {}  # what -> bool
 var _materials: Array = []
 var _family_mats := {}
 var _archetype_meshes: Array = []
@@ -244,6 +249,8 @@ func _exit_tree() -> void:
 		RenderingServer.free_rid(_traffic[a][1])
 		RenderingServer.free_rid(_traffic[a][0])
 	_traffic.clear()
+	for what in TILED_RIBBONS:
+		_free_ribbon_tiles(what)
 
 # ---------------------------------------------------------------- generation
 
@@ -328,6 +335,8 @@ func _finish_generate() -> void:
 	if changed.call(4) or changed.call(5):
 		_upload_ribbon(1)
 		_upload_ribbon(2)
+		for what in TILED_RIBBONS:
+			_upload_ribbon_tiles(what)
 	if changed.call(2) or changed.call(3) or changed.call(5):
 		_settlements = world.settlements()
 	var rects: Array = world.dirty_rects()
@@ -389,6 +398,33 @@ func _upload_ribbon(what: int) -> void:
 			Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 	_ribbons[what].mesh = mesh
 
+func _upload_ribbon_tiles(what: int) -> void:
+	_free_ribbon_tiles(what)
+	var tile: float = TILED_RIBBONS[what][0]
+	var margin := tile * 0.25
+	var on: bool = _level <= TILED_RIBBONS[what][1]
+	var scenario := _viewport.find_world_3d().scenario
+	var tiles: Array = []
+	for t in world.ribbon_tiles(what, tile):
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, t[1], [], {},
+			Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+		var inst := RenderingServer.instance_create2(mesh.get_rid(), scenario)
+		var p := Vector2(t[0]) * tile - Vector2(margin, margin)
+		var s := tile + margin * 2.0
+		RenderingServer.instance_set_custom_aabb(inst, AABB(Vector3(p.x, -1e5, p.y), Vector3(s, 2e5, s)))
+		RenderingServer.instance_geometry_set_material_override(inst, _ribbon_mats[1].get_rid())
+		RenderingServer.instance_geometry_set_cast_shadows_setting(inst, RenderingServer.SHADOW_CASTING_SETTING_OFF)
+		RenderingServer.instance_set_visible(inst, on)
+		tiles.append([mesh, inst])
+	_ribbon_tiles[what] = tiles
+	_ribbon_tiles_visible[what] = on
+
+func _free_ribbon_tiles(what: int) -> void:
+	for t in _ribbon_tiles.get(what, []):
+		RenderingServer.free_rid(t[1])
+	_ribbon_tiles.erase(what)
+
 func _set_world_uniforms() -> void:
 	var bs: Vector2i = world.base_size()
 	set_uniform("rf_world_size", Vector2(world.width_m(), world.depth_m()))
@@ -446,6 +482,12 @@ func _process(delta: float) -> void:
 	_outline_mat.set_shader_parameter("strength", outline_strength)
 	_outline_mat.set_shader_parameter("threshold", 2.5 * float(1 << _level) + mpp * 2.0)
 	_outline.visible = outline_strength > 0.0
+	for what in _ribbon_tiles:
+		var on: bool = _level <= TILED_RIBBONS[what][1]
+		if on != _ribbon_tiles_visible[what]:
+			_ribbon_tiles_visible[what] = on
+			for t in _ribbon_tiles[what]:
+				RenderingServer.instance_set_visible(t[1], on)
 
 	if show_objects:
 		chunks.set_view(_level, _view_rect)

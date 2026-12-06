@@ -201,8 +201,8 @@ Dictionary PhysicalWorld::traffic(double t, int level, const Rect2& area) const 
     return buffers_to_dict(buffers, count);
 }
 
-Array PhysicalWorld::ribbon_arrays(int what) const {
-    const auto r = world_->build_ribbon(what);
+namespace {
+Array ribbon_to_arrays(const rp::PhysicalWorld::Ribbon& r) {
     Array arrays;
     arrays.resize(Mesh::ARRAY_MAX);
     const int64_t n = static_cast<int64_t>(r.pos.size() / 3);
@@ -232,6 +232,21 @@ Array PhysicalWorld::ribbon_arrays(int what) const {
     arrays[Mesh::ARRAY_CUSTOM0] = custom;
     arrays[Mesh::ARRAY_INDEX] = idx;
     return arrays;
+}
+} // namespace
+
+Array PhysicalWorld::ribbon_arrays(int what) const { return ribbon_to_arrays(world_->build_ribbon(what)); }
+
+Array PhysicalWorld::ribbon_tiles(int what, float tile) const {
+    ERR_FAIL_COND_V(tile <= 0.f, Array());
+    Array out;
+    for (const auto& [tx, tz, part] : rp::PhysicalWorld::tile_ribbon(world_->build_ribbon(what), tile)) {
+        Array e;
+        e.push_back(Vector2i(tx, tz));
+        e.push_back(ribbon_to_arrays(part));
+        out.push_back(e);
+    }
+    return out;
 }
 
 int PhysicalWorld::archetype_count() const { return rp::A_COUNT; }
@@ -435,6 +450,7 @@ void PhysicalWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("build_chunk", "level", "cx", "cz"), &PhysicalWorld::build_chunk);
     ClassDB::bind_method(D_METHOD("traffic", "time", "level", "area"), &PhysicalWorld::traffic);
     ClassDB::bind_method(D_METHOD("ribbon_arrays", "what"), &PhysicalWorld::ribbon_arrays);
+    ClassDB::bind_method(D_METHOD("ribbon_tiles", "what", "tile"), &PhysicalWorld::ribbon_tiles);
     ClassDB::bind_method(D_METHOD("archetype_count"), &PhysicalWorld::archetype_count);
     ClassDB::bind_method(D_METHOD("archetype_info", "archetype"), &PhysicalWorld::archetype_info);
     ClassDB::bind_method(D_METHOD("archetype_arrays", "archetype", "seed", "detail"), &PhysicalWorld::archetype_arrays);

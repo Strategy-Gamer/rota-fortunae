@@ -847,33 +847,67 @@ PhysicalWorld::Ribbon PhysicalWorld::build_ribbon(int what) const {
     if (what == 0) {
         for (const River& rv : terrain_.rivers)
             if (rv.visible) emit(rv.x, rv.z, &rv.level, &rv.width, 0.f, 0, rv.flow.back());
+    } else if (what == 3) {
+        // town streets, as far as the town is built
+        std::vector<float> xs, zs;
+        for (const Settlement& S : human_.settlements) {
+            if (S.built == 0) continue;
+            const float reach = S.radius + 15.f;
+            for (const Street& st : S.streets) {
+                if (st.road) continue;
+                xs.clear();
+                zs.clear();
+                for (std::size_t i = 0; i < st.x.size() && std::hypot(st.x[i] - S.x, st.z[i] - S.z) < reach; ++i) {
+                    xs.push_back(st.x[i]);
+                    zs.push_back(st.z[i]);
+                }
+                emit(xs, zs, nullptr, nullptr, st.width, ROUTE_STREET_KIND + st.level, S.population);
+            }
+        }
     } else {
         for (const Route& r : network_.routes) {
             if (r.kind == ROUTE_SEA) continue;
-            if ((what == 2) != (r.kind == ROUTE_RAIL)) continue;
+            if (what != (r.kind == ROUTE_RAIL ? 2 : (r.kind == ROUTE_TRACK ? 4 : 1))) continue;
             const float width = r.kind == ROUTE_HIGHWAY ? 12.f : (r.kind == ROUTE_ROAD ? 6.f : (r.kind == ROUTE_RAIL ? 5.f : 3.5f));
             emit(r.x, r.z, nullptr, nullptr, width, r.kind, r.importance);
         }
-        // town streets, as far as the town is built
-        if (what == 1) {
-            std::vector<float> xs, zs;
-            for (const Settlement& S : human_.settlements) {
-                if (S.built == 0) continue;
-                const float reach = S.radius + 15.f;
-                for (const Street& st : S.streets) {
-                    if (st.road) continue;
-                    xs.clear();
-                    zs.clear();
-                    for (std::size_t i = 0; i < st.x.size() && std::hypot(st.x[i] - S.x, st.z[i] - S.z) < reach; ++i) {
-                        xs.push_back(st.x[i]);
-                        zs.push_back(st.z[i]);
-                    }
-                    emit(xs, zs, nullptr, nullptr, st.width, ROUTE_STREET_KIND + st.level, S.population);
-                }
-            }
-        }
     }
     return rb;
+}
+
+std::vector<std::tuple<int, int, PhysicalWorld::Ribbon>> PhysicalWorld::tile_ribbon(const Ribbon& rb, float tile) {
+    // each segment (two triangles) goes to the tile holding its first point
+    const std::size_t segs = rb.idx.size() / 6;
+    std::vector<std::tuple<int, int, std::size_t>> order(segs);
+    for (std::size_t s = 0; s < segs; ++s) {
+        const auto v = static_cast<std::size_t>(rb.idx[s * 6]);
+        order[s] = { static_cast<int>(std::floor(rb.pos[v * 3] / tile)), static_cast<int>(std::floor(rb.pos[v * 3 + 2] / tile)), s };
+    }
+    std::sort(order.begin(), order.end());
+    std::vector<std::tuple<int, int, Ribbon>> out;
+    std::vector<int> local(rb.pos.size() / 3, -1);
+    std::vector<std::size_t> used;
+    for (std::size_t i = 0; i < segs;) {
+        const int tx = std::get<0>(order[i]), tz = std::get<1>(order[i]);
+        Ribbon part;
+        for (; i < segs && std::get<0>(order[i]) == tx && std::get<1>(order[i]) == tz; ++i) {
+            for (std::size_t k = 0; k < 6; ++k) {
+                const auto v = static_cast<std::size_t>(rb.idx[std::get<2>(order[i]) * 6 + k]);
+                if (local[v] < 0) {
+                    local[v] = static_cast<int>(part.pos.size() / 3);
+                    used.push_back(v);
+                    part.pos.insert(part.pos.end(), rb.pos.begin() + static_cast<std::ptrdiff_t>(v * 3), rb.pos.begin() + static_cast<std::ptrdiff_t>(v * 3 + 3));
+                    part.side.insert(part.side.end(), rb.side.begin() + static_cast<std::ptrdiff_t>(v * 4), rb.side.begin() + static_cast<std::ptrdiff_t>(v * 4 + 4));
+                    part.data.insert(part.data.end(), rb.data.begin() + static_cast<std::ptrdiff_t>(v * 4), rb.data.begin() + static_cast<std::ptrdiff_t>(v * 4 + 4));
+                }
+                part.idx.push_back(local[v]);
+            }
+        }
+        for (const std::size_t v : used) local[v] = -1;
+        used.clear();
+        out.emplace_back(tx, tz, std::move(part));
+    }
+    return out;
 }
 
 std::vector<float> PhysicalWorld::sample_instance(int archetype) const {

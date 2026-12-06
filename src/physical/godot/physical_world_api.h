@@ -62,6 +62,7 @@ public:
     Dictionary build_chunk(int level, int cx, int cz) const;
     Dictionary traffic(double t, int level, const Rect2& area) const;
     Array ribbon_arrays(int what) const;
+    Array ribbon_tiles(int what, float tile) const;
     int archetype_count() const;
     Dictionary archetype_info(int archetype) const;
     Array archetype_arrays(int archetype, int seed, float detail) const;
