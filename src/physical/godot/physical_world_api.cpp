@@ -247,6 +247,15 @@ Dictionary PhysicalWorld::archetype_info(int archetype) const {
     return d;
 }
 
+PackedFloat32Array PhysicalWorld::archetype_sample(int archetype) const {
+    ERR_FAIL_INDEX_V(archetype, rp::A_COUNT, PackedFloat32Array());
+    const std::vector<float> v = world_->sample_instance(archetype);
+    PackedFloat32Array out;
+    out.resize(static_cast<int64_t>(v.size()));
+    std::memcpy(out.ptrw(), v.data(), v.size() * sizeof(float));
+    return out;
+}
+
 Array PhysicalWorld::archetype_arrays(int archetype, int seed, float detail) const {
     ERR_FAIL_INDEX_V(archetype, rp::A_COUNT, Array());
     const rp::MeshData m = rp::build_archetype_mesh(archetype, static_cast<std::uint32_t>(seed), detail);
@@ -429,6 +438,7 @@ void PhysicalWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("archetype_count"), &PhysicalWorld::archetype_count);
     ClassDB::bind_method(D_METHOD("archetype_info", "archetype"), &PhysicalWorld::archetype_info);
     ClassDB::bind_method(D_METHOD("archetype_arrays", "archetype", "seed", "detail"), &PhysicalWorld::archetype_arrays);
+    ClassDB::bind_method(D_METHOD("archetype_sample", "archetype"), &PhysicalWorld::archetype_sample);
     ClassDB::bind_method(D_METHOD("location_count"), &PhysicalWorld::location_count);
     ClassDB::bind_method(D_METHOD("location_at", "x", "z"), &PhysicalWorld::location_at);
     ClassDB::bind_method(D_METHOD("location_state", "location"), &PhysicalWorld::location_state);

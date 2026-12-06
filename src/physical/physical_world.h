@@ -132,6 +132,9 @@ public:
     // Moving decorations at time t (seconds): ships, carts, trains, as symbols of the given level.
     std::vector<std::vector<float>> traffic(double t, int level, int* count) const;
 
+    // One instance of an archetype at the origin, footprint-sized, in typical colours (for previews).
+    std::vector<float> sample_instance(int archetype) const;
+
     // Ground layers as RGBA8 at base resolution (see terrain shader for the packing).
     void ground_layers(std::vector<std::uint8_t>& a, std::vector<std::uint8_t>& b, std::vector<std::uint8_t>& c) const;
 

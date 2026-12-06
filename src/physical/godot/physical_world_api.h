@@ -65,6 +65,7 @@ public:
     int archetype_count() const;
     Dictionary archetype_info(int archetype) const;
     Array archetype_arrays(int archetype, int seed, float detail) const;
+    PackedFloat32Array archetype_sample(int archetype) const;
 
     // the mock simulation
     int location_count() const;

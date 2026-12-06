@@ -864,6 +864,19 @@ PhysicalWorld::Ribbon PhysicalWorld::build_ribbon(int what) const {
     return rb;
 }
 
+std::vector<float> PhysicalWorld::sample_instance(int archetype) const {
+    std::vector<float> buf;
+    const float s = archetype_info(archetype).footprint;
+    if (archetype < A_BUILDING_FIRST) {
+        push_instance(buf, 0.f, 0.f, 0.f, 0.f, s, s, s, archetype, 0.5f, 1.f, hex(SPECIES_COLOUR[archetype]), temp_code(15.f));
+    } else if (archetype < A_BUILDING_FIRST + B_COUNT) {
+        push_instance(buf, 0.f, 0.f, 0.f, 0.f, s, s * 0.8f, s * 0.8f, archetype - A_BUILDING_FIRST, 0.5f, 1.f, hex(0xb5523b), 0.f, hex(0xd9ccb2), temp_code(15.f));
+    } else {
+        push_instance(buf, 0.f, 0.f, 0.f, 0.f, s, s, s, 0, 0.5f, 1.f, hex(0x8a8a86), 0.f, hex(0xd9ccb2), 0.f);
+    }
+    return buf;
+}
+
 std::vector<std::vector<float>> PhysicalWorld::traffic(double t, int level, int* count) const {
     std::vector<std::vector<float>> out(A_COUNT);
     int n = 0;
