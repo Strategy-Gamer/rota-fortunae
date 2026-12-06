@@ -83,6 +83,9 @@ sample grid showing.
 - A town grows its streets and plots once for a radius comfortably beyond its population, ranks
   the plots, and builds the first *N*. Growth adds plots on the fringe, and decline removes the
   newest. A small population change doesn't rearrange the town.
+- A plot's rank is its distance from the centre along streets, plus a toll for lying further from
+  the sea than the centre, so coastal towns spread along the shore. A port's centre moves to its
+  harbour, the nearest shore to its given position.
 - Layouts are cached under a key of everything they depend on, so a change elsewhere leaves a
   town's layout bit-identical.
 
