@@ -1,0 +1,246 @@
+class_name ObjectChunks
+extends RefCounted
+
+## Scattered objects (trees, buildings, props) as MultiMesh chunks straight on the RenderingServer:
+## no nodes per chunk. Chunks are built on worker threads, cached least-recently-used, crossfaded
+## between symbol levels with a dither, and rebuilt only where the backend reports a change.
+
+const FADE_SECONDS := 0.3
+
+var world: PhysicalWorld
+var scenario: RID
+var meshes: Array = []          # RID per archetype, symbol level 0
+var meshes_far: Array = []      # RID per archetype, coarser levels
+var casts_shadow: Array = []    # bool per archetype
+var max_chunks := 360
+var max_builds_in_flight := 6
+var apply_budget_ms := 4.0
+var level := 0
+var paused := false             # true while the backend regenerates
+
+# key -> chunk dictionary: level, cx, cz, items [[multimesh, instance]], fade, ready, stale, used, count
+var _chunks := {}
+var _pending := {}              # key -> WorkerThreadPool task id
+var _results: Array = []
+var _mutex := Mutex.new()
+var _needed := {}
+var _prev_level := -1
+var _frame := 0
+var build_ms_total := 0.0
+var builds := 0
+var instances_visible := 0
+var chunks_visible := 0
+var settled := false            # every needed chunk built and every fade at rest
+
+static func key_of(lvl: int, cx: int, cz: int) -> int:
+	return (lvl << 48) | ((cx + 32768) << 24) | (cz + 32768)
+
+func setup(w: PhysicalWorld, scen: RID, archetype_meshes: Array, far_meshes: Array, shadows: Array) -> void:
+	world = w
+	scenario = scen
+	meshes = archetype_meshes
+	meshes_far = far_meshes
+	casts_shadow = shadows
+
+func set_view(lvl: int, rect: Rect2) -> void:
+	if lvl != level:
+		_prev_level = level
+		level = lvl
+	var size: float = world.chunk_size(level)
+	var margin := size * 0.5
+	var x0 := floori((rect.position.x - margin) / size)
+	var x1 := floori((rect.end.x + margin) / size)
+	var z0 := floori((rect.position.y - margin) / size)
+	var z1 := floori((rect.end.y + margin) / size)
+	x0 = maxi(x0, 0)
+	z0 = maxi(z0, 0)
+	x1 = mini(x1, int(world.width_m() / size))
+	z1 = mini(z1, int(world.depth_m() / size))
+	_needed.clear()
+	for cz in range(z0, z1 + 1):
+		for cx in range(x0, x1 + 1):
+			_needed[key_of(level, cx, cz)] = Vector3i(level, cx, cz)
+
+func update(delta: float) -> void:
+	_frame += 1
+	_apply_results()
+	if not paused:
+		_request_builds()
+	_update_fades(delta)
+	_evict()
+
+func _request_builds() -> void:
+	# nearest-first is unnecessary at these chunk counts; stale chunks after missing ones
+	var order: Array = []
+	for key in _needed:
+		if _pending.has(key):
+			continue
+		var c = _chunks.get(key)
+		if c == null:
+			order.push_front(key)
+		elif c.stale:
+			order.push_back(key)
+	for key in order:
+		if _pending.size() >= max_builds_in_flight:
+			break
+		var v: Vector3i = _needed[key]
+		_pending[key] = WorkerThreadPool.add_task(_build.bind(key, v.x, v.y, v.z))
+
+func _build(key: int, lvl: int, cx: int, cz: int) -> void:
+	var t := Time.get_ticks_usec()
+	var data: Dictionary = world.build_chunk(lvl, cx, cz)
+	data["key"] = key
+	data["v"] = Vector3i(lvl, cx, cz)
+	data["ms"] = (Time.get_ticks_usec() - t) / 1000.0
+	_mutex.lock()
+	_results.append(data)
+	_mutex.unlock()
+
+func _apply_results() -> void:
+	var start := Time.get_ticks_usec()
+	while true:
+		_mutex.lock()
+		var data = _results.pop_front() if not _results.is_empty() else null
+		_mutex.unlock()
+		if data == null:
+			break
+		var key: int = data.key
+		if _pending.has(key):
+			WorkerThreadPool.wait_for_task_completion(_pending[key])
+			_pending.erase(key)
+		build_ms_total += data.ms
+		builds += 1
+		var old = _chunks.get(key)
+		var fade := 0.0
+		if old != null:
+			fade = old.fade
+			_free_chunk(old)
+		var v: Vector3i = data.v
+		var c := {"level": v.x, "cx": v.y, "cz": v.z, "items": [], "fade": fade, "ready": true,
+			"stale": false, "used": _frame, "count": data.count, "shown": -1.0}
+		var size: float = world.chunk_size(v.x)
+		var aabb := AABB(Vector3(v.y * size, -2000.0, v.z * size), Vector3(size, 40000.0, size))
+		var buffers: Dictionary = data.buffers
+		for a in buffers:
+			var buf: PackedFloat32Array = buffers[a]
+			var n := buf.size() / 16
+			if n == 0:
+				continue
+			var mm := RenderingServer.multimesh_create()
+			RenderingServer.multimesh_set_mesh(mm, meshes[a] if v.x == 0 else meshes_far[a])
+			RenderingServer.multimesh_allocate_data(mm, n, RenderingServer.MULTIMESH_TRANSFORM_3D, false, true)
+			RenderingServer.multimesh_set_buffer(mm, buf)
+			var inst := RenderingServer.instance_create2(mm, scenario)
+			RenderingServer.instance_set_custom_aabb(inst, aabb)
+			RenderingServer.instance_geometry_set_cast_shadows_setting(inst,
+				RenderingServer.SHADOW_CASTING_SETTING_ON if casts_shadow[a] else RenderingServer.SHADOW_CASTING_SETTING_OFF)
+			c.items.append([mm, inst])
+		_chunks[key] = c
+		if (Time.get_ticks_usec() - start) / 1000.0 > apply_budget_ms:
+			break
+
+func _coverage_ready() -> bool:
+	for key in _needed:
+		var c = _chunks.get(key)
+		if c == null:
+			return false
+	return true
+
+func _update_fades(delta: float) -> void:
+	var covered := _coverage_ready()
+	var step := delta / FADE_SECONDS
+	instances_visible = 0
+	chunks_visible = 0
+	settled = covered and _pending.is_empty()
+	for key in _chunks:
+		var c: Dictionary = _chunks[key]
+		var target := 0.0
+		if c.level == level:
+			target = 1.0 if _needed.has(key) else 0.0
+		elif c.level == _prev_level and not covered:
+			target = 1.0
+		if _needed.has(key):
+			c.used = _frame
+		c.fade = move_toward(c.fade, target, step)
+		if c.fade != target or c.stale and _needed.has(key):
+			settled = false
+		if c.fade != c.shown:
+			var visible: bool = c.fade > 0.0
+			for it in c.items:
+				RenderingServer.instance_set_visible(it[1], visible)
+				if visible:
+					RenderingServer.instance_geometry_set_shader_parameter(it[1], "fade", c.fade)
+			c.shown = c.fade
+		if c.fade > 0.0:
+			chunks_visible += 1
+			instances_visible += c.count
+
+func _evict() -> void:
+	if _chunks.size() <= max_chunks:
+		return
+	var idle: Array = []
+	for key in _chunks:
+		var c: Dictionary = _chunks[key]
+		if c.fade <= 0.0 and not _needed.has(key):
+			idle.append([c.used, key])
+	idle.sort()
+	var excess := _chunks.size() - max_chunks
+	for i in mini(excess, idle.size()):
+		var key: int = idle[i][1]
+		_free_chunk(_chunks[key])
+		_chunks.erase(key)
+
+func _free_chunk(c: Dictionary) -> void:
+	for it in c.items:
+		RenderingServer.free_rid(it[1])
+		RenderingServer.free_rid(it[0])
+	c.items.clear()
+
+## Marks chunks overlapping the changed rectangles for rebuilding; old content stays until the new is ready.
+func invalidate(rects: Array) -> void:
+	for key in _chunks.keys():
+		var c: Dictionary = _chunks[key]
+		var size: float = world.chunk_size(c.level)
+		var r := Rect2(c.cx * size, c.cz * size, size, size)
+		for d in rects:
+			if r.intersects(d):
+				if _needed.has(key):
+					c.stale = true
+				else:
+					_free_chunk(c)
+					_chunks.erase(key)
+				break
+
+func invalidate_all() -> void:
+	invalidate([Rect2(-1e9, -1e9, 2e9, 2e9)])
+
+## Blocks until every in-flight build has finished (before the backend regenerates).
+func wait_idle() -> void:
+	for key in _pending:
+		WorkerThreadPool.wait_for_task_completion(_pending[key])
+	_pending.clear()
+	_mutex.lock()
+	_results.clear()
+	_mutex.unlock()
+
+func clear() -> void:
+	wait_idle()
+	for key in _chunks:
+		_free_chunk(_chunks[key])
+	_chunks.clear()
+
+func chunk_count() -> int:
+	return _chunks.size()
+
+func pending_count() -> int:
+	return _pending.size()
+
+## Chunk rectangles currently drawn, for the debug overlay.
+func visible_rects() -> Array:
+	var out: Array = []
+	for key in _chunks:
+		var c: Dictionary = _chunks[key]
+		if c.fade > 0.0:
+			var size: float = world.chunk_size(c.level)
+			out.append([Rect2(c.cx * size, c.cz * size, size, size), c.level])
+	return out
