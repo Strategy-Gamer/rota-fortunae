@@ -2,6 +2,7 @@
 #include "world.h"
 #include "../time/time_progression.h"
 #include "../countries/country_systems.h"
+#include "../countries/factions.h"
 
 #include <optional>
 #include <unordered_map>
@@ -17,7 +18,9 @@ namespace rota::core::Command {
             { CMD_SET_GAME_SPEED,          &cmd_set_game_speed },
             { CMD_ADD_DATE,                &cmd_add_date },
             { CMD_SET_DATE,                &cmd_set_date },
-            { CMD_SET_LOCATION_OWNER,      &cmd_set_location_owner }
+            { CMD_SET_LOCATION_OWNER,      &cmd_set_location_owner },
+            { CMD_CONCEDE_FACTION,         &cmd_concede_faction },
+            { CMD_INJECT_GRIEVANCE,        &cmd_inject_grievance }
         };
 
         std::optional<std::int32_t> field(const Payload& payload, const char* key){
@@ -110,5 +113,29 @@ bool cmd_set_location_owner(rota::core::World& world, int actor_civ, const Paylo
         static_cast<rota::countries::CountryID>(*country_id)
     );
     return true;
+}
+
+bool cmd_concede_faction(rota::core::World& world, int actor_civ, const Payload& payload){
+    const auto country_id = field(payload, "country_id");
+    const auto aim = field(payload, "aim");
+    if (!country_id || !aim || *country_id < 0 || *aim < 0 || *aim >= rota::countries::FACTION_AIM_COUNT) return false;
+    return rota::countries::enact_faction_concession(
+        world,
+        static_cast<rota::countries::CountryID>(*country_id),
+        static_cast<rota::countries::FactionAim>(*aim)
+    );
+}
+
+bool cmd_inject_grievance(rota::core::World& world, int actor_civ, const Payload& payload){
+    const auto country_id = field(payload, "country_id");
+    const auto aim = field(payload, "aim");
+    const auto amount_milli = field(payload, "amount_milli");
+    if (!country_id || !aim || !amount_milli || *country_id < 0 || *aim < 0 || *aim >= rota::countries::FACTION_AIM_COUNT) return false;
+    return rota::countries::inject_faction_grievance(
+        world,
+        static_cast<rota::countries::CountryID>(*country_id),
+        static_cast<rota::countries::FactionAim>(*aim),
+        rota::milli(*amount_milli)
+    );
 }
 }

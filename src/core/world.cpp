@@ -17,6 +17,7 @@ void World::load_map(
     location_politics.initialize(location_count);
     location_economy.initialize(location_count);
     location_secular_cycle.initialize(location_count);
+    factions.initialize_locations(location_count);
 }
 
 void World::clear() {
@@ -24,6 +25,7 @@ void World::clear() {
     geography.clear();
     countries.clear();
     country_state.clear();
+    factions.clear();
     location_politics.clear();
     location_economy.clear();
     location_secular_cycle.clear();
@@ -44,6 +46,7 @@ std::uint64_t state_hash(const World& world) {
 
     world.countries.feed_hash(h);
     world.country_state.feed_hash(h);
+    world.factions.feed_hash(h);
     world.location_economy.feed_hash(h);
     world.location_secular_cycle.feed_hash(h);
 

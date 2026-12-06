@@ -17,10 +17,14 @@ struct WarYear {
     std::vector<CountryID> decided;     // countries whose war was won outright this year
 };
 
-// One year of civil war on the map, run after the crises roll and before the elite pass: rebels
-// rise where a civil-war crisis just began, every front is fought, and a war ends when a side wins
-// or the crisis runs out. Elites die across the warring country; commoners where the armies are.
-WarYear run_civil_wars(rota::core::World& w);
+// One year of civil war on the map, run after factions ignite rebellions and before the elite pass:
+// rebel coalitions rise where local support overcomes control/resilience, every front is fought,
+// war builds population exhaustion, and a war ends when a side wins or the duration runs out.
+WarYear run_civil_wars(
+    rota::core::World& w,
+    const std::vector<Fixed64>& control,
+    const std::vector<Fixed64>& resilience
+);
 
 // The rebel side fighting each country, indexed by CountryID; INVALID_COUNTRY_ID at peace
 std::vector<CountryID> rebel_sides(const rota::core::World& w);

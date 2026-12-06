@@ -39,6 +39,8 @@ enum CommandType : std::int32_t {
     CMD_SET_LOCATION_OWNER = 20,
 
     // Countries (200-299)
+    CMD_CONCEDE_FACTION = 200,
+    CMD_INJECT_GRIEVANCE = 201,
 
     // Civilizations (300-399)
 
@@ -58,4 +60,6 @@ bool cmd_set_game_speed(rota::core::World& world, int actor_civ, const Payload& 
 bool cmd_add_date(rota::core::World& world, int actor_civ, const Payload& payload);
 bool cmd_set_date(rota::core::World& world, int actor_civ, const Payload& payload);
 bool cmd_set_location_owner(rota::core::World& world, int actor_civ, const Payload& payload);
+bool cmd_concede_faction(rota::core::World& world, int actor_civ, const Payload& payload);
+bool cmd_inject_grievance(rota::core::World& world, int actor_civ, const Payload& payload);
 }

@@ -4,6 +4,7 @@
 #include "core/world.h"
 #include "countries/civil_war.h"
 #include "countries/control.h"
+#include "countries/factions.h"
 #include "economy/economy_primitives.h"
 #include "utility/FixedMath.h"
 
@@ -41,6 +42,13 @@ const Fixed64 WAGE_D_CRIT = milli(900);
 const Fixed64 W_IMMIS_THRESH = milli(500);
 const Fixed64 MIN_WAGE = Fixed64::from_raw(100);
 
+// Policy concessions from domestic factions
+const Fixed64 LAND_REFORM_WAGE_BOOST = milli(90);    // wage-share shift at full land reform
+const Fixed64 LAND_REFORM_ELITE_CUT = milli(100);    // elite land-position reduction at full land reform
+const Fixed64 LAND_REFORM_DECAY = milli(18);         // elite reconsolidation of estates per year
+const Fixed64 PATRONAGE_BOOST_ABSORB = milli(150);   // extra share of excess elites the state tries to fund
+const Fixed64 PATRONAGE_BOOST_DECAY = milli(30);
+
 // State fiscal; army base and military positions are per unit of carrying capacity
 const Fixed64 TAX_RATE = milli(250);
 const Fixed64 COLLECTION_RADICALISM = milli(500);
@@ -53,7 +61,7 @@ const Fixed64 K_PATRONAGE = milli(5000);
 const Fixed64 K_ABSORB = milli(2000);
 const Fixed64 TREASURY_YEARS = milli(5000);
 
-// Legitimacy
+// Legitimacy & Resilience
 const Fixed64 LEGIT_SPEED = milli(100);
 const Fixed64 LEGIT_FLOOR = ZERO;
 const Fixed64 LEGIT_INSECURITY = milli(150);
@@ -63,6 +71,8 @@ const Fixed64 LEGIT_UNPAID_PATRON = milli(250);
 const Fixed64 LEGIT_FRAG = milli(300);
 const Fixed64 LEGIT_FRAG_TOLERANCE = milli(1500);
 const Fixed64 LEGIT_DIVIDED_ELITES = milli(500); // a state can't regain its standing while its elites are at odds
+const Fixed64 RESILIENCE_ARMY_CUT = milli(350);
+const Fixed64 RESILIENCE_CONTROL_FLOOR = milli(550);
 
 // Satisfaction falls fast and recovers slowly, more slowly still while its causes persist
 const Fixed64 SATISFACTION_FALL = milli(100);
@@ -71,20 +81,19 @@ const Fixed64 ELITE_SATISFACTION_RISE = milli(150); // elites' own: once the sur
 const Fixed64 SATISFACTION_STICK = milli(500); // no recovery until the target clears this
 const Fixed64 SATISFIED_WAGE = milli(600); // commoners are wholly satisfied at this relative wage or above
 const Fixed64 MISERABLE_WAGE = milli(120); // and wholly dissatisfied at this or below
-const Fixed64 TURMOIL_DISCONTENT = milli(400); // commoners lose faith in a society growing radical, per unit of radicalism
+const Fixed64 TURMOIL_DISCONTENT = milli(400); // commoners lose faith in a society growing radical, per unit of structural turmoil
 const Fixed64 ELITE_DISCONTENT = milli(1000); // per elite over each felt position
 const Fixed64 DISCONTENT_CAPACITY = milli(300); // share of the land's capacity a wholly dissatisfied people fills
 
-// Radicalism
+// Structural turmoil propensity (feeds Satisfaction lag independently of post-war exhaustion)
 const Fixed64 RADICALISM_RATE = milli(200);
-const Fixed64 RADICALISM_FADE = milli(400); // the rate down, once the grievance has passed: exhaustion
-const Fixed64 RADICAL_COMMONERS = milli(250); // each class's weight in the country's discontent: elites carry the power
+const Fixed64 RADICALISM_FADE = milli(400);
+const Fixed64 RADICAL_COMMONERS = milli(250);
 const Fixed64 RADICAL_ELITES = milli(1000);
-const Fixed64 RADICAL_TOLERANCE = milli(400); // discontent below this stays within ordinary politics
-const Fixed64 RADICAL_LEGITIMACY = milli(800); // share of the discontent a fully legitimate state keeps from radicalism
-const Fixed64 VIOLENCE_ON = milli(400); // below this, political activity is advocacy and protest
+const Fixed64 RADICAL_TOLERANCE = milli(400);
+const Fixed64 RADICAL_LEGITIMACY = milli(800);
 
-// Phase
+// Phase (triggers preserved unchanged)
 const Fixed64 W0_TARGET = milli(500);
 const Fixed64 IBN_MARGIN = milli(2000);
 const Fixed64 FRACTURE_RADICALISM = milli(250);
@@ -97,30 +106,6 @@ const Fixed64 MU_0 = Fixed64::from_raw(500);
 const Fixed64 MU_DOWN = milli(50);
 const Fixed64 K_ATTRITION = milli(10);
 
-// Crises
-const Fixed64 CRISIS_FRAC_MULT = milli(1500);
-const Fixed64 CRISIS_HAZARD_CAP = milli(500);
-const Fixed64 K_FAMINE = milli(60);
-const Fixed64 REVOLT_RADICALISM = milli(300);
-const Fixed64 CIVILWAR_CULL = milli(10);
-const Fixed64 COUP_CULL = milli(20);
-const Fixed64 COUP_LEGIT_SHOCK = milli(200);
-const Fixed64 WEARY_GAIN = milli(60);
-const Fixed64 WEARY_RELAX = milli(20);
-const Fixed64 WEARY_HIGH = milli(700);
-const Fixed64 WEARY_LOW = milli(400);
-
-struct CrisisConfig {
-    Fixed64 base;
-    std::uint32_t dmin, dmax, cool;
-};
-
-const CrisisConfig CRISIS_CFG[rc::CRISIS_COUNT] = {
-    { milli(20),  4, 10, 10 }, // revolt
-    { milli(40),  8, 20, 15 }, // civil war
-    { milli(10),  1, 3,  12 }, // coup
-};
-
 // One country's year. A location touches all of its owner's fields at once, so they sit together.
 struct CountryYear {
     // Summed by the population/economy pass; means are weighted by commoners
@@ -129,6 +114,7 @@ struct CountryYear {
     std::int64_t workers = 0;
     std::int64_t elites = 0;
     Fixed64 reached_elites; // elites weighted by control, who compete for the state's positions
+    Fixed64 local_positions_sum;
     Fixed64 income;
     Fixed64 collected;
     Fixed64 radicalism_burden; // last year's effective radicalism x commoners
@@ -136,6 +122,7 @@ struct CountryYear {
     Fixed64 wage_sum;
     Fixed64 immiseration_sum;
     Fixed64 security_sum;
+    Fixed64 control_sum;
     Fixed64 elite_discontent_last; // last year's elite dissatisfaction x elites
 
     // The budget, handed down to the later passes
@@ -153,11 +140,14 @@ struct CountryYear {
     Fixed64 elite_target_sum;
     Fixed64 discontent; // both classes' mean dissatisfaction, by their political weight
     Fixed64 radicalism_target;
+    Fixed64 resilience;
 
+    // Populated by run_factions
     Fixed64 effective_radicalism_sum;
     Fixed64 violence_sum;
+    Fixed64 exhaustion_sum;
 
-    // This year's crises, folded into one effect on every owned location
+    // Coup elite cull folded into elite pass
     Fixed64 commoner_keep = Fixed64(1);
     Fixed64 elite_keep = Fixed64(1);
 
@@ -195,11 +185,6 @@ const rota::fmath::SampledCurve& attrition_curve() { // violence^1.5
     return curve;
 }
 
-// Political activity past the threshold of violence: riots, clashes, low-level insurgency
-Fixed64 violence(Fixed64 radicalism) {
-    return std::max(ZERO, radicalism - VIOLENCE_ON) / (ONE - VIOLENCE_ON);
-}
-
 // The divisor of every per-capita mean; FinalSim floors commoners at 1e-8, here at one person
 std::int64_t workers_at(const LocationEconomy& eco, LocationID loc) {
     return std::max<std::int64_t>(eco.commoners[loc], 1);
@@ -226,6 +211,7 @@ struct Pass {
 void population_and_economy(const Pass& p) {
     auto& eco = p.w.location_economy;
     auto& cyc = p.w.location_secular_cycle;
+    const auto& state = p.w.country_state;
     const auto& wage_share_at = wage_share_curve();
     const LocationID location_count = p.w.geography.location_count();
 
@@ -234,8 +220,10 @@ void population_and_economy(const Pass& p) {
         if (!p.owned(loc, c)) continue;
         CountryYear& cy = p.countries[c];
 
+        // Security responds to actual local political violence (not dissatisfaction or peaceful protest)
         const Fixed64 last_radicalism = cyc.effective_radicalism[loc];
-        Fixed64 security = std::min(cyc.security[loc] + SECURITY_RECOVERY, ONE - violence(last_radicalism));
+        const Fixed64 last_violence = cyc.local_violence[loc];
+        Fixed64 security = std::min(cyc.security[loc] + SECURITY_RECOVERY, ONE - last_violence);
         security = std::max(security, SECURITY_FLOOR);
         cyc.security[loc] = security;
 
@@ -259,7 +247,8 @@ void population_and_economy(const Pass& p) {
         const std::int64_t workers = workers_at(eco, loc);
         const std::int64_t elites = eco.elites[loc];
 
-        const Fixed64 wage_share = wage_share_at(per_capacity(workers, capacity)); // jobs = capacity
+        const Fixed64 wage_share = std::min(milli(900),
+            wage_share_at(per_capacity(workers, capacity)) + LAND_REFORM_WAGE_BOOST * state.land_reform_level[c]);
         const Fixed64 output = get_output(capacity, workers);
         const Fixed64 wealth = output * CULTIVATED_WEALTH;
         eco.commoner_wealth[loc] = wealth * wage_share;
@@ -279,6 +268,7 @@ void population_and_economy(const Pass& p) {
         cy.workers += workers;
         cy.elites += elites;
         cy.reached_elites += p.control[loc] * elites;
+        cy.local_positions_sum += local_elite_positions(p.w, loc);
         cy.income += wealth;
         cy.collected += wealth * (ONE - last_radicalism * COLLECTION_RADICALISM) * p.control[loc];
         cy.radicalism_burden += last_radicalism * workers;
@@ -286,6 +276,7 @@ void population_and_economy(const Pass& p) {
         cy.wage_sum += w * workers;
         cy.immiseration_sum += immiseration * workers;
         cy.security_sum += security * workers;
+        cy.control_sum += p.control[loc] * workers;
         cy.elite_discontent_last += (ONE - cyc.elite_satisfaction[loc]) * elites;
     }
 }
@@ -300,9 +291,10 @@ void fiscal_and_legitimacy(rota::core::World& w, CountryID c, CountryYear& cy) {
     cy.baseline_positions = CULTIVATED_ELITE_OPPS * capacity + MIL_POSITIONS * capacity;
     cy.overproduction = cy.elites / cy.baseline_positions;
     const Fixed64 excess_elites = std::max(ZERO, cy.elites - cy.baseline_positions);
-    const Fixed64 absorb_fraction = ONE / (ONE + K_ABSORB * std::max(ZERO, cy.overproduction - ONE)); // patronage can't keep pace
+    const Fixed64 base_absorb = ONE / (ONE + K_ABSORB * std::max(ZERO, cy.overproduction - ONE));
+    const Fixed64 absorb_fraction = std::min(milli(750), base_absorb + PATRONAGE_BOOST_ABSORB * state.patronage_boost[c]);
     const Fixed64 desired_patronage = excess_elites * absorb_fraction * K_PATRONAGE;
-    // the state pays to hold down mobilization POTENTIAL, so overproduction drains even a solvent treasury
+    // the state pays to hold down active mobilization, so overproduction drains even a solvent treasury
     const Fixed64 army_cost = ARMY_BASE * capacity + K_SUPPRESS * cy.reached_radicalism;
 
     const Fixed64 funds = state.treasury[c] + revenue;
@@ -321,10 +313,10 @@ void fiscal_and_legitimacy(rota::core::World& w, CountryID c, CountryYear& cy) {
     const Fixed64 max_treasury = TREASURY_YEARS * TAX_RATE * cy.income;
     state.treasury[c] = std::clamp(state.treasury[c] + revenue - army_paid - patronage_paid, ZERO, max_treasury);
 
-    // felt overproduction is vs FUNDED positions: patronage placates the surplus until it goes unfunded
+    // felt overproduction is vs FUNDED positions (including land-reform squeeze on local positions)
     state.state_positions[c] = MIL_POSITIONS * capacity + patronage_jobs;
     cy.state_share = cy.reached_elites > ZERO ? state.state_positions[c] / cy.reached_elites : ZERO; // zero without a capital
-    cy.felt_overproduction = cy.elites / (cy.baseline_positions + patronage_jobs);
+    cy.felt_overproduction = cy.elites / (cy.local_positions_sum + state.state_positions[c]);
 
     // legitimacy relaxes toward a target pulled down by insecurity, radicalism, unpaid obligations and overproduction
     Fixed64& legitimacy = state.legitimacy[c];
@@ -338,6 +330,10 @@ void fiscal_and_legitimacy(rota::core::World& w, CountryID c, CountryYear& cy) {
         - LEGIT_DIVIDED_ELITES * (cy.elite_discontent_last / cy.elites);
     target = std::clamp(target, LEGIT_FLOOR, ONE);
     legitimacy = std::clamp(legitimacy + LEGIT_SPEED * (target - legitimacy), ZERO, ONE);
+
+    // Conceded policies gradually erode over decades as institutions calcify and elites reconsolidate estates
+    state.patronage_boost[c] = std::max(ZERO, state.patronage_boost[c] - PATRONAGE_BOOST_DECAY);
+    state.land_reform_level[c] = std::max(ZERO, state.land_reform_level[c] - LAND_REFORM_DECAY);
 }
 
 // Moves toward the target: falls fast and recovers slowly, the more slowly the worse conditions still are
@@ -358,11 +354,11 @@ void satisfaction(const Pass& p) {
         if (!p.owned(loc, c)) continue;
         CountryYear& cy = p.countries[c];
 
-        // commoners judge society by their wage and its turmoil, elites by the positions open to them
+        // commoners judge society by their wage and its structural turmoil, elites by the positions open to them
         const std::int64_t workers = workers_at(eco, loc);
         const std::int64_t elites = eco.elites[loc];
-        const Fixed64 felt = elites / (local_elite_positions(p.w, loc) + cy.state_share * p.control[loc] * elites); // local felt overproduction
-        const Fixed64 wage_content = std::clamp((p.wage[loc] - MISERABLE_WAGE) / (SATISFIED_WAGE - MISERABLE_WAGE), ZERO, ONE); // a high wage doesn't buy off turmoil
+        const Fixed64 felt = elites / (local_elite_positions(p.w, loc) + cy.state_share * p.control[loc] * elites);
+        const Fixed64 wage_content = std::clamp((p.wage[loc] - MISERABLE_WAGE) / (SATISFIED_WAGE - MISERABLE_WAGE), ZERO, ONE);
         const Fixed64 commoner_target = std::max(ZERO, wage_content - TURMOIL_DISCONTENT * p.w.country_state.radicalism[c]);
         const Fixed64 elite_target = std::clamp(ONE - ELITE_DISCONTENT * (felt - ONE), ZERO, ONE);
         cyc.commoner_satisfaction[loc] = approach(cyc.commoner_satisfaction[loc], commoner_target, SATISFACTION_RISE);
@@ -375,132 +371,22 @@ void satisfaction(const Pass& p) {
     }
 }
 
-// Radicalism moves toward the country's discontent, part of which legitimacy keeps in check
-void radicalism(rota::core::World& w, CountryID c, CountryYear& cy) {
+// Structural turmoil propensity (unexhausted) and derived state Resilience
+void structural_radicalism_and_resilience(rota::core::World& w, CountryID c, CountryYear& cy) {
     auto& state = w.country_state;
     cy.discontent = RADICAL_COMMONERS * (cy.commoner_discontent_sum / cy.workers) + RADICAL_ELITES * (cy.elite_discontent_sum / cy.elites);
     cy.radicalism_target = std::clamp((cy.discontent - RADICAL_TOLERANCE) / (ONE - RADICAL_TOLERANCE), ZERO, ONE)
         * (ONE - RADICAL_LEGITIMACY * state.legitimacy[c]);
     const Fixed64 rate = cy.radicalism_target < state.radicalism[c] ? RADICALISM_FADE : RADICALISM_RATE;
     state.radicalism[c] += rate * (cy.radicalism_target - state.radicalism[c]);
-}
 
-// Spread evenly where everyone is content, toward the discontented as discontent grows; the army
-// holds it down where it reaches
-void local_radicalism(const Pass& p) {
-    auto& cyc = p.w.location_secular_cycle;
-    const auto& eco = p.w.location_economy;
-    const auto& radicalism = p.w.country_state.radicalism;
-    const LocationID location_count = p.w.geography.location_count();
-
-    for (LocationID loc = 0; loc < location_count; loc++) {
-        CountryID c;
-        if (!p.owned(loc, c)) continue;
-        CountryYear& cy = p.countries[c];
-
-        const Fixed64 discontent = RADICAL_COMMONERS * (ONE - cyc.commoner_satisfaction[loc]) + RADICAL_ELITES * (ONE - cyc.elite_satisfaction[loc]);
-        const Fixed64 here = std::min(ONE, radicalism[c] * (ONE + discontent) / (ONE + cy.discontent));
-        cyc.effective_radicalism[loc] = std::clamp(here - cy.suppression_per_worker * p.control[loc], ZERO, ONE);
-
-        const std::int64_t workers = workers_at(eco, loc);
-        cy.effective_radicalism_sum += cyc.effective_radicalism[loc] * workers;
-        cy.violence_sum += violence(cyc.effective_radicalism[loc]) * workers;
-    }
-}
-
-// Folds one active crisis-year into the effect every owned location will bear
-void apply_crisis(rota::core::World& w, CountryID c, CountryYear& cy, rc::CrisisType type, Fixed64 x) {
-    auto& state = w.country_state;
-    switch (type) {
-        case rc::CRISIS_REVOLT:
-            state.radicalism[c] = std::min(ONE, state.radicalism[c] + REVOLT_RADICALISM * x);
-            cy.commoner_keep = cy.commoner_keep * (ONE - milli(100) * K_FAMINE * x);
-            cy.elite_keep = cy.elite_keep * (ONE - milli(300) * CIVILWAR_CULL * x);
-            break;
-        case rc::CRISIS_CIVIL_WAR: // its deaths come from the fighting on the map (civil_war.cpp)
-            state.radicalism[c] = std::min(ONE, state.radicalism[c] + milli(500) * REVOLT_RADICALISM * x);
-            state.treasury[c] = state.treasury[c] * (ONE - milli(100) * x);
-            break;
-        case rc::CRISIS_COUP:
-            cy.elite_keep = cy.elite_keep * (ONE - COUP_CULL * x);
-            state.legitimacy[c] = std::max(ZERO, state.legitimacy[c] - COUP_LEGIT_SHOCK * x);
-            break;
-        default:
-            break;
-    }
-}
-
-void crises(rota::core::World& w, std::uint64_t year, CountryID c, CountryYear& cy) {
-    auto& state = w.country_state;
-    auto& crises = state.crises[c];
-    const std::uint8_t phase = state.phase[c];
-
-    if (phase == rc::PHASE_PROSPERITY) { // no crises in prosperity; wind everything down
-        for (rc::Crisis& cr : crises) {
-            cr.active = 0;
-            if (cr.cooldown > 0) cr.cooldown -= 1;
-        }
-        state.war_weariness[c] = std::max(ZERO, state.war_weariness[c] - WEARY_RELAX);
-        state.in_lull[c] = state.in_lull[c] && state.war_weariness[c] > WEARY_LOW;
-        return;
-    }
-
-    const Fixed64 effective_radicalism = cy.effective_radicalism_sum / cy.workers;
-    const Fixed64 immiseration = cy.immiseration_sum / cy.workers;
-    const Fixed64 op = std::max(ZERO, cy.felt_overproduction - ONE);
-    const Fixed64 low_legit = ONE - state.legitimacy[c];
-    const Fixed64 drivers[rc::CRISIS_COUNT] = {
-        milli(400) * immiseration + milli(400) * effective_radicalism + milli(300) * low_legit,
-        milli(500) * op + milli(500) * effective_radicalism,
-        milli(500) * op + milli(500) * low_legit,
-    };
-    const Fixed64 phase_mult = phase == rc::PHASE_STRAIN ? ONE : CRISIS_FRAC_MULT;
-
-    // father-son hysteresis: past weary_high a lull ends active violence and blocks ignition until weariness bleeds below weary_low
-    if (!state.in_lull[c] && state.war_weariness[c] >= WEARY_HIGH) {
-        state.in_lull[c] = 1;
-        for (std::uint8_t t = 0; t < rc::CRISIS_COUNT; t++) {
-            if (crises[t].active) {
-                crises[t].active = 0;
-                crises[t].cooldown = CRISIS_CFG[t].cool;
-            }
-        }
-    } else if (state.in_lull[c] && state.war_weariness[c] <= WEARY_LOW) {
-        state.in_lull[c] = 0;
-    }
-
-    for (std::uint8_t t = 0; t < rc::CRISIS_COUNT; t++) {
-        const rc::CrisisType type = static_cast<rc::CrisisType>(t);
-        rc::Crisis& cr = crises[t];
-        const CrisisConfig& cfg = CRISIS_CFG[t];
-        if (cr.active) {
-            cr.age += 1;
-            apply_crisis(w, c, cy, type, cr.intensity);
-            if (cr.age >= cr.duration) {
-                cr.active = 0;
-                cr.cooldown = cfg.cool;
-            }
-        } else if (cr.cooldown > 0) {
-            cr.cooldown -= 1;
-        } else if (!state.in_lull[c]) {
-            const Fixed64 drive = drivers[t];
-            const Fixed64 p = std::min(CRISIS_HAZARD_CAP, cfg.base * drive * phase_mult);
-            if (drive > ZERO && rota::core::chance(p, rota::core::keyed_hash(w.seed, year, rota::core::STREAM_CRISIS_ROLL + t, c))) {
-                cr.active = 1;
-                cr.age = 0;
-                cr.intensity = std::min(ONE, drive * (phase == rc::PHASE_STRAIN ? milli(500) : ONE)); // milder in strain
-                cr.duration = cfg.dmin + static_cast<std::uint32_t>(
-                    rota::core::keyed_hash(w.seed, year, rota::core::STREAM_CRISIS_DURATION + t, c) % (cfg.dmax - cfg.dmin + 1));
-                apply_crisis(w, c, cy, type, cr.intensity);
-            }
-        }
-    }
-
-    Fixed64 violent_load;
-    for (const rc::Crisis& cr : crises) {
-        if (cr.active) violent_load += cr.intensity;
-    }
-    state.war_weariness[c] = std::max(ZERO, state.war_weariness[c] - WEARY_RELAX) + WEARY_GAIN * violent_load;
+    const Fixed64 mean_elite_sat = ONE - cy.elite_discontent_sum / cy.elites;
+    const Fixed64 mean_sec = cy.security_sum / cy.workers;
+    const Fixed64 mean_ctrl = cy.control_sum / cy.workers;
+    const Fixed64 state_cohesion = std::min({ state.legitimacy[c], mean_elite_sat, mean_sec });
+    const Fixed64 fiscal_factor = ONE - RESILIENCE_ARMY_CUT * cy.army_shortfall;
+    const Fixed64 ctrl_factor = RESILIENCE_CONTROL_FLOOR + (ONE - RESILIENCE_CONTROL_FLOOR) * mean_ctrl;
+    cy.resilience = std::clamp(state_cohesion * fiscal_factor * ctrl_factor, ZERO, ONE);
 }
 
 void crisis_effects_and_elites(const Pass& p, const rc::WarYear& war) {
@@ -515,7 +401,7 @@ void crisis_effects_and_elites(const Pass& p, const rc::WarYear& war) {
         if (!p.owned(loc, c)) continue;
         CountryYear& cy = p.countries[c];
 
-        // workers and positions as the economy and budget saw them, before this year's crises
+        // workers and positions as the economy and budget saw them, before this year's conflicts
         const std::int64_t workers = workers_at(eco, loc);
         const std::int64_t elites_before = eco.elites[loc];
         const Fixed64 positions = local_elite_positions(p.w, loc) + cy.state_share * p.control[loc] * elites_before;
@@ -545,7 +431,7 @@ void crisis_effects_and_elites(const Pass& p, const rc::WarYear& war) {
             e_mobility = MU_0 * workers * misery;
         }
 
-        const Fixed64 e_attrition = elites * K_ATTRITION * attrition(violence(cyc.effective_radicalism[loc]));
+        const Fixed64 e_attrition = elites * K_ATTRITION * attrition(cyc.local_violence[loc]);
 
         eco.elites[loc] = to_heads(elites + e_biological + e_mobility - e_attrition, p.key(rota::core::STREAM_ELITES, loc), 1);
         cy.elites_after += eco.elites[loc];
@@ -572,10 +458,15 @@ void phase(rota::core::World& w, CountryID c, const CountryYear& cy) {
     }
 }
 
-}
+} // namespace
 
 Fixed64 local_elite_positions(const rota::core::World& world, LocationID loc) {
-    return CULTIVATED_ELITE_OPPS * static_cast<std::int64_t>(world.location_economy.capacity[loc]);
+    Fixed64 base = CULTIVATED_ELITE_OPPS * static_cast<std::int64_t>(world.location_economy.capacity[loc]);
+    const CountryID owner = world.location_politics.owner_country[loc];
+    if (world.countries.is_valid(owner)) {
+        base = base * (ONE - LAND_REFORM_ELITE_CUT * world.country_state.land_reform_level[owner]);
+    }
+    return base;
 }
 
 Fixed64 elite_positions(const rota::core::World& world, LocationID loc, Fixed64 control, Fixed64 reached_country_elites) {
@@ -595,8 +486,9 @@ Fixed64 elite_overproduction_gauge(Fixed64 elites_per_position) {
     return std::clamp((elites_per_position - ONE) / 2, ZERO, ONE); // a surplus of 2x positions reads as 1
 }
 
-// FinalSim's step order as linear passes: locations stream through their arrays in LocationID order,
-// reading and summing into their owner's CountryYear row, and the countries run between those passes.
+// Step order: population/economy -> fiscal/legitimacy -> satisfaction -> structural turmoil & resilience ->
+// factions (support, radicalism, activity, concessions, coups/rebellions, local effects, exhaustion) ->
+// civil wars -> conflict effects & elites -> phase.
 void run_secular_cycle(rota::core::World& world) {
     const CountryID slot_count = static_cast<CountryID>(world.countries.alive.size());
     std::vector<CountryYear> countries(slot_count);
@@ -613,14 +505,45 @@ void run_secular_cycle(rota::core::World& world) {
     population_and_economy(pass);
     each_country([&](CountryID c, CountryYear& cy) { fiscal_and_legitimacy(world, c, cy); });
     satisfaction(pass);
-    each_country([&](CountryID c, CountryYear& cy) { radicalism(world, c, cy); });
-    local_radicalism(pass);
-    each_country([&](CountryID c, CountryYear& cy) { crises(world, pass.year, c, cy); });
-    const rc::WarYear war = rc::run_civil_wars(world);
-    for (const CountryID c : war.decided) { // won outright, so the crisis ends early
-        rc::Crisis& cr = world.country_state.crises[c][rc::CRISIS_CIVIL_WAR];
-        cr.active = 0;
-        cr.cooldown = CRISIS_CFG[rc::CRISIS_CIVIL_WAR].cool;
+    each_country([&](CountryID c, CountryYear& cy) { structural_radicalism_and_resilience(world, c, cy); });
+
+    rc::FactionYearInput fin{ wage, control, {}, {}, {}, {}, {}, {}, {}, {}, {} };
+    fin.locations.resize(slot_count, 0);
+    fin.workers.resize(slot_count, 1);
+    fin.elites.resize(slot_count, 0);
+    fin.state_share.resize(slot_count);
+    fin.felt_overproduction.resize(slot_count);
+    fin.mean_wage.resize(slot_count);
+    fin.suppression_per_worker.resize(slot_count);
+    fin.resilience.resize(slot_count);
+    fin.army_shortfall.resize(slot_count);
+    each_country([&](CountryID c, CountryYear& cy) {
+        fin.locations[c] = cy.locations;
+        fin.workers[c] = cy.workers;
+        fin.elites[c] = cy.elites;
+        fin.state_share[c] = cy.state_share;
+        fin.felt_overproduction[c] = cy.felt_overproduction;
+        fin.mean_wage[c] = cy.wage_sum / cy.workers;
+        fin.suppression_per_worker[c] = cy.suppression_per_worker;
+        fin.resilience[c] = cy.resilience;
+        fin.army_shortfall[c] = cy.army_shortfall;
+    });
+
+    const rc::FactionYearOutput fout = rc::run_factions(world, fin);
+    each_country([&](CountryID c, CountryYear& cy) {
+        cy.effective_radicalism_sum = fout.effective_radicalism_sum[c];
+        cy.violence_sum = fout.violence_sum[c];
+        cy.exhaustion_sum = fout.exhaustion_sum[c];
+        cy.elite_keep = cy.elite_keep * fout.elite_keep[c];
+        cy.record.concessions = fout.concessions[c];
+        cy.record.coup_new = fout.coup_new[c];
+        cy.record.civil_war_new = fout.civil_war_new[c];
+        cy.record.factions = fout.records[c];
+    });
+
+    const rc::WarYear war = rc::run_civil_wars(world, control, fin.resilience);
+    for (const CountryID c : war.decided) {
+        world.country_state.crises[c][rc::CRISIS_CIVIL_WAR].active = 0;
     }
     crisis_effects_and_elites(pass, war);
     each_country([&](CountryID c, CountryYear& cy) { phase(world, c, cy); });
@@ -639,9 +562,13 @@ void run_secular_cycle(rota::core::World& world) {
         r.radicalism_target = cy.radicalism_target;
         r.effective_radicalism = cy.effective_radicalism_sum / cy.workers;
         r.violence = cy.violence_sum / cy.workers;
+        r.exhaustion = cy.exhaustion_sum / cy.workers;
+        r.resilience = cy.resilience;
         r.overproduction = cy.overproduction;
         r.felt_overproduction = cy.felt_overproduction;
         r.army_shortfall = cy.army_shortfall;
+        r.patronage_boost = world.country_state.patronage_boost[c];
+        r.land_reform_level = world.country_state.land_reform_level[c];
         world.cycle_ledger.countries[c] = r;
     });
 }

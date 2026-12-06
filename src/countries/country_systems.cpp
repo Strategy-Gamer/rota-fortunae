@@ -12,6 +12,7 @@ CountryID create_country(
 ) {
     const CountryID id = w.countries.allocate(name, display_color, founded);
     w.country_state.reset(id);
+    w.factions.reset_country(id);
     return id;
 }
 
@@ -35,6 +36,7 @@ CountryID revive_country(
 ) {
     const CountryID id = w.countries.allocate(record.name, record.display_color_rgb, record.founded_year);
     w.country_state.reset(id);
+    w.factions.reset_country(id);
     return id;
 }
 
@@ -77,6 +79,7 @@ void destroy_countries(rota::core::World& w) {
 
         countries.free(id);
         w.country_state.reset(id);
+        w.factions.reset_country(id);
     }
 }
 
@@ -102,6 +105,7 @@ void set_location_owner(
 
     w.location_politics.set_owner(location_id, country_id);
     w.location_politics.occupier[location_id] = INVALID_COUNTRY_ID; // a change of owner ends any occupation
+    w.factions.clear_location_support(location_id); // faction support is per owner; exhaustion stays with the people
     w.render_dirty |= rota::core::DIRTY_POLITICAL;
 }
 

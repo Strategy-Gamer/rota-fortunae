@@ -3,6 +3,7 @@
 #include "../map/geography.h"
 #include "../countries/countries.h"
 #include "../countries/country_state.h"
+#include "../countries/factions.h"
 #include "../countries/location_politics.h"
 #include "../economy/location_economy.h"
 #include "../economy/cycle_ledger.h"
@@ -32,6 +33,7 @@ namespace rota::core {
         rota::map::Geography geography;
         rota::countries::CountryStore countries;
         rota::countries::CountryState country_state;
+        rota::countries::FactionStore factions;
         rota::countries::LocationPolitics location_politics;
         rota::economy::LocationEconomy location_economy;
         rota::economy::LocationSecularCycle location_secular_cycle;

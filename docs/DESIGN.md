@@ -161,11 +161,10 @@ sync clock; they agree on the sim's outcome by date.
 **The cycle harness tunes the sim without Godot.**
 [`tools/cycle_harness`](../tools/cycle_harness/cycle.py) compiles the sim sources natively against
 the same map and scenario generator, runs many seeds in parallel, and reports the cycle's shape and
-the yearly flows in and out of commoners and elites by phase. It builds generated copies of the cycle
-and civil-war sources in which every `const Fixed64` reads an environment override, so any constant
-can be swept without a rebuild or a game change. `--hold-radicalism`, `--start-density` and
-`--growth` are test interventions (a grievance shock or post-war exhaustion; a stressed start;
-capacity growing as a stand-in for economic growth). With none of them and nothing overridden, its
+the yearly flows in and out of commoners and elites by phase. It builds generated copies of the cycle,
+faction, and civil-war sources in which every `const Fixed64` reads an environment override, so any
+constant can be swept without a rebuild or a game change. `--hold-radicalism`, `--grievance`,
+`--start-density` and `--growth` are test interventions. With none of them and nothing overridden, its
 final state hash equals the playtest runner's for the same seed and years: check that after
 changing either. The flows come from the **cycle ledger** (`World::cycle_ledger`), which the cycle rewrites every year
 and nothing in the sim reads, so it is derived and unhashed; it doubles as the hook for showing
@@ -322,20 +321,20 @@ year (`on_yearly`).
 **The location/country split.** FinalSim fuses a location's economy and its state into one unit.
 The game separates them (per `Planning/Rota Fortunae_ Civilizations.txt`):
 - **Per location (the default):** commoners, elites, this year's commoner and elite income,
-  security, each class's satisfaction, and effective radicalism (the country's radicalism as it
-  shows there, after suppression).
-- **Per country (only the state):** legitimacy, radicalism, treasury, phase, this year's state
-  positions, the crises and war-weariness.
+  security, each class's satisfaction, exclusive faction support shares and conflict exhaustion per
+  class, and active effective radicalism and local political violence (after suppression).
+- **Per country (only the state):** legitimacy, structural turmoil propensity (`radicalism`),
+  treasury, phase, this year's state positions, domestic factions, conceded policy levels (patronage
+  boost and land reform), rebellion cooldown, and active rebellion/coup state.
 - **Aggregation connects them.** Budget inputs (income, elites, positions, the suppression bill)
-  are sums over the locations, and radicalism moves toward the mean discontent of both classes.
-  The phase and the crisis drivers read *commoner-weighted means* of the relative wage,
-  immiseration, security and effective radicalism, so a country's phase follows its typical
-  location, not its worst.
-- **Three country→location couplings**, all flowing forward within the year: radicalism is
-  **spread** over the locations toward the discontented; suppression is spent **per capita** (the
-  country's suppression ÷ its commoners comes off each location's share); and **state positions**
-  (military plus funded patronage) are split by each location's share of the country's elites,
-  because they are nationally competitive.
+  are sums over the locations; faction support and exhaustion aggregate weighted by actual local
+  class headcounts. The phase reads *commoner-weighted means* of the relative wage and active
+  effective radicalism, so a country's phase follows its typical location, not its worst.
+- **Country→location couplings**, flowing forward within the year: faction radicalism maps to each
+  location through that location's actual class support for each faction; suppression is spent **per
+  capita** (the country's suppression ÷ its commoners comes off each location's radicalism and
+  violence); and **state positions** (military plus funded patronage) are split by each location's
+  share of the country's elites, because they are nationally competitive.
 - **Control scales the state's reach** (not in FinalSim). Each location's control is 1 at its
   owner's capital and halves every fixed effective distance (about the two weeks' travel that
   bounded pre-modern empires): the shortest path over land the owner holds and the sea, where each
@@ -349,10 +348,10 @@ The game separates them (per `Planning/Rota Fortunae_ Civilizations.txt`):
   Occupied land has none. Control is recomputed each year from ownership, occupation, capitals and
   the map; it is never stored. A capital is always owned by its country: losing it leaves the
   country without one, and with no control anywhere. Where the capital moves instead is undecided.
-- **Crises are per country.** One set of crises and one war-weariness lull per country; revolt and
-  coup hit every owned location by the same fraction, while a civil war's deaths come from the
-  fighting on the map (below). Crises speed the way out of fracture but aren't the only one: with
-  the crisis rates at zero every country still leaves it (FinalSim never did; see births below).
+- **Rebellions and coups come from factions** ([`factions.cpp`](../src/countries/factions.cpp)),
+  replacing the old random crisis rolls and country war-weariness lull. Rebellions speed the way out
+  of fracture but aren't required: with rebellions and violence off every country still clears its
+  elites through births.
 - **Unowned land sits out** the cycle entirely until a country owns it.
 
 **Step order** keeps FinalSim's sequence as linear passes. Each location pass streams through the
@@ -362,13 +361,13 @@ one row instead of one array per field. The country steps run between the locati
 ascending `CountryID`:
 
 population and economy (locations) → fiscal and legitimacy → satisfaction (locations) →
-radicalism → its spread and suppression (locations) → crises → civil wars (locations) → crisis
+structural turmoil and resilience → factions (local support, radicalism, activity, concessions,
+coups/rebellions, local effects and violence exhaustion) → civil wars (locations) → conflict
 effects and elites (locations) → phase.
 
-A year's crises fold into one factor per country, so each location is touched once for all of
-them. The one-year lags are the review-critical part: security, the army bill, collection and
-legitimacy read *last* year's effective radicalism, and the commoners' target reads last year's
-radicalism.
+The one-year lags are the review-critical part: security reads *last* year's local political
+violence; the army bill, collection and legitimacy read *last* year's effective radicalism; and the
+commoners' satisfaction target reads structural turmoil (`country_state.radicalism`).
 
 **Births can fall below deaths** (FinalSim's lowest birth rate couldn't). Births fall as population
 nears the effective cap, but at FinalSim's floor an overfull country barely shrank (about −0.1% a
@@ -423,26 +422,37 @@ conditions start to improve.
   violent and its elites stalled far over their positions.
 - **The commoners' satisfied wage must sit above the elites' demotion wage.** Below it, a peaceful
   crisis settles where elites neither promote nor demote, and they never clear.
-- **Radicalism is national**, a placeholder for factions' own. Each location gets its share by its
-  discontent relative to the country's, which is the rule factions' local support will replace.
-- **Test the peaceful path** with the crises off and `VIOLENCE_ON` near 1 in the harness: cycles
-  there are longer and shallower (about 200 years, population down over a quarter) but must still clear
-  the elites.
+- **Factions carry domestic politics and violence** ([`factions.cpp`](../src/countries/factions.cpp)).
+  Each country's commoners and elites divide exclusively across concrete aims (plus an unaligned
+  remainder) at each location, so supporters never double-count and coalitions add cleanly. Each
+  faction has its own persistent radicalism (from supporter discontent, aim hardship, acute
+  grievances, legitimacy and supporter exhaustion) and activity (`Advocacy`, `Protest`, `Violence`,
+  `Rebellion`). Only `Violence`/`Rebellion` damages local security and causes elite attrition;
+  `Advocacy` and `Protest` exert political pressure and modest fiscal friction without hurting
+  security.
+- **Population-level conflict exhaustion drives intermittent waves** without healing satisfaction.
+  Exhaustion builds locally from active political violence and war fighting (not protest), survives
+  faction turnover and ownership change, and decays in calm. It raises the bar to re-ignite
+  violence (creating father-son lulls where security recovers) while keeping structural turmoil
+  (`country_state.radicalism`) intact so births remain suppressed and excess elites still clear.
+- **Concessions must not hide structural overproduction.** Autonomous concessions (`Expand Elite
+  Positions`, `Land Reform`, `Change Regime`) create real fiscal and distributional trade-offs, but
+  patronage boost only increases absorption of *excess* elites out of available treasury and cannot
+  make elites feel satisfied while structural overproduction remains high.
+- **Test the peaceful path** with `--no-crises` and `VIOLENCE_ON` near 1 in the harness: cycles
+  there are longer and shallower (about 200 years, population down over a quarter) and must still
+  clear the elites with zero stuck fractures.
 
-**Civil war on the map** ([`civil_war.cpp`](../src/countries/civil_war.cpp)). The civil-war crisis
-decides when a war starts and how long it may last; the map decides where it is fought. Rebels rise
-in every location more restless than the country's average (never the capital) and occupy it.
-Each war year:
-- **Elites fall across the whole country**, by the war's intensity, since armies are raised
-  everywhere; most of all where a front changes hands.
-- **Commoners fall where the armies are:** on every front (land of one side touching the other's
-  over a border, a strait or one stretch of sea), which may also fall to the enemy by its share of
-  the two sides' elites, and behind the rebels' lines, where they live off the land. These scale
-  with the place's own effective radicalism: fighting is as fierce as the people there are
-  mobilized.
-- **A decisive result ends the war** and its crisis: the rebels take the capital, or hold nothing.
-  The crisis's cooldown leaves room for several wars in one fracture. If the crisis runs out first,
-  the rebels' land returns (the hook for secession).
+**Civil war on the map** ([`civil_war.cpp`](../src/countries/civil_war.cpp)). Compatible violent
+factions form a rebel coalition once combined revolutionary power and radicalism overcome state
+**Resilience** (derived from legitimacy, elite satisfaction, security, control, and army solvency).
+Decisive elite opposition in a collapsing capital can trigger a palace coup; otherwise a civil war
+ignites. Locations join the rebellion where local coalition support and intensity overcome local
+control and resilience (plus an adjacency clustering pass); low-control locations with negligible
+support never join. Each war year drains treasury, builds local war exhaustion, kills elites across
+the realm, and fights on every front using elites plus a small commoner mobilization share. A
+decisive victory (taking the capital enacts coalition aims) or stalemate ends the war, applies a
+post-war exhaustion pulse, and returns occupied territory (no permanent border changes yet).
 
 **Cycle shape** (measure it with the cycle harness, §5). The target is the full cycle of about 150
 years that England, France and Rome show, driven by population and elites together; one near 80
@@ -517,7 +527,9 @@ collapse mechanic is core, not stretch**.
 
 **Done:** the cycle (§10) in every country, map modes and the trajectory panel, the EU4-based map
 with adjacency and routes across the sea (§9), control from the capital, civil wars on the map
-(§10), the cycle harness and ledger (§5), and satisfaction and radicalism in place of unrest (§10).
+(§10), the cycle harness and ledger (§5), satisfaction and radicalism in place of unrest (§10), and
+domestic factions with exclusive local support, exhaustion waves, minimal concessions, coups, and
+coalition civil wars (§10).
 
 **Next, in order.** Each step has to show on the map by itself, and each retune is checked with
 the harness, crises on and off, including its long fractures:

@@ -12,8 +12,10 @@ void CountryState::reset(CountryID id) {
         treasury.resize(slot_count);
         state_positions.resize(slot_count);
         phase.resize(slot_count);
-        war_weariness.resize(slot_count);
-        in_lull.resize(slot_count);
+        patronage_boost.resize(slot_count);
+        land_reform_level.resize(slot_count);
+        rebellion_cooldown.resize(slot_count);
+        rebel_coalition_mask.resize(slot_count);
         crises.resize(slot_count);
     }
 
@@ -22,8 +24,10 @@ void CountryState::reset(CountryID id) {
     treasury[id] = Fixed64();
     state_positions[id] = Fixed64();
     phase[id] = PHASE_PROSPERITY;
-    war_weariness[id] = Fixed64();
-    in_lull[id] = 0;
+    patronage_boost[id] = Fixed64();
+    land_reform_level[id] = Fixed64();
+    rebellion_cooldown[id] = 0;
+    rebel_coalition_mask[id] = 0;
     crises[id] = {};
 }
 
@@ -33,8 +37,10 @@ void CountryState::clear() {
     treasury.clear();
     state_positions.clear();
     phase.clear();
-    war_weariness.clear();
-    in_lull.clear();
+    patronage_boost.clear();
+    land_reform_level.clear();
+    rebellion_cooldown.clear();
+    rebel_coalition_mask.clear();
     crises.clear();
 }
 
@@ -46,8 +52,10 @@ void CountryState::feed_hash(rota::core::Hasher& h) const {
     for (size_t i = 0; i < slot_count; i++) h.feed(treasury[i].raw_value());
     for (size_t i = 0; i < slot_count; i++) h.feed(state_positions[i].raw_value());
     for (size_t i = 0; i < slot_count; i++) h.feed(phase[i]);
-    for (size_t i = 0; i < slot_count; i++) h.feed(war_weariness[i].raw_value());
-    for (size_t i = 0; i < slot_count; i++) h.feed(in_lull[i]);
+    for (size_t i = 0; i < slot_count; i++) h.feed(patronage_boost[i].raw_value());
+    for (size_t i = 0; i < slot_count; i++) h.feed(land_reform_level[i].raw_value());
+    for (size_t i = 0; i < slot_count; i++) h.feed(rebellion_cooldown[i]);
+    for (size_t i = 0; i < slot_count; i++) h.feed(rebel_coalition_mask[i]);
     for (size_t i = 0; i < slot_count; i++) {
         for (const Crisis& c : crises[i]) {
             h.feed(c.active);

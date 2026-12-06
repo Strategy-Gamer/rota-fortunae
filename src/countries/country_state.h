@@ -17,7 +17,8 @@ enum Phase : std::uint8_t {
     PHASE_FRACTURE = 2
 };
 
-// FinalSim's live crises, in its iteration order. All three are violent, so all share the lull.
+// Crisis slots kept with stable IDs for SimWorld/UI.
+// CRISIS_REVOLT is retired (replaced by faction Violence/Rebellion); CIVIL_WAR and COUP are driven by factions.
 enum CrisisType : std::uint8_t {
     CRISIS_REVOLT = 0,
     CRISIS_CIVIL_WAR = 1,
@@ -38,12 +39,14 @@ struct CountryState{
     // Indexed by CountryID, reset in lockstep with CountryStore slots.
 
     std::vector<Fixed64> legitimacy;
-    std::vector<Fixed64> radicalism; // willingness to act by extraordinary means; stands in for factions' own
+    std::vector<Fixed64> radicalism; // structural turmoil propensity (feeds Satisfaction lag independently of war exhaustion)
     std::vector<Fixed64> treasury;
     std::vector<Fixed64> state_positions; // military + funded patronage, from this year's budget
     std::vector<std::uint8_t> phase;
-    std::vector<Fixed64> war_weariness;
-    std::vector<std::uint8_t> in_lull;
+    std::vector<Fixed64> patronage_boost;    // [0, 1] from Expand Elite Positions concessions
+    std::vector<Fixed64> land_reform_level;  // [0, 1] from Land Reform concessions
+    std::vector<std::uint32_t> rebellion_cooldown;
+    std::vector<std::uint32_t> rebel_coalition_mask; // bitmask of FactionAim participating in active civil war
     std::vector<std::array<Crisis, CRISIS_COUNT>> crises;
 
     void reset(CountryID id); // grows the arrays to cover a newly allocated slot

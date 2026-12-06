@@ -41,6 +41,10 @@ enum Stream : std::uint64_t {
     STREAM_CRISIS_DURATION = STREAM_CRISIS_ROLL + rota::countries::CRISIS_COUNT,
     STREAM_CRISIS_COMMONERS = STREAM_CRISIS_DURATION + rota::countries::CRISIS_COUNT,
     STREAM_FRONT_TAKE = 100,
+    STREAM_CONCESSION = 200,
+    STREAM_REBELLION_ROLL = 210,
+    STREAM_REBELLION_DURATION = 211,
+    STREAM_COUP_ROLL = 212,
 };
 
 // True with probability p, from a keyed draw
