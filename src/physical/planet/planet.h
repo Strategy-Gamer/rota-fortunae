@@ -339,7 +339,10 @@ private:
     void routes_in(double x0, double z0, double x1, double z1, bool links, std::vector<RouteRef>& out);
     std::shared_ptr<const Town> town(const Place& pl);
     double near_x(double x, double ref) const;   // x moved by whole world widths to within half a width of ref
-    float farm_suitability(float slope, float temp, float ai, float rock, std::uint8_t veg, std::uint8_t topo) const;
+    // How much a location's vegetation and topography classes favour fields and forest, 0..1.
+    static float farm_classes(const LocationGeo& g);
+    static float forest_classes(const LocationGeo& g);
+    float farm_suitability(float slope, float temp, float ai, float rock, float classes) const;
 };
 
 }

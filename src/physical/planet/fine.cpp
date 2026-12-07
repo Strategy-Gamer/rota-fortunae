@@ -27,6 +27,7 @@ constexpr double COAST_TOP = 8192.0;
 constexpr int COAST_OCTAVES = 9;
 constexpr float RIVER_STEP = 40.f;      // metres between river curve samples
 constexpr float CATCHMENT = 1.4f;       // how far a settlement's fields reach, in multiples of its built-up and farmland radii
+constexpr double CLASS_WANDER = 2500.0;  // metres a vegetation or terrain class border strays from the map's
 
 // Gradient noise on a lattice of the given spacing that wraps east-west with the world, sampled in
 // double precision so it stays exact on the far side of the planet.
@@ -298,10 +299,19 @@ std::uint32_t Planet::location_at(double x, double z) const {
     return geo_.pixel_location[pix(ix, iz)];
 }
 
-float Planet::farm_suitability(float slope, float T, float ai, float rock, std::uint8_t veg, std::uint8_t topo) const {
+float Planet::farm_classes(const LocationGeo& g) {
     static constexpr float VEG_FARM[6] = { 0.f, 0.05f, 0.35f, 1.f, 0.75f, 0.45f };
     static constexpr float TOPO_FARM[6] = { 1.f, 0.15f, 1.f, 0.85f, 0.6f, 0.4f };
-    return (1.f - smoothstep(0.08f, 0.35f, slope)) * smoothstep(0.12f, 0.45f, ai) * smoothstep(1.f, 7.f, T) * (1.f - rock) * VEG_FARM[veg] * TOPO_FARM[topo];
+    return VEG_FARM[g.vegetation] * TOPO_FARM[g.topography];
+}
+
+float Planet::forest_classes(const LocationGeo& g) {
+    static constexpr float VEG_FOREST[6] = { 0.f, 0.03f, 0.3f, 0.8f, 1.15f, 1.3f };
+    return VEG_FOREST[g.vegetation];
+}
+
+float Planet::farm_suitability(float slope, float T, float ai, float rock, float classes) const {
+    return (1.f - smoothstep(0.08f, 0.35f, slope)) * smoothstep(0.12f, 0.45f, ai) * smoothstep(1.f, 7.f, T) * (1.f - rock) * classes;
 }
 
 std::shared_ptr<const PageData> Planet::page(int level, int px, int pz) {
@@ -423,11 +433,27 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
             };
             const float T = bil(tsea_) / 4.f - 30.f - 0.0065f * std::max(h, 0.f);
             const std::uint32_t owner = location_at(xw, z);
-            const std::uint8_t topo = locs_[owner].topography, veg = locs_[owner].vegetation;
             const float dx = static_cast<float>(std::fmod(xw, DETAIL_PERIOD)), dz = static_cast<float>(std::fmod(z, DETAIL_PERIOD));
+            // vegetation and topography classes belong to locations; across a border they blend over a
+            // map pixel along a wandering line, so they never meet at a straight pixel edge
+            float farm_c = 0.f, forest_c = 0.f, wetland = 0.f;
+            {
+                const double cu = (xw + CLASS_WANDER * noise::fbm(dx / 7000.f, dz / 7000.f, 2, 94)) / PIXEL_M - 0.5;
+                const double cv = std::clamp(z + CLASS_WANDER * noise::fbm(dx / 7000.f + 31.7f, dz / 7000.f, 2, 95), 0.0, depth_m()) / PIXEL_M - 0.5;
+                const int ci = static_cast<int>(std::floor(cu)), cj = static_cast<int>(std::floor(cv));
+                const float fu = static_cast<float>(cu - ci), fv = static_cast<float>(cv - cj);
+                for (int k = 0; k < 4; ++k) {
+                    const std::uint32_t l = geo_.pixel_location[pix(wrap_px(ci + (k & 1)), std::clamp(cj + (k >> 1), 0, H_ - 1))];
+                    const LocationGeo& lg = locs_[geo_.is_land(l) ? l : owner];
+                    const float w = ((k & 1) ? fu : 1.f - fu) * ((k >> 1) ? fv : 1.f - fv);
+                    farm_c += w * farm_classes(lg);
+                    forest_c += w * forest_classes(lg);
+                    wetland += lg.topography == TOPO_WETLANDS ? w : 0.f;
+                }
+            }
             const RiverHit& rh = RH[g];
             float wet = rh.dist < rh.valley ? (1.f - smoothstep(rh.width * 0.5f, rh.valley, rh.dist)) * (0.5f + 0.5f * smoothstep(2500.f, 40000.f, rh.km2)) : 0.f;
-            if (topo == TOPO_WETLANDS) wet = std::max(wet, 0.55f + 0.35f * noise::fbm(dx / 900.f, dz / 900.f, 2, 77));
+            if (wetland > 0.f) wet = std::max(wet, wetland * (0.55f + 0.35f * noise::fbm(dx / 900.f, dz / 900.f, 2, 77)));
             const float ai = bil(moist_) / 100.f * (0.9f + 0.2f * noise::fbm(dx / 30000.f, dz / 30000.f, 2, 91)) + 0.6f * wet;
             const float alpine = 1.f - smoothstep(-2.5f, 1.5f, T);
             float rock = std::max(smoothstep(0.6f, 1.2f, slope), alpine * smoothstep(0.15f, 0.55f, slope));
@@ -452,15 +478,14 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                     access_m = std::min(access_m, d - pl.radius * 0.5f);
                 }
                 const float rural = s.population * (1.f - urban_share(s)) / std::max(lg.land_km2, 1.f);
-                const float suit = farm_suitability(slope, T, ai, rock, veg, topo);
+                const float suit = farm_suitability(slope, T, ai, rock, farm_c);
                 const float need = rural * p.human.hectares_per_person * 0.01f * (1.25f - 0.5f * s.agriculture);
                 const float spread = level <= 5 ? 0.3f + 1.2f * near : 1.f;
                 cult = saturate(need / lg.suit_mean * suit * spread) * (1.f - urban);
                 const float psuit = (1.f - smoothstep(0.35f, 0.6f, slope)) * smoothstep(0.08f, 0.3f, ai) * (1.f - rock);
                 past = saturate(rural * p.human.pasture_per_person * 0.01f * 2.5f * psuit * spread) * (1.f - cult) * (1.f - urban);
-                static constexpr float VEG_FOREST[6] = { 0.f, 0.03f, 0.3f, 0.8f, 1.15f, 1.3f };
                 float f = smoothstep(0.3f, 0.95f, ai) * smoothstep(-1.f, 2.f, T) * (1.f - smoothstep(0.9f, 1.5f, slope)) * (1.f - 0.8f * rock);
-                f *= saturate(0.72f + 0.6f * noise::fbm(dx / 2200.f, dz / 2200.f, 4, 93)) * VEG_FOREST[veg];
+                f *= saturate(0.72f + 0.6f * noise::fbm(dx / 2200.f, dz / 2200.f, 4, 93)) * forest_c;
                 f = saturate(f * p.forest_cover + 0.25f * wet * smoothstep(4.f, 9.f, T));
                 const float pressure = saturate((level <= 5 ? near : 0.5f) * 0.9f + rural / 150.f);
                 const float keep = std::max(lerp(1.f, s.forestry, pressure), 0.12f * rock);

@@ -470,7 +470,7 @@ void Planet::build_places() {
             y1 = std::max(y1, y + 1.0);
             const float T = static_cast<float>(tsea_[i]) / 4.f - 30.f - 0.0065f * std::max(dem_[i], 0.f);
             const float slope = static_cast<float>(amp_[i]) * 8.f / 1500.f;
-            suit += farm_suitability(slope, T, static_cast<float>(moist_[i]) / 100.f, 0.f, g.vegetation, g.topography);
+            suit += farm_suitability(slope, T, static_cast<float>(moist_[i]) / 100.f, 0.f, farm_classes(g));
         }
         g.bounds = { x0 * PIXEL_M, y0 * PIXEL_M, x1 * PIXEL_M, y1 * PIXEL_M };
         if (!geo_.is_land(l)) continue;

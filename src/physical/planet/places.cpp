@@ -132,7 +132,7 @@ float Planet::site_suitability(double x, double z) const {
     const float T = bil(tsea_) / 4.f - 30.f - 0.0065f * std::max(macro_height(x, z), 0.f);
     const float slope = amplitude(x, z) / 1500.f;
     const LocationGeo& g = locs_[location_at(x, z)];
-    return farm_suitability(slope, T, bil(moist_) / 100.f, 0.f, g.vegetation, g.topography);
+    return farm_suitability(slope, T, bil(moist_) / 100.f, 0.f, farm_classes(g));
 }
 
 Place Planet::seat_place_locked(std::uint32_t loc, const Params& p, float era) const {
