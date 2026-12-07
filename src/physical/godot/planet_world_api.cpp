@@ -48,8 +48,8 @@ const ParamDef PARAMS[] = {
     RF_PARAM("hedgerows", "Agriculture", "Trees along field edges", 0.f, 1.f, 0.05f, human.hedgerows),
     RF_PARAM("orchard_spacing", "Agriculture", "Orchard rows (m)", 4.f, 14.f, 0.5f, scatter.orchard_spacing),
     RF_PARAM("sheep", "Agriculture", "Flocks on pasture", 0.f, 2.f, 0.05f, scatter.sheep),
-    RF_PARAM("rail_era", "Network", "Railways from era", 1.f, 5.f, 0.1f, rail_era),
-    RF_PARAM("rail_min_population", "Network", "Railway towns from (people)", 500.f, 50000.f, 100.f, rail_min_population),
+    RF_PARAM("rail_era", "Infrastructure", "Railways from era", 1.f, 5.f, 0.1f, rail_era),
+    RF_PARAM("rail_min_population", "Infrastructure", "Railway towns from (people)", 500.f, 50000.f, 100.f, rail_min_population),
 };
 #undef RF_PARAM
 

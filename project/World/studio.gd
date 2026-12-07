@@ -1,17 +1,22 @@
 extends Control
 
-## Rota World Studio: the physical-world renderer on its real backend. Every backend parameter is
-## live, grouped by studio. Scenarios and a secular-cycle timeline stand in for the simulation.
-## Also here: A/B comparison, the "why" inspector, debug layers, archetype previews, lighting,
-## screenshots and benchmarks.
+## Rota World Studio: the physical-world renderer on its real backend. The world is either the
+## sim's whole map, streamed around the camera (PlanetView), or one region generated whole
+## (WorldView). Every backend parameter is live, grouped by studio. Scenarios and a secular-cycle
+## timeline stand in for the simulation. Also here: A/B comparison, the "why" inspector, debug
+## layers and streaming diagnostics, archetype previews, lighting, screenshots and benchmarks.
 ##
 ## godot --path project res://World/studio.tscn
 
 const PRESET_DIR := "user://world_studio/presets"
 const SHOT_DIR := "user://world_studio/shots"
 const BENCH_DIR := "user://world_studio/benchmarks"
+const PLANET := "Rota world"
 const STUDIOS := ["Terrain", "Vegetation", "Agriculture", "Settlement", "Infrastructure", "Simulation"]
 const STAGES := ["terrain", "ecology", "locations", "settlements", "network", "layouts", "land use", "objects", "nothing (render only)"]
+const LOCATION_FIELDS := ["agriculture", "forestry", "infrastructure", "industry", "wealth"]
+# [button, metres per pixel]; 0 fits the map
+const ZOOMS := [["Whole map", 0.0], ["Continent", 2500.0], ["Country", 400.0], ["Valley", 40.0], ["Village", 6.0], ["Street", 1.5]]
 
 # What a simulation outcome would do to the mock state: ["*", k] multiplies, ["=", v] sets.
 const SCENARIOS := [
@@ -77,6 +82,15 @@ var _asset_nodes: Array = []
 var _asset_info: Label
 var _asset_seed := 1
 var _asset_yaw := 30.0
+# the planet
+var _stage: Control
+var _planet_diag: Label
+var _change_label: Label
+var _goto: LineEdit
+var _goto_list: ItemList
+var _location_names: PackedStringArray = []
+var _base_state := {}           # location -> its mock state before the Studio first changed it
+var _preset_params := {}
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -87,35 +101,57 @@ func _ready() -> void:
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(split)
-	var stage := Control.new()
-	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stage.clip_contents = true
-	split.add_child(stage)
-	view = WorldView.new()
-	view.set_anchors_preset(Control.PRESET_FULL_RECT)
-	stage.add_child(view)
-	stage.add_child(_build_compare())
+	_stage = Control.new()
+	_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stage.clip_contents = true
+	split.add_child(_stage)
+	_stage.add_child(_build_compare())
 	split.add_child(_build_side())
 	_status = Label.new()
 	_status.text = "Loading…"
 	root.add_child(_status)
-
-	view.build_archetypes()
-	view.generation_finished.connect(_on_generated)
-	view.inspected.connect(_on_inspected)
-	_build_param_tabs()
 	_refresh_presets()
 	_load_source()
+
+func _planet() -> PlanetView:
+	return view as PlanetView
+
+## Replaces the view with a fresh one for the kind of world chosen, and rebuilds the tabs around it.
+func _make_view(planet: bool) -> void:
+	if view != null:
+		_stage.remove_child(view)
+		view.queue_free()
+	view = PlanetView.new() if planet else WorldView.new()
+	view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_stage.add_child(view)
+	_stage.move_child(view, 0)
+	view.generation_finished.connect(_on_generated)
+	view.inspected.connect(_on_inspected)
+	if planet:
+		_planet().change_settled.connect(_on_change_settled)
+	else:
+		view.build_archetypes()
+	for c in _tabs().get_children():
+		_tabs().remove_child(c)
+		c.queue_free()
+	_param_rows.clear()
+	_loc_controls.clear()
+	_bench_settings.clear()
+	_asset_nodes.clear()
+	_base_state.clear()
+	_location_names = []
+	_build_param_tabs()
 
 # ---------------------------------------------------------------- layout
 
 func _build_top_bar() -> Control:
 	var bar := HBoxContainer.new()
 	_source = OptionButton.new()
+	_source.add_item(PLANET)
 	for r in RegionLoader.region_names():
 		_source.add_item(r)
 	_source.add_item("procedural")
-	_source.tooltip_text = "Real region (measured heights) or the procedural continent"
+	_source.tooltip_text = "The sim's whole map, streamed; a real region (measured heights); or the procedural continent"
 	_source.item_selected.connect(func(_i): _load_source())
 	bar.add_child(_label("World"))
 	bar.add_child(_source)
@@ -183,18 +219,23 @@ func _build_param_tabs() -> void:
 		if not by_studio.has(p.studio):
 			by_studio[p.studio] = []
 		by_studio[p.studio].append(p)
+	if _planet():
+		_build_planet(_tab("Planet"))
 	for studio in STUDIOS:
 		var box := _tab(studio)
 		if studio == "Simulation":
 			_build_simulation(box)
-			box.add_child(HSeparator.new())
-			box.add_child(_label("Mock simulation (all locations)"))
+			if by_studio.has(studio):
+				box.add_child(HSeparator.new())
+				box.add_child(_label("Mock simulation (all locations)"))
 		for p in by_studio.get(studio, []):
 			_param_row(box, p)
-		box.add_child(_button("Reset %s" % studio, func(): _reset_studio(studio), "Back to the backend's defaults"))
+		if by_studio.has(studio):
+			box.add_child(_button("Reset %s" % studio, func(): _reset_studio(studio), "Back to the backend's defaults"))
 	_build_lighting(_tab("Lighting"))
 	_build_debug(_tab("Debug"))
-	_build_assets(_tab("Assets"))
+	if not _planet():
+		_build_assets(_tab("Assets"))
 	_build_performance(_tab("Performance"))
 
 func _tab(title: String) -> VBoxContainer:
@@ -211,14 +252,17 @@ func _param_row(box: VBoxContainer, p: Dictionary) -> void:
 	var head := HBoxContainer.new()
 	var title := _label(p.label)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.tooltip_text = "%s\nChanging it reruns the backend from: %s" % [p.key, STAGES[clampi(p.stage, 0, STAGES.size() - 1)]]
+	if p.has("stage"):
+		title.tooltip_text = "%s\nChanging it reruns the backend from: %s" % [p.key, STAGES[clampi(p.stage, 0, STAGES.size() - 1)]]
+	else:
+		title.tooltip_text = "%s\nChanging it remakes every page, chunk and ribbon tile as the view comes to need them" % p.key
 	title.mouse_filter = Control.MOUSE_FILTER_PASS
 	head.add_child(title)
 	var value := _label("")
 	head.add_child(value)
 	box.add_child(head)
 	var row := HBoxContainer.new()
-	var low := _label(p.low)
+	var low := _label(p.get("low", ""))
 	low.add_theme_font_size_override("font_size", 11)
 	low.custom_minimum_size.x = 70
 	row.add_child(low)
@@ -234,7 +278,7 @@ func _param_row(box: VBoxContainer, p: Dictionary) -> void:
 		value.text = _fmt(v)
 		view.queue_param(key, v))
 	row.add_child(s)
-	var high := _label(p.high)
+	var high := _label(p.get("high", ""))
 	high.add_theme_font_size_override("font_size", 11)
 	high.custom_minimum_size.x = 70
 	high.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -244,7 +288,12 @@ func _param_row(box: VBoxContainer, p: Dictionary) -> void:
 	_param_rows[key] = {"slider": s, "value": value, "def": p.default, "studio": p.studio}
 
 func _build_simulation(box: VBoxContainer) -> void:
-	box.add_child(_label("Scenarios"))
+	var planet := _planet()
+	if planet:
+		_slider_row(box, "Era (whole world)", 0.0, 5.0, 0.1, view.world.get_era(), func(v): planet.set_era(v))
+		_slider_row(box, "Season", 0.0, 1.0, 0.01, planet.season, func(v): planet.season = v)
+		box.add_child(HSeparator.new())
+	box.add_child(_label("Scenarios" + (" (on the picked location; era and season everywhere)" if planet else "")))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	for sc in SCENARIOS:
@@ -253,7 +302,7 @@ func _build_simulation(box: VBoxContainer) -> void:
 		grid.add_child(b)
 	box.add_child(grid)
 	box.add_child(HSeparator.new())
-	box.add_child(_label("Rise and fall: one secular cycle"))
+	box.add_child(_label("Rise and fall: one secular cycle" + (" (on the picked location)" if planet else "")))
 	var phases := HFlowContainer.new()
 	for i in HISTORY.size():
 		phases.add_child(_button(HISTORY[i][0], func(): _history_step(i), _describe_set(HISTORY[i][1])))
@@ -277,7 +326,7 @@ func _build_simulation(box: VBoxContainer) -> void:
 		pop_row.add_child(_button("×%s" % _fmt(k), func(): pop.value = roundf(pop.value * k), ""))
 	_loc_box.add_child(pop_row)
 	_loc_controls["population"] = pop
-	for field in ["agriculture", "forestry", "infrastructure", "industry", "wealth"]:
+	for field in LOCATION_FIELDS:
 		var r := HBoxContainer.new()
 		var l := _label(field.capitalize())
 		l.custom_minimum_size.x = 110
@@ -291,8 +340,45 @@ func _build_simulation(box: VBoxContainer) -> void:
 		_loc_controls[field] = s
 	var actions := HBoxContainer.new()
 	actions.add_child(_button("Apply to this location", _apply_location, "Override the mock state here; only the changed area regenerates"))
-	actions.add_child(_button("Clear overrides", func(): view.queue_world_change(view.world.clear_location_overrides), "Back to the mock state everywhere"))
+	if planet:
+		actions.add_child(_button("Reset this location", _reset_location, "Back to its mock state"))
+	else:
+		actions.add_child(_button("Clear overrides", func(): view.queue_world_change(view.world.clear_location_overrides), "Back to the mock state everywhere"))
 	_loc_box.add_child(actions)
+
+func _build_planet(box: VBoxContainer) -> void:
+	box.add_child(_label("Go to a location"))
+	_goto = LineEdit.new()
+	_goto.placeholder_text = "name, e.g. Tirol"
+	_goto.text_changed.connect(_filter_locations)
+	_goto.text_submitted.connect(func(t): _go_to(t))
+	box.add_child(_goto)
+	_goto_list = ItemList.new()
+	_goto_list.custom_minimum_size.y = 110
+	_goto_list.item_activated.connect(func(i): _go_to(_goto_list.get_item_text(i)))
+	_goto_list.item_selected.connect(func(i): _go_to(_goto_list.get_item_text(i)))
+	box.add_child(_goto_list)
+	var zooms := HFlowContainer.new()
+	for z in ZOOMS:
+		zooms.add_child(_button(z[0], func(): _zoom_to(z[1]), "%s m/px" % _fmt(z[1]) if z[1] > 0.0 else "Fit the whole map"))
+	box.add_child(zooms)
+	var help := _label("Right-drag or WASD pans, the wheel zooms, Q/E turn, R/F tilt. Left-click inspects and picks a location.")
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	help.add_theme_font_size_override("font_size", 11)
+	box.add_child(help)
+	box.add_child(HSeparator.new())
+	box.add_child(_label("Streaming"))
+	_planet_diag = _label("")
+	_planet_diag.add_theme_font_size_override("font_size", 12)
+	box.add_child(_planet_diag)
+	box.add_child(HSeparator.new())
+	box.add_child(_label("Last change"))
+	_change_label = _label("Change a location (Simulation tab) to see what it costs.")
+	_change_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_change_label.add_theme_font_size_override("font_size", 12)
+	box.add_child(_change_label)
+	box.add_child(_button("Regenerate everything", func(): _planet().regenerate_all(),
+		"Throws away every page, chunk and ribbon tile and remakes what the view needs: the cost a change without a known reach would have"))
 
 func _build_lighting(box: VBoxContainer) -> void:
 	_slider_row(box, "Hour", 0.0, 24.0, 0.25, view.hour, func(v): view.hour = v)
@@ -307,18 +393,31 @@ func _build_lighting(box: VBoxContainer) -> void:
 	_check(box, "Place labels", view.show_labels, func(on): view.show_labels = on)
 
 func _build_debug(box: VBoxContainer) -> void:
-	box.add_child(_label("Debug layer over the terrain"))
-	_debug_layer = OptionButton.new()
-	_debug_layer.add_item("none")
-	for n in view.world.debug_layer_names():
-		_debug_layer.add_item(n)
-	_debug_layer.item_selected.connect(func(_i): _apply_debug())
-	box.add_child(_debug_layer)
-	_debug_mix = _slider_row(box, "Layer opacity", 0.0, 1.0, 0.05, 0.85, func(_v): _apply_debug())
+	var planet := _planet()
+	if planet:
+		box.add_child(_label("Ground pages over the terrain"))
+		var pages := OptionButton.new()
+		for item in ["none", "page level (tint)", "page level and page borders"]:
+			pages.add_item(item)
+		pages.tooltip_text = "Each tint is one page level: where a finer page is still missing, the coarser one under it shows through"
+		pages.item_selected.connect(func(i): planet.vt_debug = i)
+		box.add_child(pages)
+		var dirty := _check(box, "Changed areas (the last %d changes)" % PlanetView.DIRTY_KEPT, planet.show_dirty, func(on): planet.show_dirty = on)
+		dirty.tooltip_text = "Red: everything there was remade. Amber: only roads and towns, where a neighbour's road changed class"
+	else:
+		box.add_child(_label("Debug layer over the terrain"))
+		_debug_layer = OptionButton.new()
+		_debug_layer.add_item("none")
+		for n in view.world.debug_layer_names():
+			_debug_layer.add_item(n)
+		_debug_layer.item_selected.connect(func(_i): _apply_debug())
+		box.add_child(_debug_layer)
+		_debug_mix = _slider_row(box, "Layer opacity", 0.0, 1.0, 0.05, 0.85, func(_v): _apply_debug())
 	_check(box, "Chunk outlines (colour = symbol level)", view.show_chunks, func(on): view.show_chunks = on)
 	_check(box, "Location borders", false, func(on): view.set_uniform("show_borders", on))
 	_check(box, "Objects (trees, buildings, props)", view.show_objects, func(on): view.show_objects = on)
-	_check(box, "Traffic", view.show_traffic, func(on): view.show_traffic = on)
+	if not planet:
+		_check(box, "Traffic", view.show_traffic, func(on): view.show_traffic = on)
 	box.add_child(HSeparator.new())
 	box.add_child(_button("Reload world", _load_source, "Load the world again and rerun every stage"))
 
@@ -391,6 +490,24 @@ func _build_performance(box: VBoxContainer) -> void:
 	_perf.add_theme_font_size_override("font_size", 12)
 	box.add_child(_perf)
 	box.add_child(HSeparator.new())
+	if _planet():
+		box.add_child(_label("Benchmark: camera paths at a steady speed, vsync off"))
+		var flow := HFlowContainer.new()
+		for s in PlanetBenchmark.SCENARIOS:
+			var c := CheckBox.new()
+			c.text = s
+			c.button_pressed = s in ["travel", "change"]
+			c.tooltip_text = PlanetBenchmark.SCENARIOS[s]
+			flow.add_child(c)
+			_bench_settings[s] = c
+		box.add_child(flow)
+		_bench_button = _button("Run benchmark", _run_benchmark, "Writes CSV and JSON to " + BENCH_DIR)
+		box.add_child(_bench_button)
+		_bench_result = _label("")
+		_bench_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_bench_result.add_theme_font_size_override("font_size", 12)
+		box.add_child(_bench_result)
+		return
 	box.add_child(_label("Benchmark: every named view of this world, still and panning, vsync off"))
 	var row := HBoxContainer.new()
 	for s in WorldBenchmark.SETTINGS:
@@ -450,11 +567,28 @@ func _build_compare() -> Control:
 func _load_source() -> void:
 	_history_playing = false
 	_location = -1
-	_loc_box.visible = false
 	var source := _source.get_item_text(_source.selected)
+	var planet := source == PLANET
+	if planet or view == null or _planet():
+		_make_view(planet)
+	_loc_box.visible = false
+	_climate.disabled = planet
+	_seed.editable = not planet
 	var climate := _climate.get_item_text(_climate.selected)
 	var seed := int(_seed.value)
 	_status.text = "Loading %s…" % source
+	if planet:
+		# two frames, so the status shows before the load blocks
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var err := _planet().load_planet()
+		if err != "":
+			_status.text = err
+			return
+		_apply_preset_params()
+		_status.text = "%s · %d locations · loaded in %d ms: %s" % [PLANET, view.world.location_count(), _planet().load_ms, view.world.load_timings()]
+		return
+	_apply_preset_params()
 	if source == "procedural":
 		view.load_procedural(seed, climate)
 	else:
@@ -474,14 +608,49 @@ func _apply_seed() -> void:
 		view.queue_world_change(func(): view.world.set_seed(seed))
 
 func _apply_changes(changes: Dictionary) -> void:
+	if _planet():
+		_apply_planet_changes(changes)
+		return
 	for key in changes:
 		var op: Array = changes[key]
 		var s: HSlider = _param_rows[key].slider
 		s.value = s.value * op[1] if op[0] == "*" else op[1]
 
+## On the planet a scenario changes the picked location; era and season are the world's.
+func _apply_planet_changes(changes: Dictionary) -> void:
+	if changes.has("era"):
+		_planet().set_era(changes.era[1])
+	if changes.has("season"):
+		_planet().season = changes.season[1]
+	var keys := changes.keys().filter(func(k): return k == "population" or k in LOCATION_FIELDS)
+	if keys.is_empty():
+		return
+	if _location < 0:
+		_status.text = "Pick a location on the map first"
+		return
+	var st: Dictionary = view.world.location_state(_location)
+	for key in keys:
+		var op: Array = changes[key]
+		var v: float = st[key] * op[1] if op[0] == "*" else op[1]
+		st[key] = roundf(v) if key == "population" else clampf(v, 0.0, 1.0)
+	_set_planet_location(st)
+
 func _history_step(i: int) -> void:
 	_history_index = i
 	var phase: Dictionary = HISTORY[i][1]
+	if _planet():
+		if _location < 0:
+			_history_playing = false
+			_history_button.text = "▶ Play the cycle"
+			_status.text = "Pick a location on the map first"
+			return
+		var base: Dictionary = _base_state.get(_location, view.world.location_state(_location))
+		var st := {}
+		for key in phase:
+			st[key] = roundf(base[key] * phase[key]) if key == "population" else clampf(base[key] * phase[key], 0.0, 1.0)
+		_set_planet_location(st)
+		_status.text = "Phase: %s — regenerating %s…" % [HISTORY[i][0], _location_name(_location)]
+		return
 	for key in phase:
 		_param_rows[key].slider.value = phase[key]
 	_status.text = "Phase: %s — generating…" % HISTORY[i][0]
@@ -504,9 +673,61 @@ func _apply_location() -> void:
 	var values := {}
 	for k in _loc_controls:
 		values[k] = _loc_controls[k].value
+	if _planet():
+		_set_planet_location(values)
+		return
 	var loc := _location
 	view.queue_world_change(func(): view.world.set_location_override(loc, values))
 	_status.text = "Location #%d overridden — regenerating its area…" % _location
+
+func _reset_location() -> void:
+	if _location >= 0 and _base_state.has(_location):
+		_history_index = -1
+		_set_planet_location(_base_state[_location])
+
+func _set_planet_location(values: Dictionary) -> void:
+	if not _base_state.has(_location):
+		_base_state[_location] = view.world.location_state(_location)
+	var area := 0.0
+	for r in _planet().set_location_state(_location, values):
+		area += r.get_area()
+	_status.text = "%s changed — regenerating what its %.0f km² reach…" % [_location_name(_location), area * 1e-6]
+	_show_location()
+
+func _location_name(id: int) -> String:
+	return view.world.location_info(id).name if _planet() else "Location #%d" % id
+
+func _go_to(text: String) -> void:
+	var name := text.strip_edges()
+	var mpp := _planet().mpp
+	if not _planet().frame_location(name, mpp if mpp <= 400.0 else 60.0):
+		_status.text = "No location called \"%s\"" % name
+		return
+	_location = view.world.find_location(name)
+	_show_location()
+	_status.text = "%s · %s" % [name, _describe_location(_location)]
+
+func _zoom_to(mpp: float) -> void:
+	var c := _planet().world_centre()
+	_planet().frame_world(c.x, c.y, mpp)
+
+func _filter_locations(text: String) -> void:
+	if _location_names.is_empty():
+		for i in view.world.location_count():
+			_location_names.append(view.world.location_info(i).name)
+	_goto_list.clear()
+	var q := text.strip_edges().to_lower()
+	if q.length() < 2:
+		return
+	for n in _location_names:
+		if n.to_lower().contains(q):
+			_goto_list.add_item(n)
+			if _goto_list.item_count >= 40:
+				break
+
+func _describe_location(id: int) -> String:
+	var i: Dictionary = view.world.location_info(id)
+	return "%s · %s, %s, %s · %.0f km² · %.1f°, %.1f°" % ["land" if i.land else "sea", i.climate, i.vegetation, i.topography, i.land_km2, i.lat, i.lon]
 
 func _apply_debug() -> void:
 	var layer := "" if _debug_layer.selected <= 0 else _debug_layer.get_item_text(_debug_layer.selected)
@@ -571,9 +792,14 @@ func _load_preset() -> void:
 	_select(_source, data.world)
 	_select(_climate, data.climate)
 	_seed.set_value_no_signal(data.seed)
-	for key in data.params:
-		view.queue_param(key, data.params[key])
+	_preset_params = data.params
 	_load_source()
+
+## Queues the parameters of the preset being loaded on the view it loaded into.
+func _apply_preset_params() -> void:
+	for key in _preset_params:
+		view.queue_param(key, _preset_params[key])
+	_preset_params = {}
 
 func _refresh_presets() -> void:
 	_presets.clear()
@@ -592,6 +818,18 @@ func _run_benchmark() -> void:
 	if settings.is_empty() or view.generating:
 		return
 	_bench_button.disabled = true
+	if _planet():
+		var pb := PlanetBenchmark.new()
+		pb.progress.connect(func(t): _status.text = "Benchmark: " + t)
+		var res: Dictionary = await pb.run(_planet(), settings, BENCH_DIR)
+		var out: Array = []
+		for r in res.rows:
+			out.append("%s / %s: mean %.1f ms, p99 %.1f, max %.1f, %d hitches · settle %d ms · %d pages, %d chunks, %d tiles" % [
+				r.scenario, r.leg, r.mean_ms, r.p99_ms, r.max_ms, r.hitches, r.settle_ms, r.pages_built, r.chunks_built, r.ribbons_built])
+		_bench_result.text = "\n".join(out) + "\n\n" + ProjectSettings.globalize_path(res.csv)
+		_status.text = "Benchmark written to " + ProjectSettings.globalize_path(res.csv)
+		_bench_button.disabled = false
+		return
 	var bench := WorldBenchmark.new()
 	bench.frames = int(_bench_frames.value)
 	bench.progress.connect(func(t): _status.text = "Benchmark: " + t)
@@ -639,13 +877,31 @@ func _on_inspected(p: Vector3, rows: Array) -> void:
 	_location = view.world.location_at(p.x, p.z)
 	_show_location()
 
+func _on_change_settled(c: Dictionary) -> void:
+	var pct := func(a: int, b: int) -> String: return "%.0f%%" % (100.0 * a / b) if b > 0 else "-"
+	_change_label.text = "\n".join([
+		"%s: changed %.3f%% of the map" % [c.what, c.map_share * 100.0],
+		"drawn in %.0f ms" % c.settle_ms,
+		"pages remade %d (%.0f ms of work), %s of the %d the view wants" % [c.pages_built, c.page_ms, pct.call(c.pages_built, c.view_pages), c.view_pages],
+		"chunks remade %d (%.0f ms), %s of %d" % [c.chunks_built, c.chunk_ms, pct.call(c.chunks_built, c.view_chunks), c.view_chunks],
+		"ribbon tiles remade %d (%.0f ms), %s of %d" % [c.ribbons_built, c.ribbon_ms, pct.call(c.ribbons_built, c.view_ribbons), c.view_ribbons],
+		"cached content marked stale: %d pages, %d chunks, %d tiles" % [c.pages_reached, c.chunks_reached, c.ribbons_reached],
+	])
+	_status.text = "%s drawn in %.0f ms: %d pages, %d chunks and %d ribbon tiles remade" % [c.what, c.settle_ms, c.pages_built, c.chunks_built, c.ribbons_built]
+	if _history_index >= 0:
+		_status.text = "Phase: %s · " % HISTORY[_history_index][0] + _status.text
+	if _history_playing:
+		await get_tree().create_timer(HISTORY_HOLD_S).timeout
+		if _history_playing:
+			_history_step((_history_index + 1) % HISTORY.size())
+
 func _show_location() -> void:
 	if _location < 0:
 		_loc_title.text = "Location: none here"
 		_loc_box.visible = false
 		return
 	var st: Dictionary = view.world.location_state(_location)
-	_loc_title.text = "Location #%d (%d people)" % [_location, st.population]
+	_loc_title.text = "%s (%d people)" % [_location_name(_location), st.population]
 	for k in _loc_controls:
 		_loc_controls[k].set_value_no_signal(st[k])
 	_loc_box.visible = true
@@ -669,10 +925,22 @@ func _layout_compare() -> void:
 
 func _process(delta: float) -> void:
 	_perf_timer -= delta
-	if _perf_timer > 0.0 or _perf == null or not _perf.is_visible_in_tree():
+	if _perf_timer > 0.0 or view == null or (_planet() and not _planet().loaded):
 		return
 	_perf_timer = 0.25
+	if _planet() and _planet_diag != null and _planet_diag.is_visible_in_tree():
+		_planet_diag.text = "\n".join(_streaming_lines(view.render_stats()))
+	if _perf == null or not _perf.is_visible_in_tree():
+		return
 	var st := view.render_stats()
+	if _planet():
+		_perf.text = "\n".join([
+			"%d fps · frame %.2f ms · view script %.2f ms" % [Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1), st.script_ms],
+			"GPU %.2f ms · render CPU %.2f ms (view only)" % [st.gpu_ms, st.cpu_ms],
+			"draw calls %d (+%d shadow) · primitives %d" % [st.draw_calls, st.shadow_draw_calls, st.primitives],
+			"VRAM %.0f MB (textures %.0f, buffers %.0f)" % [st.vram_mb, st.texture_mb, st.buffer_mb],
+			"internal %dx%d · %.2f m/px" % [st.internal.x, st.internal.y, st.mpp], ""] + _streaming_lines(st))
+		return
 	var lines := [
 		"%d fps · frame %.2f ms · view script %.2f ms" % [Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1), st.script_ms],
 		"GPU %.2f ms · render CPU %.2f ms (view only)" % [st.gpu_ms, st.cpu_ms],
@@ -737,6 +1005,29 @@ func _detail_mesh(a: int, family: int) -> ArrayMesh:
 	return mesh
 
 # ---------------------------------------------------------------- helpers
+
+## What the planet streams around the view, what it keeps cached, and the memory both take.
+func _streaming_lines(st: Dictionary) -> Array:
+	var b: Dictionary = view.world.stats()
+	var levels: PackedInt32Array = st.pages_by_level
+	var per_level: Array = []
+	for l in levels.size():
+		if levels[l] > 0:
+			per_level.append("L%d %d" % [l, levels[l]])
+	return [
+		"symbol level %d · page level %d · %.2f m/px" % [st.level, st.vt_level, st.mpp],
+		"origin %.0f, %.0f km · rebased %d times" % [st.origin.x / 1000.0, st.origin.y / 1000.0, st.rebases],
+		"pages wanted %d · missing %d · in flight %d · stale %d" % [st.pages_needed, st.pages_missing, st.pages_pending, st.pages_stale],
+		"resident %d of %d layers: %s" % [st.pages_resident, PlanetPages.LAYERS, " ".join(per_level)],
+		"uploads %d (%.2f ms avg) · evictions %d · %.1f ms per page made" % [st.page_uploads, st.page_upload_ms_avg, st.page_evictions, st.page_generate_ms_avg],
+		"backend page cache %d of %d (%.0f MB) · %d hits, %d made, %d waited on" % [b.page_cache, b.page_cache_capacity, b.page_cache_mb, b.page_hits, b.pages_generated, b.page_waits],
+		"ground cache %d pages (%.0f MB) · %d hits" % [b.ground_cache, b.ground_cache_mb, b.ground_hits],
+		"towns laid out %d (%d cached, %d hits) · routes %d cached · rivers %d cached" % [b.towns_laid_out, b.town_cache, b.town_hits, b.route_cache, b.river_cache],
+		"chunks %d cached, %d visible, %d pending · %d instances · %.1f ms per build" % [st.chunks, st.chunks_visible, st.chunks_pending, st.instances_visible, st.chunk_build_ms_avg],
+		"ribbon tiles %d cached, %d visible, %d pending · %.1f ms per build" % [st.ribbon_tiles, st.ribbon_tiles_visible, st.ribbons_pending, st.ribbon_build_ms_avg],
+		"memory: ground pages %.0f MB VRAM · map data %.0f MB · page and ground caches %.0f MB · Godot heap %.0f MB" % [
+			st.vt_mb, b.macro_mb, b.page_cache_mb + b.ground_cache_mb, OS.get_static_memory_usage() / 1048576.0],
+	]
 
 func _sync_params() -> void:
 	for p in view.world.get_params():
