@@ -5,6 +5,8 @@
 uniform float rf_symbol_level = 0.0;
 uniform int what = 1; // 0 rivers, 1 roads, 2 railways
 
+const float RIVER_WIDE_KM2 = 4000.0; // drainage at which a river is drawn two pixels wide
+
 varying float v_across;
 varying float v_dist;
 varying float v_kind;
@@ -22,9 +24,9 @@ void vertex() {
 	float lvl = rf_symbol_level;
 	float min_px = 0.0;
 	if (what == 0) {
-		// importance is the drainage area at the river's end, km2
+		// importance is the drainage area at the river's end, km2; a pixel wider for every threefold of it
 		float show_from = 20.0 * exp2(lvl);
-		min_px = importance > show_from ? (importance > 4000.0 ? 2.0 : 1.0) : 0.0;
+		min_px = importance > show_from ? clamp(floor(2.0 + log2(importance / RIVER_WIDE_KM2) / log2(3.0)), 1.0, 4.0) : 0.0;
 		if (importance < show_from * 0.25) width = 0.0;
 	} else if (what == 1) {
 		if (kind > 4.5) min_px = lvl < (kind > 6.5 ? 0.5 : 1.5) ? 1.0 : 0.0; // town streets (5 main .. 7 lane)
