@@ -11,7 +11,7 @@ uniform sampler2DArray rf_vt_hw : filter_linear, repeat_disable; // height, wate
 uniform sampler2DArray rf_vt_a : filter_linear, repeat_disable;  // cultivated, forest, urban, pasture
 uniform sampler2DArray rf_vt_b : filter_linear, repeat_disable;  // temperature, aridity, wetness, rock
 uniform sampler2DArray rf_vt_c : filter_nearest, repeat_disable; // crops, field angle, location hash, access
-// Per level, a VT_WINDOW-square toroidal window of (layer, page x, page z, resident).
+// Per level, a toroidal window of (layer, page x, page z, resident), rf_vt_window_x by VT_WINDOW pages.
 uniform sampler2D rf_vt_table : filter_nearest, repeat_disable;
 uniform vec2 rf_origin_tiles;       // the floating origin in VT_ORIGIN_TILE units
 uniform vec2 rf_detail_origin;      // the origin modulo DETAIL_PERIOD
@@ -24,6 +24,7 @@ const float VT_TEXEL0 = 16.0;
 const float VT_PAGE_DATA = 64.0;
 const float VT_PAGE_SIDE = 66.0;
 const int VT_LEVELS = 11;
+uniform int rf_vt_window_x[VT_LEVELS]; // per level, table columns: a divisor of its pages around the world
 const float DETAIL_PERIOD = 1048576.0;
 // mirror planet_pages.gd
 const int VT_WINDOW = 64;
@@ -47,8 +48,8 @@ VtHit vt_find(vec2 p, int level) {
 		vec2 li = floor(loc);
 		ivec2 pg = ivec2(oi + li);
 		int n = rf_vt_pages_x >> L;
-		pg.x -= n * int(floor(float(pg.x) / float(n)));
-		vec4 e = texelFetch(rf_vt_table, ivec2(pg.x & (VT_WINDOW - 1), L * VT_WINDOW + (pg.y & (VT_WINDOW - 1))), 0);
+		pg.x -= n * int(floor((float(pg.x) + 0.5) / float(n))); // the page's centre, as GPUs divide by a reciprocal and n / n can floor to 0
+		vec4 e = texelFetch(rf_vt_table, ivec2(pg.x % rf_vt_window_x[L], L * VT_WINDOW + (pg.y & (VT_WINDOW - 1))), 0);
 		if (e.a > 0.5 && int(e.g) == pg.x && int(e.b) == pg.y) {
 			vec2 f = loc - li;
 			hit = VtHit(vec3((1.0 + f * VT_PAGE_DATA) / VT_PAGE_SIDE, e.r), L, f);

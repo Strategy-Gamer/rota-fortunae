@@ -12,6 +12,7 @@ const OBJECTS_MAX_MPP := 700.0  # beyond this the coarsest symbols would be smal
 const ORIGIN_TILE := 16384.0    # mirrors rf_ground.gdshaderinc
 const DETAIL_PERIOD := 1048576.0
 const REBASE_PX := 32768.0      # the origin follows the view once its centre is this many pixels away
+const REBASE_MAX_M := 2.0e6     # or this many metres, well inside the terrain's culling box (WorldView)
 const LABEL_SECONDS := 0.25
 const MAP_PATH := "res://MapData/provinces.png"
 const PLANET_DIR := "res://World/Planet"
@@ -82,6 +83,7 @@ func load_planet() -> String:
 	set_uniform("rf_vt_c", pages.layer_c)
 	set_uniform("rf_vt_table", pages.table)
 	set_uniform("rf_vt_pages_x", world.pages_x(0))
+	set_uniform("rf_vt_window_x", pages.window_x)
 	set_uniform("rf_depth_m", world.depth_m())
 	set_uniform("rf_sea_level", 0.0)
 	set_uniform("rf_drought", 0.4)
@@ -130,7 +132,7 @@ func _set_origin(x: float, z: float) -> void:
 
 # Keeps render coordinates small enough that float precision stays well under a pixel.
 func _rebase() -> void:
-	var limit := maxf(ORIGIN_TILE * 4.0, REBASE_PX * mpp)
+	var limit := clampf(REBASE_PX * mpp, ORIGIN_TILE * 4.0, REBASE_MAX_M)
 	if absf(target.x) < limit and absf(target.y) < limit:
 		return
 	var dx := floorf(target.x / ORIGIN_TILE) * ORIGIN_TILE

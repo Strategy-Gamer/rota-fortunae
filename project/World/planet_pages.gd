@@ -23,6 +23,7 @@ var table: ImageTexture
 
 var _levels := 0
 var _top := 0
+var window_x := PackedInt32Array()  # per level, table columns: a divisor of its pages around the world, so pages across the date line never share a slot
 var _reach := PackedFloat64Array()  # per level: how far past a page its content reads
 var _table: Image
 var _table_dirty := false
@@ -60,8 +61,13 @@ func setup(p) -> void:
 	_levels = planet.page_levels()
 	_top = _levels - 1
 	_reach.clear()
+	window_x.clear()
 	for l in _levels:
 		_reach.append(planet.page_reach(l))
+		var w := WINDOW
+		while planet.pages_x(l) % w != 0:
+			w -= 1
+		window_x.append(w)
 	var side: int = planet.page_side()
 	var blank_hw := Image.create_empty(side, side, false, Image.FORMAT_RGF)
 	var blank := Image.create_empty(side, side, false, Image.FORMAT_RGBA8)
@@ -247,7 +253,7 @@ func _evict(layer: int) -> void:
 
 func _slot_of(key: int) -> int:
 	var level := key >> 40
-	return (level * WINDOW + (key & (WINDOW - 1))) * WINDOW + ((key >> 20) & (WINDOW - 1))
+	return (level * WINDOW + (key & (WINDOW - 1))) * WINDOW + ((key >> 20) & 0xFFFFF) % window_x[level]
 
 ## Points the page table's slot for a resident page at its layer.
 func _point(key: int, layer: int) -> void:
