@@ -1,0 +1,295 @@
+class_name PlanetPages
+extends RefCounted
+
+## The planet's ground as a virtual texture. Pages of every level are generated around the view on
+## worker threads and uploaded into texture-array layers; a page table tells the shaders which layer
+## holds which page (rf_ground.gdshaderinc). The coarsest level covers the whole map and stays
+## resident, so the ground is never missing, only coarser while finer pages arrive.
+
+const LAYERS := 1024
+const WINDOW := 64              # page-table entries per level and side; mirrors rf_ground.gdshaderinc
+const COARSER_LEVELS := 2       # levels above the view's kept around it, for zooming out and as fallback
+const RING := 1                 # pages kept beyond the view's edge at its own level
+
+var planet                      # PlanetWorld
+var max_in_flight := 8
+var upload_budget_ms := 3.0
+
+var hw: Texture2DArray          # height, water surface
+var layer_a: Texture2DArray
+var layer_b: Texture2DArray
+var layer_c: Texture2DArray
+var table: ImageTexture
+
+var _levels := 0
+var _top := 0
+var _table: Image
+var _table_dirty := false
+var _slot_key := PackedInt64Array()  # table slot -> key of the page it points at, -1 if none
+var _layer_of := {}                  # key -> layer
+var _key_at := PackedInt64Array()    # layer -> key, -1 if free
+var _used := PackedInt64Array()      # layer -> frame it was last wanted
+var _free: Array[int] = []
+var _stale := {}                     # resident keys whose content is out of date
+var _pending := {}                   # key -> WorkerThreadPool task id
+var _redo := {}                      # pending keys invalidated mid-build: their result arrives stale
+var _results: Array = []
+var _mutex := Mutex.new()
+var _frame := 0
+var _victims: Array = []
+var _victims_frame := -1
+var _base: Array = []                # keys of the top level
+
+# diagnostics
+var needed := 0                 # pages the view wants
+var missing := 0                # of those at the view's own level, how many aren't resident
+var requests := 0
+var generated := 0
+var generate_ms := 0.0
+var uploads := 0
+var upload_ms := 0.0
+var evictions := 0
+
+static func key_of(level: int, px: int, pz: int) -> int:
+	return (level << 40) | (px << 20) | pz
+
+func setup(p) -> void:
+	planet = p
+	_levels = planet.page_levels()
+	_top = _levels - 1
+	var side: int = planet.page_side()
+	var blank_hw := Image.create_empty(side, side, false, Image.FORMAT_RGF)
+	var blank := Image.create_empty(side, side, false, Image.FORMAT_RGBA8)
+	var hw_images: Array[Image] = []
+	var images: Array[Image] = []
+	for i in LAYERS:
+		hw_images.append(blank_hw)
+		images.append(blank)
+	hw = Texture2DArray.new()
+	hw.create_from_images(hw_images)
+	layer_a = Texture2DArray.new()
+	layer_a.create_from_images(images)
+	layer_b = Texture2DArray.new()
+	layer_b.create_from_images(images)
+	layer_c = Texture2DArray.new()
+	layer_c.create_from_images(images)
+	_table = Image.create_empty(WINDOW, WINDOW * _levels, false, Image.FORMAT_RGBAF)
+	table = ImageTexture.create_from_image(_table)
+	_slot_key.resize(WINDOW * WINDOW * _levels)
+	_slot_key.fill(-1)
+	_key_at.resize(LAYERS)
+	_key_at.fill(-1)
+	_used.resize(LAYERS)
+	_used.fill(0)
+	_free.clear()
+	for layer in range(LAYERS - 1, -1, -1):
+		_free.append(layer)
+	_base.clear()
+	for pz in planet.pages_z(_top):
+		for px in planet.pages_x(_top):
+			_base.append(key_of(_top, px, pz))
+
+## True once the whole coarsest level is resident: from then on every point of the map draws.
+func base_ready() -> bool:
+	for key in _base:
+		if not _layer_of.has(key):
+			return false
+	return true
+
+## Wants the pages that draw the world rectangle [x0, x1) x [z0, z1) at a page level: the view's own
+## level with a ring around it, and the coarser levels under it. Coarse pages and pages near the
+## centre are made first.
+func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
+	_frame += 1
+	var want: Array = []
+	for key in _base:
+		var layer: int = _layer_of.get(key, -1)
+		if layer >= 0:
+			_point(key, layer)
+		if layer < 0 or _stale.has(key):
+			want.append(key)
+	var cx := (x0 + x1) * 0.5
+	var cz := (z0 + z1) * 0.5
+	needed = 0
+	missing = 0
+	for l in range(mini(level + COARSER_LEVELS, _top - 1), level - 1, -1):
+		var size: float = planet.page_size(l)
+		var ring := RING if l == level else 0
+		var i0 := floori(x0 / size) - ring
+		var i1 := floori(x1 / size) + ring
+		var j0 := maxi(floori(z0 / size) - ring, 0)
+		var j1 := mini(floori(z1 / size) + ring, planet.pages_z(l) - 1)
+		var nx: int = planet.pages_x(l)
+		i1 = mini(i1, i0 + nx - 1)
+		var near: Array = []
+		for j in range(j0, j1 + 1):
+			for i in range(i0, i1 + 1):
+				var key := key_of(l, posmod(i, nx), j)
+				needed += 1
+				var layer: int = _layer_of.get(key, -1)
+				if layer >= 0:
+					_used[layer] = _frame
+					_point(key, layer)
+					if not _stale.has(key):
+						continue
+				elif l == level:
+					missing += 1
+				var dx := (i + 0.5) * size - cx
+				var dz := (j + 0.5) * size - cz
+				near.append([dx * dx + dz * dz, key])
+		near.sort()
+		for e in near:
+			want.append(e[1])
+	_apply_results()
+	for key in want:
+		if _pending.size() >= max_in_flight:
+			break
+		# a result applied above may have made it resident
+		if not _pending.has(key) and (not _layer_of.has(key) or _stale.has(key)):
+			_request(key)
+	if _table_dirty:
+		table.update(_table)
+		_table_dirty = false
+
+func _request(key: int) -> void:
+	requests += 1
+	_pending[key] = WorkerThreadPool.add_task(_generate.bind(key, key >> 40, (key >> 20) & 0xFFFFF, key & 0xFFFFF))
+
+func _generate(key: int, level: int, px: int, pz: int) -> void:
+	var t := Time.get_ticks_usec()
+	var images: Array = planet.page_images(level, px, pz)
+	var ms := (Time.get_ticks_usec() - t) / 1000.0
+	_mutex.lock()
+	_results.append([key, images, ms])
+	_mutex.unlock()
+
+func _apply_results() -> void:
+	var start := Time.get_ticks_usec()
+	while (Time.get_ticks_usec() - start) / 1000.0 < upload_budget_ms:
+		_mutex.lock()
+		var r = _results.pop_front() if not _results.is_empty() else null
+		_mutex.unlock()
+		if r == null:
+			break
+		var key: int = r[0]
+		WorkerThreadPool.wait_for_task_completion(_pending[key])
+		_pending.erase(key)
+		generated += 1
+		generate_ms += r[2]
+		if _redo.has(key):
+			_redo.erase(key)
+			continue
+		var images: Array = r[1]
+		if images.is_empty():
+			continue
+		var layer: int = _layer_of.get(key, -1)
+		if layer < 0:
+			layer = _allocate()
+			if layer < 0:
+				continue
+			_layer_of[key] = layer
+			_key_at[layer] = key
+		_used[layer] = maxi(_used[layer], _frame - 1)
+		var t := Time.get_ticks_usec()
+		hw.update_layer(images[0], layer)
+		layer_a.update_layer(images[1], layer)
+		layer_b.update_layer(images[2], layer)
+		layer_c.update_layer(images[3], layer)
+		upload_ms += (Time.get_ticks_usec() - t) / 1000.0
+		uploads += 1
+		_stale.erase(key)
+		_point(key, layer)
+
+## A free layer, or the one least recently wanted outside the base and the current view; -1 if none.
+func _allocate() -> int:
+	if not _free.is_empty():
+		return _free.pop_back()
+	if _victims_frame != _frame:
+		_victims_frame = _frame
+		_victims.clear()
+		for layer in LAYERS:
+			var key := _key_at[layer]
+			if key >= 0 and _used[layer] < _frame and (key >> 40) != _top:
+				_victims.append(_used[layer] * LAYERS + layer)
+		_victims.sort()
+		_victims.reverse()
+	while not _victims.is_empty():
+		var layer: int = _victims.pop_back() % LAYERS
+		if _key_at[layer] >= 0 and _used[layer] < _frame:
+			_evict(layer)
+			return layer
+	return -1
+
+func _evict(layer: int) -> void:
+	var key := _key_at[layer]
+	_layer_of.erase(key)
+	_stale.erase(key)
+	_key_at[layer] = -1
+	var slot := _slot_of(key)
+	if _slot_key[slot] == key:
+		_slot_key[slot] = -1
+		_table.set_pixel(slot % WINDOW, slot / WINDOW, Color(0, 0, 0, 0))
+		_table_dirty = true
+	evictions += 1
+
+func _slot_of(key: int) -> int:
+	var level := key >> 40
+	return (level * WINDOW + (key & (WINDOW - 1))) * WINDOW + ((key >> 20) & (WINDOW - 1))
+
+## Points the page table's slot for a resident page at its layer.
+func _point(key: int, layer: int) -> void:
+	var slot := _slot_of(key)
+	if _slot_key[slot] == key:
+		return
+	_slot_key[slot] = key
+	_table.set_pixel(slot % WINDOW, slot / WINDOW, Color(layer, (key >> 20) & 0xFFFFF, key & 0xFFFFF, 1.0))
+	_table_dirty = true
+
+## Marks pages in the world rectangle out of date: they keep drawing until their replacements arrive.
+func invalidate(x0: float, z0: float, x1: float, z1: float) -> void:
+	var w: float = planet.width_m()
+	for key in _layer_of:
+		if _touches(key, x0, z0, x1, z1, w):
+			_stale[key] = true
+	for key in _pending:
+		if _touches(key, x0, z0, x1, z1, w):
+			_redo[key] = true
+
+func _touches(key: int, x0: float, z0: float, x1: float, z1: float, w: float) -> bool:
+	var size: float = planet.page_size(key >> 40)
+	var px := ((key >> 20) & 0xFFFFF) * size
+	var pz := (key & 0xFFFFF) * size
+	if z1 <= pz or z0 >= pz + size:
+		return false
+	for shift in [-w, 0.0, w]:
+		if x0 + shift < px + size and x1 + shift > px:
+			return true
+	return false
+
+func wait_idle() -> void:
+	for key in _pending:
+		WorkerThreadPool.wait_for_task_completion(_pending[key])
+	_pending.clear()
+	_redo.clear()
+	_mutex.lock()
+	_results.clear()
+	_mutex.unlock()
+
+func pending_count() -> int:
+	return _pending.size()
+
+func resident_count() -> int:
+	return _layer_of.size()
+
+## Resident pages per level, for the diagnostics panel.
+func resident_by_level() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(_levels)
+	for key in _layer_of:
+		out[key >> 40] += 1
+	return out
+
+## GPU memory the page arrays and the table take, in bytes.
+func vram_bytes() -> int:
+	var side: int = planet.page_side()
+	return LAYERS * side * side * (8 + 3 * 4) + _table.get_data().size()
