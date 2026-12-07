@@ -1,0 +1,128 @@
+// How the ground shaders read the backend: a region's whole-map textures, or (RF_PLANET) the planet's
+// virtual texture of pages. Positions are render space; rf_detail turns one into the world-anchored
+// coordinate procedural detail is drawn with, so detail holds still when the planet's origin moves.
+
+uniform float rf_fine_spacing = 30.0; // metres between the finest ground samples drawn
+
+#ifdef RF_PLANET
+
+// One layer per resident page: PAGE_DATA texels plus a one-texel gutter from its neighbours.
+uniform sampler2DArray rf_vt_hw : filter_linear, repeat_disable; // height, water surface
+uniform sampler2DArray rf_vt_a : filter_linear, repeat_disable;  // cultivated, forest, urban, pasture
+uniform sampler2DArray rf_vt_b : filter_linear, repeat_disable;  // temperature, aridity, wetness, rock
+uniform sampler2DArray rf_vt_c : filter_nearest, repeat_disable; // crops, field angle, location hash, access
+// Per level, a VT_WINDOW-square toroidal window of (layer, page x, page z, resident).
+uniform sampler2D rf_vt_table : filter_nearest, repeat_disable;
+uniform vec2 rf_origin_tiles;       // the floating origin in VT_ORIGIN_TILE units
+uniform vec2 rf_detail_origin;      // the origin modulo DETAIL_PERIOD
+uniform int rf_vt_level = 0;        // the page level the view draws
+uniform int rf_vt_pages_x = 1;      // level-0 pages around the world
+uniform float rf_depth_m = 1.0;     // the map's north-south extent
+
+// mirror src/physical/planet/planet.h
+const float VT_TEXEL0 = 16.0;
+const float VT_PAGE_DATA = 64.0;
+const float VT_PAGE_SIDE = 66.0;
+const int VT_LEVELS = 11;
+const float DETAIL_PERIOD = 1048576.0;
+// mirror planet_pages.gd
+const int VT_WINDOW = 64;
+const float VT_ORIGIN_TILE = 16384.0;
+
+struct VtHit {
+	vec3 uvw;
+	int level;
+	vec2 in_page; // 0..1 across the page
+};
+
+// The finest resident page at or above level that covers p. Level 10 is always resident.
+VtHit vt_find(vec2 p, int level) {
+	VtHit hit = VtHit(vec3(0.5, 0.5, 0.0), VT_LEVELS - 1, vec2(0.5));
+	for (int L = level; L < VT_LEVELS; L++) {
+		float page = VT_TEXEL0 * VT_PAGE_DATA * exp2(float(L));
+		// whole pages and the fraction kept apart, so a level-0 page index far from the origin stays exact
+		vec2 o = rf_origin_tiles * (VT_ORIGIN_TILE / page);
+		vec2 oi = floor(o);
+		vec2 loc = o - oi + p / page;
+		vec2 li = floor(loc);
+		ivec2 pg = ivec2(oi + li);
+		int n = rf_vt_pages_x >> L;
+		pg.x -= n * int(floor(float(pg.x) / float(n)));
+		vec4 e = texelFetch(rf_vt_table, ivec2(pg.x & (VT_WINDOW - 1), L * VT_WINDOW + (pg.y & (VT_WINDOW - 1))), 0);
+		if (e.a > 0.5 && int(e.g) == pg.x && int(e.b) == pg.y) {
+			vec2 f = loc - li;
+			hit = VtHit(vec3((1.0 + f * VT_PAGE_DATA) / VT_PAGE_SIDE, e.r), L, f);
+			break;
+		}
+	}
+	return hit;
+}
+
+// The page level whose texels are about scale_m apart, never finer than the view's.
+int rf_level_for(float scale_m) {
+	return clamp(int(round(log2(max(scale_m, 1e-3) / VT_TEXEL0))), rf_vt_level, VT_LEVELS - 1);
+}
+
+vec2 rf_hw(vec2 p, float scale_m) {
+	return textureLod(rf_vt_hw, vt_find(p, rf_level_for(scale_m)).uvw, 0.0).rg;
+}
+
+vec4 rf_layer_a(vec2 p) {
+	return textureLod(rf_vt_a, vt_find(p, rf_vt_level).uvw, 0.0);
+}
+
+vec4 rf_layer_b(vec2 p) {
+	return textureLod(rf_vt_b, vt_find(p, rf_vt_level).uvw, 0.0);
+}
+
+vec4 rf_layer_c(vec2 p) {
+	return textureLod(rf_vt_c, vt_find(p, rf_vt_level).uvw, 0.0);
+}
+
+bool rf_inside(vec2 p) {
+	float z = rf_origin_tiles.y * VT_ORIGIN_TILE + p.y;
+	return z >= 0.0 && z <= rf_depth_m;
+}
+
+vec2 rf_detail(vec2 p) {
+	return mod(rf_detail_origin + p, DETAIL_PERIOD);
+}
+
+#else
+
+uniform sampler2D rf_height : filter_linear_mipmap, repeat_disable;
+uniform sampler2D rf_water : filter_linear, repeat_disable;
+uniform sampler2D rf_ground_a : filter_linear_mipmap, repeat_disable; // cultivated, forest, urban, pasture
+uniform sampler2D rf_ground_b : filter_linear_mipmap, repeat_disable; // temperature, aridity, wetness, rock
+uniform sampler2D rf_ground_c : filter_nearest, repeat_disable;       // crops, field angle, location hash, access
+uniform vec2 rf_world_size = vec2(1000.0);
+uniform vec2 rf_base_size = vec2(16.0);
+uniform float rf_base_spacing = 60.0;
+
+vec2 rf_hw(vec2 p, float scale_m) {
+	vec2 uvf = p / rf_world_size;
+	return vec2(textureLod(rf_height, uvf, max(0.0, log2(scale_m / rf_fine_spacing))).r, textureLod(rf_water, uvf, 0.0).r);
+}
+
+vec4 rf_layer_a(vec2 p) {
+	return texture(rf_ground_a, p / rf_world_size);
+}
+
+vec4 rf_layer_b(vec2 p) {
+	return texture(rf_ground_b, p / rf_world_size);
+}
+
+vec4 rf_layer_c(vec2 p) {
+	return texelFetch(rf_ground_c, clamp(ivec2(p / rf_base_spacing), ivec2(0), ivec2(rf_base_size) - 1), 0);
+}
+
+bool rf_inside(vec2 p) {
+	vec2 uvf = p / rf_world_size;
+	return uvf.x >= 0.0 && uvf.y >= 0.0 && uvf.x <= 1.0 && uvf.y <= 1.0;
+}
+
+vec2 rf_detail(vec2 p) {
+	return p;
+}
+
+#endif
