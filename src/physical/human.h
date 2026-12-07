@@ -129,6 +129,9 @@ struct LayoutGround {
     std::function<float(float, float)> shore;    // metres to the sea
 };
 
+// Built-up radius of a settlement of this many people.
+float settlement_radius(float population, const HumanParams& p, float era);
+
 // Grows the settlement's streets and plots for its population, reusing a cached layout when `cached`
 // finds its key; returns the key (0 when the settlement is too small to lay out).
 std::uint64_t grow_layout(Settlement& S, const HumanParams& p, float era, const std::vector<std::vector<float>>& road_points,
@@ -188,6 +191,9 @@ enum Crop : int {
     CROP_COUNT
 };
 
+// Primary crop (low nibble) and secondary (high nibble) for the climate, slope and access (hours) of a place.
+std::uint8_t crop_pair(float T, float ai, float wet, float slope, float access, float era);
+
 // Shared with the terrain shader: which field-block and parcel a world point falls in.
 struct ParcelInfo {
     std::uint32_t block_hash;
@@ -198,6 +204,7 @@ struct ParcelInfo {
     float angle;
     float block_edge;      // metres to the field block's boundary, where a lane runs
 };
-ParcelInfo parcel_at(float x, float z, float block_size, float strip_width, const Grid<std::uint8_t>& field_angle, float spacing);
+// angle_at gives the field direction at a block's seed.
+ParcelInfo parcel_at(float x, float z, float block_size, float strip_width, const std::function<std::uint8_t(float, float)>& angle_at);
 
 }

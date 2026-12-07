@@ -4,6 +4,8 @@
 #include "human.h"
 #include "meshgen.h"
 #include "network.h"
+#include "ribbon.h"
+#include "scatter.h"
 #include "terrain.h"
 #include "world_state.h"
 
@@ -28,18 +30,6 @@ enum Stage : int {
     STAGE_LAND_USE,
     STAGE_OBJECTS, // only the scattered objects (no field changes)
     STAGE_NONE     // render-only parameters
-};
-
-struct ScatterParams {
-    float tree_spacing = 8.f;    // metres between tree sites at symbol level 0
-    float tree_size = 1.f;
-    float lone_trees = 0.035f;   // chance of a tree standing alone in open country
-    float shrubs = 0.5f;
-    float rocks = 0.5f;
-    float building_scale = 1.f;
-    float orchard_spacing = 7.f;
-    float smoke = 1.f;
-    float sheep = 0.6f;
 };
 
 // The mock simulation: per-location base values from the land, times the studio's multipliers.
@@ -116,18 +106,11 @@ public:
     // Object chunks: symbol level k places objects 2^k times larger and sparser.
     static constexpr int MAX_LEVEL = 9;
     float chunk_size(int level) const { return 512.f * static_cast<float>(1 << level); }
-    // Instance buffers per archetype in Godot's MultiMesh layout without colours: 12 transform floats,
-    // then custom = (id + hash fraction, symbol scale, packed colour a, packed colour b).
-    static constexpr int INSTANCE_FLOATS = 16;
+    // Instance buffers per archetype in Godot's MultiMesh layout (see push_instance).
     std::vector<std::vector<float>> build_chunk(int level, int cx, int cz, int* instance_count) const;
 
     // Ribbons for rivers, roads and railways: one vertex stream per kind (see ribbon shaders).
-    struct Ribbon {
-        std::vector<float> pos;    // centre line xyz (y: water level for rivers, 0 otherwise)
-        std::vector<float> side;   // unit side vector xz, and signed side in w
-        std::vector<float> data;   // width_m, distance along, kind, importance
-        std::vector<int> idx;
-    };
+    using Ribbon = rota::physical::Ribbon;
     Ribbon build_ribbon(int what) const; // 0 rivers, 1 roads and highways, 2 railways, 3 town streets, 4 tracks
     // A ribbon cut into square tiles so each can be culled: (tile x, tile z, part), sorted by tile.
     static std::vector<std::tuple<int, int, Ribbon>> tile_ribbon(const Ribbon& rb, float tile);
@@ -193,6 +176,8 @@ private:
     Grid<float> prev_cultivated_, prev_forest_, prev_urban_;
     std::vector<SettlementMark> prev_settlements_; // sorted by id
     std::vector<RouteMark> prev_routes_;           // sorted by id
+
+    struct Ground; // the scatter's view of this region
 
     // buildings aggregated per symbol level, and an occupancy hash for keeping trees off them
     struct Rep {

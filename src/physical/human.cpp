@@ -141,7 +141,7 @@ struct DiscHash {
 
 } // namespace
 
-ParcelInfo parcel_at(float x, float z, float block_size, float strip_width, const Grid<std::uint8_t>& field_angle, float spacing) {
+ParcelInfo parcel_at(float x, float z, float block_size, float strip_width, const std::function<std::uint8_t(float, float)>& angle_at) {
     const float bx = x / block_size;
     const float bz = z / block_size;
     const int ix = static_cast<int>(std::floor(bx));
@@ -181,9 +181,7 @@ ParcelInfo parcel_at(float x, float z, float block_size, float strip_width, cons
     }
     r.block_edge = edge * block_size;
     r.block_hash = hash2(bi, bj, SALT_PARCEL);
-    const int tx = std::clamp(static_cast<int>(sx / spacing), 0, field_angle.w - 1);
-    const int tz = std::clamp(static_cast<int>(sz / spacing), 0, field_angle.h - 1);
-    const float angle = static_cast<float>(field_angle.at(tx, tz)) * (PI / 256.f) + (unit(rehash(r.block_hash, 2)) - 0.5f) * 0.25f;
+    const float angle = static_cast<float>(angle_at(sx, sz)) * (PI / 256.f) + (unit(rehash(r.block_hash, 2)) - 0.5f) * 0.25f;
     const float ca = std::cos(angle);
     const float sa = std::sin(angle);
     const float lx = x - sx;
@@ -450,18 +448,28 @@ void Human::build_settlements(const Terrain& t, const Ecology& e, const WorldSta
     settlements_ms = ms_since(t0);
 }
 
+namespace {
+int houses_needed(float population, const HumanParams& p, float era) {
+    const float pph = p.people_per_house * (population > 3000.f ? 1.6f : 1.f) * (era >= 3.f ? 1.4f : 1.f);
+    return static_cast<int>(std::ceil(population / pph));
+}
+}
+
+float settlement_radius(float population, const HumanParams& p, float era) {
+    const float plot_area = p.house_spacing * p.house_spacing * 1.6f;
+    return std::sqrt(static_cast<float>(houses_needed(population, p, era)) * plot_area * 2.2f / PI) + 60.f;
+}
+
 std::uint64_t grow_layout(Settlement& S, const HumanParams& p, float era, const std::vector<std::vector<float>>& road_points,
     const std::vector<std::array<float, 4>>& road_box, const LayoutGround& g, const std::function<const CachedLayout*(std::uint64_t)>& cached) {
     S.streets.clear();
     S.plots.clear();
     S.built = 0;
     if (S.population < 20.f) return 0;
-    const float pph = p.people_per_house * (S.population > 3000.f ? 1.6f : 1.f) * (era >= 3.f ? 1.4f : 1.f);
-    const int need = static_cast<int>(std::ceil(S.population / pph));
-    const float plot_area = p.house_spacing * p.house_spacing * 1.6f;
     // grow the layout for comfortably more plots than needed, rounded up to a power of two so
     // a modest change in population re-grows nothing
-    const float r_need = std::sqrt(static_cast<float>(need) * plot_area * 2.2f / PI) + 60.f;
+    const int need = houses_needed(S.population, p, era);
+    const float r_need = settlement_radius(S.population, p, era);
     float R = 120.f;
     while (R < r_need * 1.25f) R *= 1.41421356f;
     S.layout_radius = R;
@@ -833,6 +841,36 @@ void Human::build_layouts(const Terrain& t, const WorldState& st, const HumanPar
     layouts_ms = ms_since(t0);
 }
 
+std::uint8_t crop_pair(float T, float ai, float wet, float sl, float a, float era) {
+    int c1 = CROP_GRAIN, c2 = CROP_BARLEY;
+    if (T > 20.f && ai > 1.0f) {
+        c1 = sl > 0.12f ? CROP_TEA : (wet > 0.35f ? CROP_RICE : CROP_SUGARCANE);
+        c2 = CROP_MAIZE;
+    } else if (ai < 0.3f) {
+        c1 = CROP_GRAIN;
+        c2 = CROP_ORCHARD;
+    } else if (T > 12.5f) {
+        if (sl > 0.09f) {
+            c1 = CROP_OLIVE;
+            c2 = CROP_VINEYARD;
+        } else if (wet > 0.6f && sl < 0.012f && era >= 1.f) {
+            c1 = era >= 2.5f ? CROP_COTTON : CROP_RICE;
+            c2 = CROP_GRAIN;
+        } else {
+            c1 = CROP_GRAIN;
+            c2 = sl > 0.035f ? CROP_VINEYARD : (a < 0.6f ? CROP_GARDEN : CROP_BARLEY);
+        }
+    } else if (T > 6.f) {
+        c1 = CROP_GRAIN;
+        c2 = wet > 0.5f ? CROP_HAY : (sl > 0.08f ? CROP_ORCHARD : CROP_BARLEY);
+        if (era >= 3.f && T > 9.f) c2 = CROP_MAIZE;
+    } else {
+        c1 = CROP_HAY;
+        c2 = CROP_BARLEY;
+    }
+    return static_cast<std::uint8_t>(c1 | (c2 << 4));
+}
+
 void Human::build_land_use(const Terrain& t, const Ecology& e, const WorldState& st, const HumanParams& p, std::uint32_t seed) {
     const auto t0 = Clock::now();
     const int w = t.prepared.w;
@@ -944,33 +982,7 @@ void Human::build_land_use(const Terrain& t, const Ecology& e, const WorldState&
             const float wet = e.wetness[i];
             const float sl = e.slope[i];
             const float a = access.empty() ? 9.f : access[i];
-            int c1 = CROP_GRAIN, c2 = CROP_BARLEY;
-            if (T > 20.f && ai > 1.0f) {
-                c1 = sl > 0.12f ? CROP_TEA : (wet > 0.35f ? CROP_RICE : CROP_SUGARCANE);
-                c2 = CROP_MAIZE;
-            } else if (ai < 0.3f) {
-                c1 = CROP_GRAIN;
-                c2 = CROP_ORCHARD;
-            } else if (T > 12.5f) {
-                if (sl > 0.09f) {
-                    c1 = CROP_OLIVE;
-                    c2 = CROP_VINEYARD;
-                } else if (wet > 0.6f && sl < 0.012f && era >= 1.f) {
-                    c1 = era >= 2.5f ? CROP_COTTON : CROP_RICE;
-                    c2 = CROP_GRAIN;
-                } else {
-                    c1 = CROP_GRAIN;
-                    c2 = sl > 0.035f ? CROP_VINEYARD : (a < 0.6f ? CROP_GARDEN : CROP_BARLEY);
-                }
-            } else if (T > 6.f) {
-                c1 = CROP_GRAIN;
-                c2 = wet > 0.5f ? CROP_HAY : (sl > 0.08f ? CROP_ORCHARD : CROP_BARLEY);
-                if (era >= 3.f && T > 9.f) c2 = CROP_MAIZE;
-            } else {
-                c1 = CROP_HAY;
-                c2 = CROP_BARLEY;
-            }
-            crop[i] = static_cast<std::uint8_t>(c1 | (c2 << 4));
+            crop[i] = crop_pair(T, ai, wet, sl, a, era);
 
             float ang;
             const float gx = t.prepared.clamped(x + 1, y) - t.prepared.clamped(x - 1, y);

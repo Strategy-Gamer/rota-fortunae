@@ -22,57 +22,10 @@ using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
 constexpr float SYMBOL_POPULATION = 25.f; // people a settlement needs per 2^level to keep a symbol
-constexpr float LANE_HALF_WIDTH = 1.25f; // farm lanes between field blocks; terrain.gdshader draws them
 constexpr int DIFF_TILE = 16;            // base cells per side of a change-tracking tile
 constexpr int ROUTE_STREET_KIND = 5;     // ribbon kinds 5..7: town streets by level; ribbon.gdshader matches
 
 std::int64_t bin_key(int a, int b) { return (static_cast<std::int64_t>(a) << 32) ^ static_cast<std::uint32_t>(b); }
-
-struct Rgb {
-    float r, g, b;
-};
-Rgb hex(int h) { return { ((h >> 16) & 255) / 255.f, ((h >> 8) & 255) / 255.f, (h & 255) / 255.f }; }
-Rgb jitter(Rgb c, std::uint32_t h, float amount) {
-    const float k = 1.f + amount * (unit(h) - 0.5f) * 2.f;
-    const float t = amount * (unit(rehash(h, 9)) - 0.5f);
-    return { saturate(c.r * k + t * 0.3f), saturate(c.g * k), saturate(c.b * k - t * 0.3f) };
-}
-
-// Annual mean temperature for the shaders' seasonal snow, -10..30 C in the 6-bit extra.
-float temp_code(float t) { return saturate((t + 10.f) / 40.f); }
-
-// Two colours travel as 6-bit channels plus a 6-bit extra in one float (exact below 2^24).
-float pack(Rgb c, float extra) {
-    auto q = [](float v) { return static_cast<std::uint32_t>(std::lround(saturate(v) * 63.f)); };
-    return static_cast<float>((q(c.r) << 18) | (q(c.g) << 12) | (q(c.b) << 6) | q(extra));
-}
-
-// MultiMesh layout: 3x4 row-major transform, then custom (id + hash fraction, symbol scale, colour a, colour b).
-void push_instance(std::vector<float>& buf, float x, float y, float z, float yaw, float sx, float sy, float sz, int id, float hash, float scale, Rgb a,
-    float extra_a, Rgb b = { 0.f, 0.f, 0.f }, float extra_b = 0.f) {
-    const float c = std::cos(yaw), s = std::sin(yaw);
-    const float v[PhysicalWorld::INSTANCE_FLOATS] = { c * sx, 0.f, -s * sz, x, 0.f, sy, 0.f, y, s * sx, 0.f, c * sz, z, static_cast<float>(id) + std::min(hash, 0.999f) * 0.999f, scale,
-        pack(a, extra_a), pack(b, extra_b) };
-    buf.insert(buf.end(), v, v + PhysicalWorld::INSTANCE_FLOATS);
-}
-
-const int SPECIES_COLOUR[SP_COUNT] = { 0x4d7a2c, 0x2d5236, 0x3f6634, 0x2b4a2e, 0x7c8c5a, 0x5d8a38, 0x6a7a3c, 0x5c8a38, 0x3f8c2a, 0x7a8838, 0x5a8a58 };
-const int BLOOM_COLOUR[3] = { 0xd9b83a, 0xc4527a, 0xd8742e }; // flowering crowns that break up a rainforest canopy
-constexpr float JUNGLE_BLOOM = 0.04f;
-
-int building_importance(int kind) {
-    switch (kind) {
-    case B_CHURCH: case B_TEMPLE: case B_LIGHTHOUSE: return 10;
-    case B_TOWER: return 9;
-    case B_APARTMENT: return 8;
-    case B_FACTORY: case B_TOWNHOUSE: return 7;
-    case B_WALL: return 6;
-    case B_VILLA: return 5;
-    case B_HOUSE: return 4;
-    case B_COTTAGE: case B_WAREHOUSE: return 3;
-    default: return 2;
-    }
-}
 
 } // namespace
 
@@ -501,6 +454,69 @@ void PhysicalWorld::prepare_objects() {
     }
 }
 
+struct PhysicalWorld::Ground final : ScatterGround {
+    const PhysicalWorld& w;
+    float s;
+    explicit Ground(const PhysicalWorld& world) : w(world), s(world.terrain_.spacing) {}
+
+    float base(const Grid<float>& g, double x, double z) const { return g.bilinear(static_cast<float>(x) / s - 0.5f, static_cast<float>(z) / s - 0.5f); }
+    std::size_t cell(double x, double z) const {
+        const Grid<float>& g = w.terrain_.source;
+        const int ix = std::clamp(static_cast<int>(static_cast<float>(x) / s), 0, g.w - 1);
+        const int iz = std::clamp(static_cast<int>(static_cast<float>(z) / s), 0, g.h - 1);
+        return static_cast<std::size_t>(iz) * static_cast<std::size_t>(g.w) + static_cast<std::size_t>(ix);
+    }
+    bool inside(double x, double z) const override { return x >= 0.0 && z >= 0.0 && x < w.terrain_.width_m() && z < w.terrain_.depth_m(); }
+    GroundSample sample(double x, double z) const override {
+        // the land-use and ecology grids share the base grid, so one set of weights serves all eight
+        const Human& H = w.human_;
+        const Ecology& E = w.ecology_;
+        const float u = static_cast<float>(x) / s - 0.5f, v = static_cast<float>(z) / s - 0.5f;
+        const float fu = std::floor(u), fv = std::floor(v);
+        const int gw = H.forest.w, gh = H.forest.h;
+        const int x0 = std::clamp(static_cast<int>(fu), 0, gw - 1), x1 = std::clamp(static_cast<int>(fu) + 1, 0, gw - 1);
+        const int y0 = std::clamp(static_cast<int>(fv), 0, gh - 1), y1 = std::clamp(static_cast<int>(fv) + 1, 0, gh - 1);
+        const std::size_t i00 = static_cast<std::size_t>(y0) * gw + x0, i10 = static_cast<std::size_t>(y0) * gw + x1;
+        const std::size_t i01 = static_cast<std::size_t>(y1) * gw + x0, i11 = static_cast<std::size_t>(y1) * gw + x1;
+        const float tx = u - fu, ty = v - fv;
+        auto bil = [&](const Grid<float>& g) {
+            const float a = g[i00], b = g[i10], c = g[i01], d = g[i11];
+            return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
+        };
+        return { bil(H.forest), bil(H.urban), bil(H.cultivated), bil(H.pasture), bil(E.temperature), bil(E.aridity), bil(E.wetness), bil(E.rock) };
+    }
+    float cultivated(double x, double z) const override { return base(w.human_.cultivated, x, z); }
+    float height(double x, double z) const override { return w.terrain_.height_at(static_cast<float>(x), static_cast<float>(z)); }
+    bool water(double x, double z) const override { return height(x, z) < w.terrain_.water_level[cell(x, z)] + 0.3f; }
+    bool occupied(double xd, double zd, float r) const override {
+        const float x = static_cast<float>(xd), z = static_cast<float>(zd);
+        const int bx = static_cast<int>(std::floor(x / 64.f)), bz = static_cast<int>(std::floor(z / 64.f));
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const std::int64_t k = bin_key(bx + dx, bz + dz);
+                auto it = w.building_bins_.find(k);
+                if (it != w.building_bins_.end()) {
+                    for (int i : it->second) {
+                        const Building& b = w.human_.buildings[static_cast<std::size_t>(i)];
+                        const float rr = 0.55f * std::max(b.width, b.depth) * w.scatter_params_.building_scale + r;
+                        if ((b.x - x) * (b.x - x) + (b.z - z) * (b.z - z) < rr * rr) return true;
+                    }
+                }
+                auto rt = w.road_bins_.find(k);
+                if (rt != w.road_bins_.end()) {
+                    for (const auto& q : rt->second) {
+                        const float rr = q[2] + r;
+                        if ((q[0] - x) * (q[0] - x) + (q[1] - z) * (q[1] - z) < rr * rr) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+    std::uint8_t field_angle(double x, double z) const override { return w.human_.field_angle[cell(x, z)]; }
+    std::uint8_t crop(double x, double z) const override { return w.human_.crop[cell(x, z)]; }
+};
+
 std::vector<std::vector<float>> PhysicalWorld::build_chunk(int level, int cx, int cz, int* instance_count) const {
     std::vector<std::vector<float>> out(A_COUNT);
     int count = 0;
@@ -513,264 +529,23 @@ std::vector<std::vector<float>> PhysicalWorld::build_chunk(int level, int cx, in
     const float C = chunk_size(level);
     const float x0 = static_cast<float>(cx) * C, z0 = static_cast<float>(cz) * C;
     const float x1 = x0 + C, z1 = z0 + C;
-    const float s = terrain_.spacing;
-    const Ecology& E = ecology_;
-    const Human& H = human_;
-    auto base = [&](const Grid<float>& g, float x, float z) { return g.bilinear(x / s - 0.5f, z / s - 0.5f); };
-    auto water_at = [&](float x, float z) {
-        const int ix = std::clamp(static_cast<int>(x / s), 0, terrain_.source.w - 1);
-        const int iz = std::clamp(static_cast<int>(z / s), 0, terrain_.source.h - 1);
-        return terrain_.height_at(x, z) < terrain_.water_level.at(ix, iz) + 0.3f;
-    };
-    auto occupied = [&](float x, float z, float r) {
-        const int bx = static_cast<int>(std::floor(x / 64.f)), bz = static_cast<int>(std::floor(z / 64.f));
-        for (int dz = -1; dz <= 1; ++dz) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                const std::int64_t k = bin_key(bx + dx, bz + dz);
-                auto it = building_bins_.find(k);
-                if (it != building_bins_.end()) {
-                    for (int i : it->second) {
-                        const Building& b = H.buildings[static_cast<std::size_t>(i)];
-                        const float rr = 0.55f * std::max(b.width, b.depth) * scatter_params_.building_scale + r;
-                        if ((b.x - x) * (b.x - x) + (b.z - z) * (b.z - z) < rr * rr) return true;
-                    }
-                }
-                auto rt = road_bins_.find(k);
-                if (rt != road_bins_.end()) {
-                    for (const auto& q : rt->second) {
-                        const float rr = q[2] + r;
-                        if ((q[0] - x) * (q[0] - x) + (q[1] - z) * (q[1] - z) < rr * rr) return true;
-                    }
-                }
-            }
-        }
-        return false;
-    };
+    const Ground g(*this);
+    ScatterContext sc;
+    sc.level = level;
+    sc.x0 = sc.detail_x0 = x0;
+    sc.z0 = sc.detail_z0 = z0;
+    sc.size = C;
+    sc.p = scatter_params_;
+    sc.garden_trees = human_params_.garden_trees;
+    sc.field_size = human_params_.field_size;
+    sc.hedgerows = human_params_.hedgerows;
+    sc.era = state_.era;
+    sc.mediterranean = climate_params_.summer_drought > 0.45f;
+    scatter_nature(sc, g, out, count);
 
-    const std::uint32_t lsalt = static_cast<std::uint32_t>(level) * 0x9e3779b9U;
-    const bool mediterranean = climate_params_.summer_drought > 0.45f;
-
-    // --- trees and scrub ---
-    {
-        const float sp = scatter_params_.tree_spacing * scale;
-        const int gx0 = static_cast<int>(std::floor(x0 / sp)) - 1, gx1 = static_cast<int>(std::floor(x1 / sp)) + 1;
-        const int gz0 = static_cast<int>(std::floor(z0 / sp)) - 1, gz1 = static_cast<int>(std::floor(z1 / sp)) + 1;
-        for (int gj = gz0; gj <= gz1; ++gj) {
-            for (int gi = gx0; gi <= gx1; ++gi) {
-                const std::uint32_t h = hash2(gi, gj, SALT_TREE ^ lsalt);
-                const float px = (static_cast<float>(gi) + 0.1f + 0.8f * unit(h)) * sp;
-                const float pz = (static_cast<float>(gj) + 0.1f + 0.8f * unit(rehash(h, 1))) * sp;
-                if (px < x0 || px >= x1 || pz < z0 || pz >= z1) continue;
-                if (px < 0 || pz < 0 || px >= terrain_.width_m() || pz >= terrain_.depth_m()) continue;
-                const float F = base(H.forest, px, pz);
-                const float U = base(H.urban, px, pz);
-                const float Cu = base(H.cultivated, px, pz);
-                const float r = unit(rehash(h, 2));
-                const float T = base(E.temperature, px, pz);
-                const float AI = base(E.aridity, px, pz);
-                const float wet = base(E.wetness, px, pz);
-                const float rock = base(E.rock, px, pz);
-                float p_tree = F + scatter_params_.lone_trees * (1.f - F) * (1.f - 0.8f * Cu) * (1.f - U);
-                const float garden = level <= 1 ? human_params_.garden_trees * U * 0.3f : 0.f;
-                p_tree += garden;
-                int species = -1;
-                if (r < p_tree) {
-                    auto w = species_weights(T, AI, wet, rock);
-                    if (U > 0.15f && mediterranean) {
-                        w[SP_CYPRESS] += 1.2f * U;
-                        w[SP_OLIVE] += 0.6f * U;
-                    }
-                    if (r >= F) w[SP_SHRUB] *= 0.3f; // lone trees are trees
-                    float total = 0.f;
-                    for (float v : w) total += v;
-                    if (total > 1e-4f) {
-                        float pick = unit(rehash(h, 3)) * total;
-                        for (int k = 0; k < SP_COUNT; ++k) {
-                            pick -= w[static_cast<std::size_t>(k)];
-                            if (pick <= 0.f) {
-                                species = k;
-                                break;
-                            }
-                        }
-                        if (species < 0) species = SP_COUNT - 1;
-                    }
-                } else if (level <= 2 && scatter_params_.shrubs > 0.f) {
-                    const float shrub = scatter_params_.shrubs * 0.35f * smoothstep(0.15f, 0.5f, AI) * smoothstep(4.f, 12.f, T) * (1.f - Cu) * (1.f - U) * (1.f - 0.5f * F);
-                    if (r < p_tree + shrub) species = SP_SHRUB;
-                }
-                if (species < 0) continue;
-                if (water_at(px, pz)) continue;
-                const float size = archetype_info(species).footprint * scatter_params_.tree_size * (0.7f + 0.6f * unit(rehash(h, 4))) * scale;
-                if (level == 0 && occupied(px, pz, size * 0.3f)) continue;
-                const float py = terrain_.height_at(px, pz);
-                const float sy = size * (0.85f + 0.35f * unit(rehash(h, 5)));
-                Rgb col = jitter(hex(SPECIES_COLOUR[species]), rehash(h, 6), species == SP_JUNGLE ? 0.3f : 0.16f);
-                if (species == SP_JUNGLE && unit(rehash(h, 10)) < JUNGLE_BLOOM) col = hex(BLOOM_COLOUR[rehash(h, 11) % 3U]);
-                // drier and higher ground greys the foliage a little
-                const float dry = 1.f - smoothstep(0.3f, 1.f, AI);
-                col = { lerp(col.r, col.r * 1.08f + 0.04f, dry), lerp(col.g, col.g * 1.02f, dry), lerp(col.b, col.b * 0.9f, dry) };
-                push_instance(out[static_cast<std::size_t>(A_TREE_FIRST + species)], px, py, pz, unit(rehash(h, 7)) * 2.f * PI, size, sy, size, species,
-                    unit(rehash(h, 9)), scale, col, temp_code(T));
-                ++count;
-            }
-        }
-    }
-
-    // --- orchards, olive groves and hedgerows, aligned with the parcels the terrain shader draws ---
-    if (level <= 2) {
-        const float fscale = static_cast<float>(1 << std::max(0, level - 1));
-        const float block = 380.f * human_params_.field_size * fscale;
-        const float strip = 34.f * human_params_.field_size * fscale;
-        const float sp = scatter_params_.orchard_spacing * scale;
-        const int bx0 = static_cast<int>(std::floor(x0 / block)) - 1, bx1 = static_cast<int>(std::floor(x1 / block)) + 1;
-        const int bz0 = static_cast<int>(std::floor(z0 / block)) - 1, bz1 = static_cast<int>(std::floor(z1 / block)) + 1;
-        for (int bj = bz0; bj <= bz1; ++bj) {
-            for (int bi = bx0; bi <= bx1; ++bi) {
-                const std::uint32_t bh = hash2(bi, bj, SALT_PARCEL);
-                const float sx = (static_cast<float>(bi) + 0.15f + 0.7f * unit(bh)) * block;
-                const float sz = (static_cast<float>(bj) + 0.15f + 0.7f * unit(rehash(bh, 1))) * block;
-                if (sx < -block || sz < -block || sx > terrain_.width_m() + block || sz > terrain_.depth_m() + block) continue;
-                const int tx = std::clamp(static_cast<int>(sx / s), 0, H.field_angle.w - 1);
-                const int tz = std::clamp(static_cast<int>(sz / s), 0, H.field_angle.h - 1);
-                const float ang = static_cast<float>(H.field_angle.at(tx, tz)) * (PI / 256.f) + (unit(rehash(bh, 2)) - 0.5f) * 0.25f;
-                const float ca = std::cos(ang), sa = std::sin(ang);
-                const int n = static_cast<int>(block * 1.6f / sp);
-                for (int vj = -n; vj <= n; ++vj) {
-                    for (int ui = -n; ui <= n; ++ui) {
-                        const float u = static_cast<float>(ui) * sp, v = static_cast<float>(vj) * sp;
-                        const float px = sx + u * ca - v * sa;
-                        const float pz = sz + u * sa + v * ca;
-                        if (px < x0 || px >= x1 || pz < z0 || pz >= z1) continue;
-                        if (px < 0 || pz < 0 || px >= terrain_.width_m() || pz >= terrain_.depth_m()) continue;
-                        const ParcelInfo P = parcel_at(px, pz, block, strip, H.field_angle, s);
-                        if (P.block_hash != bh || P.block_edge < LANE_HALF_WIDTH * fscale + sp * 0.5f) continue;
-                        const float cult = base(H.cultivated, P.cx, P.cz);
-                        if (unit(P.parcel_hash) >= cult) continue;
-                        const int ci = std::clamp(static_cast<int>(P.cz / s), 0, H.crop.h - 1) * H.crop.w + std::clamp(static_cast<int>(P.cx / s), 0, H.crop.w - 1);
-                        const std::uint8_t cb = H.crop[static_cast<std::size_t>(ci)];
-                        const int cropk = unit(rehash(P.parcel_hash, 5)) < 0.62f ? (cb & 15) : (cb >> 4);
-                        const std::uint32_t th = hash2(static_cast<std::int32_t>(px * 8.f), static_cast<std::int32_t>(pz * 8.f), SALT_FIELD_ORCHARD);
-                        const bool edge = std::fabs(P.v) > P.width * 0.5f - sp * 0.6f || std::fabs(P.u) > P.length * 0.5f - sp * 0.6f;
-                        int species = -1;
-                        float sz_mul = 1.f;
-                        if (!edge && (cropk == CROP_OLIVE || cropk == CROP_ORCHARD)) {
-                            species = cropk == CROP_OLIVE ? SP_OLIVE : SP_BROADLEAF;
-                            sz_mul = cropk == CROP_OLIVE ? 0.8f : 0.5f;
-                        } else if (level <= 1 && edge && std::fabs(P.v) > P.width * 0.5f - sp * 0.6f) {
-                            // a hedge runs the whole length of a field's side, or not at all
-                            const std::uint32_t eh = rehash(P.parcel_hash, P.v > 0.f ? 11U : 12U);
-                            if (unit(eh) < human_params_.hedgerows * 0.3f && unit(th) < 0.85f) {
-                                const float T = base(E.temperature, px, pz);
-                                const float pick = unit(rehash(eh, 1));
-                                species = (mediterranean && T > 12.f) ? (pick < 0.2f ? SP_CYPRESS : (pick < 0.7f ? SP_BROADLEAF : SP_OLIVE))
-                                                                       : (pick < 0.7f ? SP_BROADLEAF : SP_POPLAR);
-                                sz_mul = 0.75f;
-                            }
-                        }
-                        if (species < 0) continue;
-                        if (water_at(px, pz)) continue;
-                        if (level == 0 && occupied(px, pz, 2.f)) continue;
-                        const float size = archetype_info(species).footprint * sz_mul * scatter_params_.tree_size * (0.85f + 0.3f * unit(rehash(th, 2))) * scale;
-                        Rgb col = jitter(hex(cropk == CROP_ORCHARD && species == SP_BROADLEAF ? 0x6c9a3a : SPECIES_COLOUR[species]), rehash(th, 3), 0.1f);
-                        push_instance(out[static_cast<std::size_t>(A_TREE_FIRST + species)], px, terrain_.height_at(px, pz), pz, unit(rehash(th, 4)) * 6.28f, size,
-                            size * (0.9f + 0.2f * unit(rehash(th, 5))), size, species, unit(rehash(th, 7)), scale, col, temp_code(base(E.temperature, px, pz)));
-                        ++count;
-                    }
-                }
-            }
-        }
-    }
-
-    // --- boulders on rocky ground ---
-    if (level <= 4 && scatter_params_.rocks > 0.f) {
-        const float sp = 26.f * scale;
-        for (int gj = static_cast<int>(std::floor(z0 / sp)); gj <= static_cast<int>(std::floor(z1 / sp)); ++gj) {
-            for (int gi = static_cast<int>(std::floor(x0 / sp)); gi <= static_cast<int>(std::floor(x1 / sp)); ++gi) {
-                const std::uint32_t h = hash2(gi, gj, SALT_ROCK ^ lsalt);
-                const float px = (static_cast<float>(gi) + unit(h)) * sp, pz = (static_cast<float>(gj) + unit(rehash(h, 1))) * sp;
-                if (px < x0 || px >= x1 || pz < z0 || pz >= z1 || px >= terrain_.width_m() || pz >= terrain_.depth_m()) continue;
-                const float rock = base(E.rock, px, pz);
-                if (unit(rehash(h, 2)) >= rock * rock * scatter_params_.rocks * 0.7f) continue;
-                if (water_at(px, pz)) continue;
-                const float size = (3.f + 6.f * unit(rehash(h, 3))) * scale;
-                const float g = 0.5f + 0.15f * unit(rehash(h, 4));
-                push_instance(out[A_ROCK], px, terrain_.height_at(px, pz) - size * 0.1f, pz, unit(rehash(h, 5)) * 6.28f, size, size * (0.6f + 0.5f * unit(rehash(h, 6))), size, 0,
-                    unit(rehash(h, 7)), scale, { g * 1.02f, g, g * 0.95f }, 0.f);
-                ++count;
-            }
-        }
-    }
-
-    // --- buildings (aggregated per level) ---
-    {
-        const auto& reps = building_levels_[static_cast<std::size_t>(level)];
-        const float bscale = scatter_params_.building_scale;
-        for (const Rep& b : reps) {
-            if (b.x < x0 || b.x >= x1 || b.z < z0 || b.z >= z1) continue;
-            const int a = A_BUILDING_FIRST + b.kind;
-            const float sw = b.width * bscale * scale, sd = b.depth * bscale * scale;
-            const float sy = (b.kind == B_WALL ? 6.f : (b.kind == B_PIER ? 3.f : std::min(b.width, 14.f))) * bscale * scale;
-            float y = terrain_.height_at(b.x, b.z);
-            if (b.kind == B_PIER) {
-                y = terrain_params_.sea_level;
-            } else {
-                // sit on the lowest corner so slopes don't leave buildings floating
-                const float c = std::cos(b.angle), sn = std::sin(b.angle);
-                for (int k = 0; k < 4; ++k) {
-                    const float ux = ((k & 1) ? 0.5f : -0.5f) * sw, uz = ((k & 2) ? 0.5f : -0.5f) * sd;
-                    y = std::min(y, terrain_.height_at(b.x + ux * c - uz * sn, b.z + ux * sn + uz * c));
-                }
-            }
-            const float T = base(E.temperature, b.x, b.z);
-            const float AI = base(E.aridity, b.x, b.z);
-            Rgb roof, wall;
-            const std::uint32_t h = b.hash;
-            if (state_.era >= 3.2f && unit(rehash(h, 20)) < 0.35f) {
-                roof = jitter(hex(0x5e6168), rehash(h, 21), 0.12f);
-            } else if (T > 19.f && AI > 0.9f) {
-                roof = jitter(hex(unit(rehash(h, 22)) < 0.5f ? 0xb39a5c : 0x8a8f94), rehash(h, 21), 0.15f);
-            } else if (AI < 0.3f) {
-                roof = jitter(hex(0xc2a079), rehash(h, 21), 0.1f);
-            } else if (T > 11.5f || mediterranean) {
-                const int pal[5] = { 0xb5553c, 0xc46a43, 0xa8493a, 0xcf7a4c, 0x9c5a48 };
-                roof = jitter(hex(pal[rehash(h, 23) % 5U]), rehash(h, 21), 0.12f);
-            } else if (T > 5.f) {
-                const int pal[4] = { 0x7a3b2e, 0x5c4a42, 0x6b6b70, 0x8a4a34 };
-                roof = jitter(hex(pal[rehash(h, 23) % 4U]), rehash(h, 21), 0.12f);
-            } else {
-                const int pal[3] = { 0x4a4a50, 0x3e4a44, 0x5a3a32 };
-                roof = jitter(hex(pal[rehash(h, 23) % 3U]), rehash(h, 21), 0.12f);
-            }
-            if (b.kind == B_CHURCH && T > 11.5f) roof = jitter(hex(0x8a4a3a), rehash(h, 24), 0.1f);
-            if (AI < 0.3f) wall = jitter(hex(0xcfae82), rehash(h, 25), 0.08f);
-            else if (T > 11.5f || mediterranean) {
-                const int pal[4] = { 0xf0e8d6, 0xe8d8b2, 0xf3efe6, 0xdcc9a2 };
-                wall = jitter(hex(pal[rehash(h, 26) % 4U]), rehash(h, 25), 0.05f);
-            } else {
-                const int pal[4] = { 0xd9ccb2, 0xc9a27e, 0xe2dccd, 0xb07a5c };
-                wall = jitter(hex(pal[rehash(h, 26) % 4U]), rehash(h, 25), 0.05f);
-            }
-            push_instance(out[static_cast<std::size_t>(a)], b.x, y, b.z, b.angle, sw, sy, sd, b.kind, unit(rehash(h, 27)), scale, roof, b.lit, wall,
-                temp_code(T));
-            ++count;
-            // smoke: factories always, houses in the cold months (the shader hides it otherwise)
-            if (level <= 2 && scatter_params_.smoke > 0.f) {
-                const bool factory = b.kind == B_FACTORY;
-                const bool house = (b.kind == B_HOUSE || b.kind == B_TOWNHOUSE || b.kind == B_COTTAGE) && unit(rehash(h, 30)) < 0.22f * scatter_params_.smoke;
-                if (factory || house) {
-                    const float c = std::cos(b.angle), sn = std::sin(b.angle);
-                    const float lx = factory ? 0.35f * sw : 0.28f * sw, lz = factory ? 0.3f * sd : 0.1f * sd;
-                    const float top = factory ? 1.5f * sy : 1.2f * sy;
-                    const int puffs = factory ? 6 : 3;
-                    for (int q = 0; q < puffs; ++q) {
-                        push_instance(out[A_SMOKE], b.x + lx * c - lz * sn, y + top, b.z + lx * sn + lz * c, 0.f, (factory ? 9.f : 4.f) * scale * scatter_params_.smoke,
-                            (factory ? 8.f : 3.5f) * scale, (factory ? 9.f : 4.f) * scale * scatter_params_.smoke, factory ? 1 : 0, unit(rehash(h, 31)), scale,
-                            factory ? Rgb{ 0.55f, 0.55f, 0.56f } : Rgb{ 0.85f, 0.85f, 0.86f }, static_cast<float>(q) / static_cast<float>(puffs));
-                        ++count;
-                    }
-                }
-            }
-        }
+    for (const Rep& b : building_levels_[static_cast<std::size_t>(level)]) {
+        if (b.x < x0 || b.x >= x1 || b.z < z0 || b.z >= z1) continue;
+        emit_building(sc, g, b.x, b.z, b.angle, b.width, b.depth, b.kind, b.hash, b.lit, terrain_params_.sea_level, out, count);
     }
 
     // --- bridges and mines ---
@@ -794,62 +569,15 @@ std::vector<std::vector<float>> PhysicalWorld::build_chunk(int level, int cx, in
             ++count;
         }
     }
-
-    // --- flocks on pasture ---
-    if (level == 0 && scatter_params_.sheep > 0.f) {
-        const float sp = 220.f;
-        for (int gj = static_cast<int>(std::floor(z0 / sp)); gj <= static_cast<int>(std::floor(z1 / sp)); ++gj) {
-            for (int gi = static_cast<int>(std::floor(x0 / sp)); gi <= static_cast<int>(std::floor(x1 / sp)); ++gi) {
-                const std::uint32_t h = hash2(gi, gj, 0x5eebu);
-                const float fx = (static_cast<float>(gi) + unit(h)) * sp, fz = (static_cast<float>(gj) + unit(rehash(h, 1))) * sp;
-                if (fx < x0 || fx >= x1 || fz < z0 || fz >= z1 || fx >= terrain_.width_m() || fz >= terrain_.depth_m()) continue;
-                if (unit(rehash(h, 2)) >= base(H.pasture, fx, fz) * scatter_params_.sheep * 0.6f) continue;
-                const int n = 5 + static_cast<int>(rehash(h, 3) % 9U);
-                for (int q = 0; q < n; ++q) {
-                    const std::uint32_t qh = rehash(h, 10U + static_cast<std::uint32_t>(q));
-                    const float a = unit(qh) * 6.28f, d = 12.f * std::sqrt(unit(rehash(qh, 1)));
-                    const float px = fx + std::cos(a) * d, pz = fz + std::sin(a) * d;
-                    if (water_at(px, pz)) continue;
-                    push_instance(out[A_SHEEP], px, terrain_.height_at(px, pz), pz, unit(rehash(qh, 2)) * 6.28f, 1.6f, 1.4f, 1.6f, 0, unit(qh), 1.f, { 0.93f, 0.91f, 0.86f }, 0.f);
-                    ++count;
-                }
-            }
-        }
-    }
     if (instance_count) *instance_count = count;
     return out;
 }
 
 PhysicalWorld::Ribbon PhysicalWorld::build_ribbon(int what) const {
     Ribbon rb;
-    auto emit = [&](const std::vector<float>& xs, const std::vector<float>& zs, const std::vector<float>* levels, const std::vector<float>* widths, float width, int kind, float importance) {
-        const std::size_t n = xs.size();
-        if (n < 2) return;
-        const int base_index = static_cast<int>(rb.pos.size() / 3);
-        float dist = 0.f;
-        for (std::size_t i = 0; i < n; ++i) {
-            const std::size_t a = i == 0 ? 0 : i - 1, b = i + 1 < n ? i + 1 : n - 1;
-            float dx = xs[b] - xs[a], dz = zs[b] - zs[a];
-            const float l = std::max(1e-4f, std::sqrt(dx * dx + dz * dz));
-            dx /= l;
-            dz /= l;
-            if (i > 0) dist += std::hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]);
-            const float y = levels ? (*levels)[i] : 0.f;
-            const float wv = widths ? (*widths)[i] : width;
-            for (int side = -1; side <= 1; side += 2) {
-                rb.pos.insert(rb.pos.end(), { xs[i], y, zs[i] });
-                rb.side.insert(rb.side.end(), { -dz, dx, static_cast<float>(side), 0.f });
-                rb.data.insert(rb.data.end(), { wv, dist, static_cast<float>(kind), importance });
-            }
-            if (i + 1 < n) {
-                const int v = base_index + static_cast<int>(i) * 2;
-                rb.idx.insert(rb.idx.end(), { v, v + 2, v + 1, v + 1, v + 2, v + 3 });
-            }
-        }
-    };
     if (what == 0) {
         for (const River& rv : terrain_.rivers)
-            if (rv.visible) emit(rv.x, rv.z, &rv.level, &rv.width, 0.f, 0, rv.flow.back());
+            if (rv.visible) rb.emit(rv.x, rv.z, &rv.level, &rv.width, 0.f, 0, rv.flow.back());
     } else if (what == 3) {
         // town streets, as far as the town is built
         std::vector<float> xs, zs;
@@ -864,7 +592,7 @@ PhysicalWorld::Ribbon PhysicalWorld::build_ribbon(int what) const {
                     xs.push_back(st.x[i]);
                     zs.push_back(st.z[i]);
                 }
-                emit(xs, zs, nullptr, nullptr, st.width, ROUTE_STREET_KIND + st.level, S.population);
+                rb.emit(xs, zs, nullptr, nullptr, st.width, ROUTE_STREET_KIND + st.level, S.population);
             }
         }
     } else {
@@ -872,7 +600,7 @@ PhysicalWorld::Ribbon PhysicalWorld::build_ribbon(int what) const {
             if (r.kind == ROUTE_SEA) continue;
             if (what != (r.kind == ROUTE_RAIL ? 2 : (r.kind == ROUTE_TRACK ? 4 : 1))) continue;
             const float width = r.kind == ROUTE_HIGHWAY ? 12.f : (r.kind == ROUTE_ROAD ? 6.f : (r.kind == ROUTE_RAIL ? 5.f : 3.5f));
-            emit(r.x, r.z, nullptr, nullptr, width, r.kind, r.importance);
+            rb.emit(r.x, r.z, nullptr, nullptr, width, r.kind, r.importance);
         }
     }
     return rb;
@@ -917,7 +645,7 @@ std::vector<float> PhysicalWorld::sample_instance(int archetype) const {
     std::vector<float> buf;
     const float s = archetype_info(archetype).footprint;
     if (archetype < A_BUILDING_FIRST) {
-        push_instance(buf, 0.f, 0.f, 0.f, 0.f, s, s, s, archetype, 0.5f, 1.f, hex(SPECIES_COLOUR[archetype]), temp_code(15.f));
+        push_instance(buf, 0.f, 0.f, 0.f, 0.f, s, s, s, archetype, 0.5f, 1.f, species_colour(archetype), temp_code(15.f));
     } else if (archetype < A_BUILDING_FIRST + B_COUNT) {
         push_instance(buf, 0.f, 0.f, 0.f, 0.f, s, s * 0.8f, s * 0.8f, archetype - A_BUILDING_FIRST, 0.5f, 1.f, hex(0xb5523b), 0.f, hex(0xd9ccb2), temp_code(15.f));
     } else {
