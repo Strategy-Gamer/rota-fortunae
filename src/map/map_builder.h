@@ -27,18 +27,21 @@ class MapBuilder {
 public:
     // Parses the `;`-separated files (header row first):
     // `color;name;kind;terrain;metres_per_pixel_x;metres_per_pixel_y` and `from;to;name`
-    static LocationData parse_location_data(
+    static bool parse_location_data(
         const std::string& locations_text,
-        const std::string& straits_text
+        const std::string& straits_text,
+        LocationData& out,
+        std::string* error = nullptr
     );
 
-    static void build_from_rgb8(
+    static bool build_from_rgb8(
         Geography& geography,
         std::uint32_t width,
         std::uint32_t height,
         const std::uint8_t* rgb_bytes,
         std::size_t rgb_byte_count,
-        const LocationData& data
+        const LocationData& data,
+        std::string* error = nullptr
     );
 
 private:

@@ -4,26 +4,40 @@
 #include "../utility/packed_color.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <sstream>
-#include <stdexcept>
 #include <unordered_map>
 
 namespace rota::map {
 
 namespace {
 
+bool fail(std::string* error, std::string message) {
+    if (error != nullptr) *error = std::move(message);
+    return false;
+}
+
+bool parse_uint32(const std::string& text, int base, std::uint32_t& out) {
+    if (text.empty()) return false;
+    const char* begin = text.data();
+    const char* end = begin + text.size();
+    const auto [ptr, ec] = std::from_chars(begin, end, out, base);
+    return ec == std::errc{} && ptr == end;
+}
+
 // "#rrggbb" -> packed like display_color_rgb
-std::uint32_t parse_color(const std::string& text) {
-    if (text.size() != 7 || text[0] != '#') {
-        throw std::invalid_argument("Bad location color: " + text);
+bool parse_color(const std::string& text, std::uint32_t& out, std::string* error) {
+    std::uint32_t hex = 0;
+    if (text.size() != 7 || text[0] != '#' || !parse_uint32(text.substr(1), 16, hex)) {
+        return fail(error, "Bad location color: " + text);
     }
-    const unsigned long hex = std::stoul(text.substr(1), nullptr, 16);
-    return pack_rgb(
+    out = pack_rgb(
         static_cast<std::uint8_t>(hex >> 16U),
         static_cast<std::uint8_t>(hex >> 8U),
         static_cast<std::uint8_t>(hex)
     );
+    return true;
 }
 
 // Rows after the header, each split on ';'
@@ -49,9 +63,11 @@ std::vector<std::vector<std::string>> parse_rows(const std::string& text) {
 
 }
 
-LocationData MapBuilder::parse_location_data(
+bool MapBuilder::parse_location_data(
     const std::string& locations_text,
-    const std::string& straits_text
+    const std::string& straits_text,
+    LocationData& out,
+    std::string* error
 ) {
     LocationData data;
 
@@ -69,42 +85,52 @@ LocationData MapBuilder::parse_location_data(
 
     for (const auto& row : parse_rows(locations_text)) {
         if (row.size() != 6) {
-            throw std::invalid_argument("Location rows need color;name;kind;terrain;metres_per_pixel_x;metres_per_pixel_y");
+            return fail(error, "Location rows need color;name;kind;terrain;metres_per_pixel_x;metres_per_pixel_y");
         }
-        LocationData::Location location{ parse_color(row[0]), LocationKind::Land, Terrain::None, 0, 0 };
+        LocationData::Location location{ 0, LocationKind::Land, Terrain::None, 0, 0 };
+        if (!parse_color(row[0], location.color, error)) return false;
         if (row[2] == "sea") location.kind = LocationKind::Sea;
         else if (row[2] == "impassable") location.kind = LocationKind::Impassable;
-        else if (row[2] != "land") throw std::invalid_argument("Unknown location kind: " + row[2]);
+        else if (row[2] != "land") return fail(error, "Unknown location kind: " + row[2]);
 
         if (location.kind == LocationKind::Land) {
             for (const auto& [name, terrain] : terrain_names) {
                 if (row[3] == name) location.terrain = terrain;
             }
-            if (location.terrain == Terrain::None) throw std::invalid_argument("Unknown terrain: " + row[3]);
+            if (location.terrain == Terrain::None) return fail(error, "Unknown terrain: " + row[3]);
         }
 
-        location.metres_per_pixel_x = static_cast<std::uint32_t>(std::stoul(row[4]));
-        location.metres_per_pixel_y = static_cast<std::uint32_t>(std::stoul(row[5]));
+        if (!parse_uint32(row[4], 10, location.metres_per_pixel_x)) {
+            return fail(error, "Bad metres_per_pixel_x: " + row[4]);
+        }
+        if (!parse_uint32(row[5], 10, location.metres_per_pixel_y)) {
+            return fail(error, "Bad metres_per_pixel_y: " + row[5]);
+        }
         data.locations.push_back(location);
     }
 
     for (const auto& row : parse_rows(straits_text)) {
         if (row.size() < 2) {
-            throw std::invalid_argument("Strait rows need from;to");
+            return fail(error, "Strait rows need from;to");
         }
-        data.straits.emplace_back(parse_color(row[0]), parse_color(row[1]));
+        std::uint32_t from = 0;
+        std::uint32_t to = 0;
+        if (!parse_color(row[0], from, error) || !parse_color(row[1], to, error)) return false;
+        data.straits.emplace_back(from, to);
     }
 
-    return data;
+    out = std::move(data);
+    return true;
 }
 
-void MapBuilder::build_from_rgb8(
+bool MapBuilder::build_from_rgb8(
     Geography& geography,
     std::uint32_t width,
     std::uint32_t height,
     const std::uint8_t* rgb_bytes,
     std::size_t rgb_byte_count,
-    const LocationData& data
+    const LocationData& data,
+    std::string* error
 ) {
     const std::size_t pixel_count =
         static_cast<std::size_t>(width) * height;
@@ -112,13 +138,11 @@ void MapBuilder::build_from_rgb8(
     const std::size_t expected_byte_count = pixel_count * 3;
 
     if (rgb_bytes == nullptr) {
-        throw std::invalid_argument("RGB byte pointer is null.");
+        return fail(error, "RGB byte pointer is null.");
     }
 
     if (rgb_byte_count != expected_byte_count) {
-        throw std::invalid_argument(
-            "RGB byte count does not match map dimensions."
-        );
+        return fail(error, "RGB byte count does not match map dimensions.");
     }
 
     geography.clear();
@@ -180,12 +204,14 @@ void MapBuilder::build_from_rgb8(
         centroid_sum_y
     );
 
-    const auto location_of = [&](std::uint32_t color) {
+    const auto location_of = [&](std::uint32_t color, LocationID& out_id) {
         const auto found = color_to_location.find(color);
         if (found == color_to_location.end()) {
-            throw std::invalid_argument("Location data names a color that isn't on the map.");
+            geography.clear(); // so callers never observe a half-built map
+            return fail(error, "Location data names a color that isn't on the map.");
         }
-        return found->second;
+        out_id = found->second;
+        return true;
     };
 
     const std::uint32_t count = geography.location_count();
@@ -194,7 +220,8 @@ void MapBuilder::build_from_rgb8(
     geography.metres_per_pixel_x.assign(count, 1000);
     geography.metres_per_pixel_y.assign(count, 1000);
     for (const LocationData::Location& location : data.locations) {
-        const LocationID id = location_of(location.color);
+        LocationID id = 0;
+        if (!location_of(location.color, id)) return false;
         geography.kind[id] = location.kind;
         geography.terrain[id] = location.terrain;
         geography.metres_per_pixel_x[id] = location.metres_per_pixel_x;
@@ -203,9 +230,13 @@ void MapBuilder::build_from_rgb8(
 
     std::vector<std::pair<LocationID, LocationID>> straits;
     for (const auto& [from, to] : data.straits) {
-        straits.emplace_back(location_of(from), location_of(to));
+        LocationID from_id = 0;
+        LocationID to_id = 0;
+        if (!location_of(from, from_id) || !location_of(to, to_id)) return false;
+        straits.emplace_back(from_id, to_id);
     }
     build_adjacency(geography, straits);
+    return true;
 }
 
 void MapBuilder::finalize_centroids(

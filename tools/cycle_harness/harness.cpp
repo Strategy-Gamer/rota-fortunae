@@ -109,9 +109,14 @@ int main(int argc, char** argv) {
 
     static rota::core::World w; // too big for the stack
     const std::string rgb = slurp(argv[1]);
-    w.load_map(std::stoul(argv[2]), std::stoul(argv[3]),
-        reinterpret_cast<const std::uint8_t*>(rgb.data()), rgb.size(),
-        rota::map::MapBuilder::parse_location_data(slurp(argv[4]), slurp(argv[5])));
+    rota::map::LocationData loc_data;
+    std::string error;
+    if (!rota::map::MapBuilder::parse_location_data(slurp(argv[4]), slurp(argv[5]), loc_data, &error) ||
+        !w.load_map(std::stoul(argv[2]), std::stoul(argv[3]),
+            reinterpret_cast<const std::uint8_t*>(rgb.data()), rgb.size(), loc_data, &error)) {
+        std::fprintf(stderr, "map load failed: %s\n", error.c_str());
+        return 2;
+    }
     rota::scenario::generate_random_scenario(w, std::stoull(argv[6]), std::stoul(argv[7]));
     if (controls.set_start) {
         auto& eco = w.location_economy;

@@ -360,20 +360,22 @@ void SimWorld::build_from_image(const Ref<Image>& image, const String& location_
 
     const PackedByteArray godot_bytes = image->get_data();
 
-    try {
-        world.load_map(
+    rota::map::LocationData parsed;
+    std::string error;
+    if (!rota::map::MapBuilder::parse_location_data(
+            location_data.utf8().get_data(),
+            strait_data.utf8().get_data(),
+            parsed,
+            &error
+        ) || !world.load_map(
             static_cast<std::uint32_t>(image->get_width()),
             static_cast<std::uint32_t>(image->get_height()),
             godot_bytes.ptr(),
             static_cast<std::size_t>(godot_bytes.size()),
-            rota::map::MapBuilder::parse_location_data(
-                location_data.utf8().get_data(),
-                strait_data.utf8().get_data()
-            )
-        );
-    } catch (const std::exception& exception) {
-        world.geography.clear(); // so is_loaded() doesn't report a half-built map
-        UtilityFunctions::push_error(exception.what());
+            parsed,
+            &error
+        )) {
+        UtilityFunctions::push_error(error.c_str());
     }
 }
 

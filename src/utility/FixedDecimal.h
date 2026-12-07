@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <limits>
-#include <stdexcept>
 #include <type_traits>
 
 // Fixed-point decimal classes for deterministic arithmetic in Rota Fortunae.
@@ -22,11 +21,8 @@ class Fixed64; // forward declaration for conversion operators
 
 namespace detail {
 
-// Round half away from zero (ties round away from zero). Deterministic, no float.
+// Round half away from zero (ties round away from zero). Deterministic, no float (den != 0).
 inline int64_t round_div(int64_t num, int64_t den) {
-    if (den == 0) {
-        throw std::runtime_error("Fixed point division by zero");
-    }
     int64_t abs_num = (num < 0 ? -num : num);
     int64_t abs_den = (den < 0 ? -den : den);
     int64_t res = (abs_num + (abs_den / 2)) / abs_den;

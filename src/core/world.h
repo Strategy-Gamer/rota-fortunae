@@ -12,6 +12,7 @@
 #include "../time/synch_clock.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // Master World Store
@@ -43,12 +44,13 @@ namespace rota::core {
         rota::time::SynchClock synch_clock; 
         
         // Builds the geography and sizes every per-location store to it
-        void load_map(
+        bool load_map(
             std::uint32_t width,
             std::uint32_t height,
             const std::uint8_t* rgb_bytes,
             std::size_t rgb_byte_count,
-            const rota::map::LocationData& data
+            const rota::map::LocationData& data,
+            std::string* error = nullptr
         );
         void clear();
     };

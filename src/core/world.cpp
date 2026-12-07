@@ -5,19 +5,23 @@
 
 namespace rota::core {
 
-void World::load_map(
+bool World::load_map(
     std::uint32_t width,
     std::uint32_t height,
     const std::uint8_t* rgb_bytes,
     std::size_t rgb_byte_count,
-    const rota::map::LocationData& data
+    const rota::map::LocationData& data,
+    std::string* error
 ) {
-    rota::map::MapBuilder::build_from_rgb8(geography, width, height, rgb_bytes, rgb_byte_count, data);
+    if (!rota::map::MapBuilder::build_from_rgb8(geography, width, height, rgb_bytes, rgb_byte_count, data, error)) {
+        return false;
+    }
     const std::uint32_t location_count = geography.location_count();
     location_politics.initialize(location_count);
     location_economy.initialize(location_count);
     location_secular_cycle.initialize(location_count);
     factions.initialize_locations(location_count);
+    return true;
 }
 
 void World::clear() {
