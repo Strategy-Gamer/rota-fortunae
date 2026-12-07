@@ -1,4 +1,5 @@
 #include "physical_world_api.h"
+#include "planet_world_api.h"
 
 #include <gdextension_interface.h>
 #include <godot_cpp/core/class_db.hpp>
@@ -10,6 +11,7 @@ using namespace godot;
 static void initialize_physical_types(ModuleInitializationLevel level) {
     if (level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
     GDREGISTER_CLASS(PhysicalWorld);
+    GDREGISTER_CLASS(PlanetWorld);
 }
 
 static void uninitialize_physical_types(ModuleInitializationLevel) {}

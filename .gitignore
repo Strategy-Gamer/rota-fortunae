@@ -68,6 +68,8 @@ bin/*/*rota_physical*
 # Region heightmaps are fetched by tools/world_import/fetch_region.py (see docs/WORLD_RENDERER.md)
 project/World/Regions/*/height.png
 project/World/Regions/*/.tile_cache/
+project/World/Planet/height.png
+project/World/Planet/.tile_cache/
 
 # Cycle harness build and runs
 tools/cycle_harness/build/

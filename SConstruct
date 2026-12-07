@@ -72,7 +72,10 @@ copy = env.Install("{}/bin/{}/".format(projectdir, env["platform"]), library)
 
 # The physical-world renderer's backend is a library of its own, independent of the simulation.
 physical_env = env.Clone()
-physical_sources = Glob("src/physical/*.cpp") + Glob("src/physical/godot/*.cpp")
+physical_sources = Glob("src/physical/*.cpp") + Glob("src/physical/planet/*.cpp") + Glob("src/physical/godot/*.cpp")
+# the planet reads the sim's map with the sim's own loader, built again under names of its own
+for src in ["src/map/geography.cpp", "src/map/map_builder.cpp", "src/utility/FixedMath.cpp"]:
+    physical_sources.append(physical_env.SharedObject(target=src.replace(".cpp", "_physical"), source=src))
 physical_filename = "{}rota_physical{}{}".format(env.subst('$SHLIBPREFIX'), suffix, env.subst('$SHLIBSUFFIX'))
 physical_library = physical_env.SharedLibrary(
     "bin/{}/{}".format(env['platform'], physical_filename),

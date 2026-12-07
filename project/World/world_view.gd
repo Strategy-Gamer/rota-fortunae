@@ -18,10 +18,11 @@ const GRID_N := 384            # terrain grid quads per side
 # what -> [tile metres, highest symbol level drawn]. ribbon.gdshader hides them above these levels.
 const TILED_RIBBONS := {3: [4096.0, 1], 4: [8192.0, 3]}  # town streets, tracks
 
-var world := PhysicalWorld.new()
+var world = _make_world()       # the backend: a PhysicalWorld here, a PlanetWorld in PlanetView
 var meta: Dictionary = {}
 
 # view
+var max_mpp := MAX_MPP
 var pixel_scale := 1
 var yaw := 0.0
 var pitch := 52.0
@@ -171,31 +172,37 @@ func _build_pipeline() -> void:
 	_outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_camera.add_child(_outline)
 
+func _make_world() -> Object:
+	return PhysicalWorld.new()
+
+func _shader(name: String) -> Shader:
+	return load("res://World/Shaders/%s.gdshader" % name)
+
 func _build_materials() -> void:
 	_terrain_mat = ShaderMaterial.new()
-	_terrain_mat.shader = load("res://World/Shaders/terrain.gdshader")
+	_terrain_mat.shader = _shader("terrain")
 	_terrain.material_override = _terrain_mat
 	_materials.append(_terrain_mat)
 	for i in 3:
 		var m := ShaderMaterial.new()
-		m.shader = load("res://World/Shaders/ribbon.gdshader")
+		m.shader = _shader("ribbon")
 		m.set_shader_parameter("what", i)
 		_ribbons[i].material_override = m
 		_ribbon_mats.append(m)
 		_materials.append(m)
 	var foliage := ShaderMaterial.new()
-	foliage.shader = load("res://World/Shaders/foliage.gdshader")
+	foliage.shader = _shader("foliage")
 	var building := ShaderMaterial.new()
-	building.shader = load("res://World/Shaders/object.gdshader")
+	building.shader = _shader("object")
 	var prop := ShaderMaterial.new()
 	prop.shader = building.shader
 	prop.set_shader_parameter("windows", false)
 	var smoke := ShaderMaterial.new()
-	smoke.shader = load("res://World/Shaders/smoke.gdshader")
+	smoke.shader = _shader("smoke")
 	_family_mats = {0: foliage, 1: building, 2: smoke, 3: prop}
 	_materials.append_array([foliage, building, prop, smoke])
 	_outline_mat = ShaderMaterial.new()
-	_outline_mat.shader = load("res://World/Shaders/outline.gdshader")
+	_outline_mat.shader = _shader("outline")
 	_outline.material_override = _outline_mat
 
 ## Builds one mesh per archetype from the backend's procedural assets.
@@ -203,13 +210,20 @@ func build_archetypes(seed := 1, detail := 0.0) -> void:
 	_archetype_meshes.clear()
 	_archetype_far.clear()
 	var shadows: Array = []
+	var footprints: Array = []
+	var swappable: Array = []
 	for a in world.archetype_count():
 		var info: Dictionary = world.archetype_info(a)
-		_archetype_meshes.append(_archetype_mesh(a, seed, detail, info.family))
-		_archetype_far.append(_archetype_mesh(a, seed, -1.0, info.family))
+		var near := _archetype_mesh(a, seed, detail, info.family)
+		var far := _archetype_mesh(a, seed, -1.0, info.family)
+		_archetype_meshes.append(near)
+		_archetype_far.append(far)
 		shadows.append(info.casts_shadow)
+		footprints.append(info.footprint)
+		swappable.append(info.family == 0 and near.get_surface_count() > 0
+			and far.surface_get_array_len(0) < near.surface_get_array_len(0))
 	chunks.setup(world, _viewport.find_world_3d().scenario, _archetype_meshes.map(func(m): return m.get_rid()),
-		_archetype_far.map(func(m): return m.get_rid()), shadows)
+		_archetype_far.map(func(m): return m.get_rid()), shadows, footprints, swappable)
 
 func _archetype_mesh(a: int, seed: int, detail: float, family: int) -> ArrayMesh:
 	var arrays: Array = world.archetype_arrays(a, seed, detail)
@@ -490,7 +504,7 @@ func _process(delta: float) -> void:
 				RenderingServer.instance_set_visible(t[1], on)
 
 	if show_objects:
-		chunks.set_view(_level, _view_rect)
+		chunks.set_view(_level, _view_rect, mpp)
 		chunks.update(delta)
 	elif chunks.chunk_count() > 0:
 		chunks.clear()
@@ -631,7 +645,7 @@ func pan_screen(d: Vector2) -> void:
 
 func zoom_at(factor: float, screen_pos: Vector2) -> void:
 	var before := screen_to_ground(screen_pos)
-	mpp = clampf(mpp * factor, MIN_MPP, MAX_MPP)
+	mpp = clampf(mpp * factor, MIN_MPP, max_mpp)
 	_update_camera()
 	var after := screen_to_ground(screen_pos)
 	if before != Vector3.INF and after != Vector3.INF:
@@ -651,7 +665,8 @@ func _gui_input(event: InputEvent) -> void:
 			grab_focus()
 			var p := screen_to_ground(mb.position)
 			if p != Vector3.INF and not generating:
-				inspected.emit(p, world.inspect(p.x, p.z))
+				var w := to_world(p)
+				inspected.emit(w, world.inspect(w.x, w.z))
 		accept_event()
 	elif event is InputEventMouseMotion and _drag:
 		pan_screen(-(event as InputEventMouseMotion).relative / pixel_scale)
@@ -662,6 +677,10 @@ func _gui_input(event: InputEvent) -> void:
 			KEY_E: yaw = fposmod(yaw - 45.0, 360.0)
 			KEY_R: pitch = clampf(pitch + 5.0, 25.0, 89.0)
 			KEY_F: pitch = clampf(pitch - 5.0, 25.0, 89.0)
+
+## A render-space point as a world position.
+func to_world(p: Vector3) -> Vector3:
+	return p
 
 ## The ground point under a screen position, by marching the view ray over the heights.
 func screen_to_ground(screen_pos: Vector2) -> Vector3:

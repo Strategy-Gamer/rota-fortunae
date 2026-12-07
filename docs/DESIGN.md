@@ -94,10 +94,12 @@ that color.
 ### 3.1 The physical-world renderer (prototype)
 
 A landscape view of the map (terrain, forests, fields, towns, roads) is being prototyped as a
-separate library, `rota_physical`, with its own API class, `PhysicalWorld`. It reads a per-location
-snapshot of sim state and never writes back. It uses floats, because nothing in it is
-authoritative, and it runs standalone on mock data today. Decisions, running it, and the proposed
-path into the game are in [`WORLD_RENDERER.md`](WORLD_RENDERER.md).
+separate library, `rota_physical`, with its own API classes. `PlanetWorld` draws the sim's whole
+map, on the sim's own location IDs, as one world streamed around the camera from the globe down to
+single buildings; `PhysicalWorld` draws one georeferenced region generated whole. It reads a
+per-location snapshot of sim state and never writes back. It uses floats, because nothing in it is
+authoritative, and it runs standalone on mock data today. Decisions, measurements, running it, and
+the proposed path into the game are in [`WORLD_RENDERER.md`](WORLD_RENDERER.md).
 
 ---
 

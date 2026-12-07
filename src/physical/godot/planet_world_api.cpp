@@ -1,0 +1,394 @@
+#include "planet_world_api.h"
+
+#include "convert.h"
+
+#include <godot_cpp/core/error_macros.hpp>
+
+#include <cstring>
+
+namespace godot {
+
+namespace pl = rota::physical::planet;
+
+namespace {
+
+// Studio sliders: what each changes, and where it lives in Params.
+struct ParamDef {
+    const char* key;
+    const char* studio;
+    const char* label;
+    float min, max, step;
+    float& (*ref)(pl::Params&);
+};
+
+#define RF_PARAM(key, studio, label, mn, mx, st, field) { key, studio, label, mn, mx, st, [](pl::Params& p) -> float& { return p.field; } }
+const ParamDef PARAMS[] = {
+    RF_PARAM("detail", "Terrain", "Relief finer than the map", 0.f, 2.f, 0.05f, detail),
+    RF_PARAM("ridge_sharpness", "Terrain", "Ridges", 0.f, 1.f, 0.05f, ridge_sharpness),
+    RF_PARAM("coast_wander", "Terrain", "Coasts stray from the map (px)", 0.f, 0.6f, 0.02f, coast_wander),
+    RF_PARAM("valley_width", "Terrain", "Valley width (m)", 200.f, 3000.f, 10.f, valley_width),
+    RF_PARAM("carve_depth", "Terrain", "River channel depth (m)", 0.f, 30.f, 0.5f, carve_depth),
+    RF_PARAM("forest_cover", "Vegetation", "Natural forest", 0.f, 2.f, 0.05f, forest_cover),
+    RF_PARAM("tree_spacing", "Vegetation", "Tree spacing (m)", 4.f, 20.f, 0.5f, scatter.tree_spacing),
+    RF_PARAM("tree_size", "Vegetation", "Tree size", 0.4f, 2.5f, 0.05f, scatter.tree_size),
+    RF_PARAM("lone_trees", "Vegetation", "Lone trees in open country", 0.f, 0.25f, 0.005f, scatter.lone_trees),
+    RF_PARAM("shrubs", "Vegetation", "Undergrowth and scrub", 0.f, 1.f, 0.05f, scatter.shrubs),
+    RF_PARAM("rocks", "Terrain", "Boulders on rocky ground", 0.f, 1.f, 0.05f, scatter.rocks),
+    RF_PARAM("village_spacing", "Settlement", "Village sites every (m)", 1200.f, 6000.f, 50.f, human.village_spacing),
+    RF_PARAM("people_per_village", "Settlement", "People per village", 80.f, 2000.f, 10.f, human.people_per_village),
+    RF_PARAM("house_spacing", "Settlement", "House spacing (m)", 8.f, 30.f, 0.5f, human.house_spacing),
+    RF_PARAM("people_per_house", "Settlement", "People per house", 2.f, 20.f, 0.5f, human.people_per_house),
+    RF_PARAM("street_wander", "Settlement", "Winding streets", 0.f, 1.f, 0.05f, human.street_wander),
+    RF_PARAM("building_scale", "Settlement", "Building size", 0.5f, 2.f, 0.05f, scatter.building_scale),
+    RF_PARAM("garden_trees", "Settlement", "Trees among the houses", 0.f, 1.f, 0.05f, human.garden_trees),
+    RF_PARAM("smoke", "Settlement", "Chimney smoke", 0.f, 2.f, 0.05f, scatter.smoke),
+    RF_PARAM("hectares_per_person", "Agriculture", "Farmland per person (ha)", 0.1f, 2.f, 0.05f, human.hectares_per_person),
+    RF_PARAM("pasture_per_person", "Agriculture", "Grazing per person (ha)", 0.f, 2.f, 0.05f, human.pasture_per_person),
+    RF_PARAM("field_size", "Agriculture", "Field size", 0.3f, 3.f, 0.05f, human.field_size),
+    RF_PARAM("hedgerows", "Agriculture", "Trees along field edges", 0.f, 1.f, 0.05f, human.hedgerows),
+    RF_PARAM("orchard_spacing", "Agriculture", "Orchard rows (m)", 4.f, 14.f, 0.5f, scatter.orchard_spacing),
+    RF_PARAM("sheep", "Agriculture", "Flocks on pasture", 0.f, 2.f, 0.05f, scatter.sheep),
+    RF_PARAM("rail_era", "Infrastructure", "Railways from era", 1.f, 5.f, 0.1f, rail_era),
+    RF_PARAM("rail_min_population", "Infrastructure", "Railway towns from (people)", 500.f, 50000.f, 100.f, rail_min_population),
+};
+#undef RF_PARAM
+
+const ParamDef* find_param(const String& key) {
+    const CharString k = key.utf8();
+    for (const ParamDef& d : PARAMS)
+        if (std::strcmp(d.key, k.get_data()) == 0) return &d;
+    return nullptr;
+}
+
+PackedByteArray bytes_of(const void* data, std::size_t n) {
+    PackedByteArray b;
+    b.resize(static_cast<int64_t>(n));
+    if (n) std::memcpy(b.ptrw(), data, n);
+    return b;
+}
+
+String to_godot(const std::string& s) { return String::utf8(s.c_str()); }
+
+} // namespace
+
+PlanetWorld::PlanetWorld() : planet_(std::make_unique<pl::Planet>()) {}
+
+String PlanetWorld::load(const PackedByteArray& map_rgb, int width, int height, const String& locations_text, const String& straits_text,
+    const PackedByteArray& height_rgb, float height_offset, float height_scale, const String& planet_csv) {
+    const int64_t want = static_cast<int64_t>(width) * height * 3;
+    if (width <= 0 || height <= 0 || map_rgb.size() != want) return "the location map is not width x height RGB8";
+    if (height_rgb.size() != want) return "the height map is not the location map's size";
+    std::string error;
+    const CharString lt = locations_text.utf8(), st = straits_text.utf8(), pc = planet_csv.utf8();
+    if (!planet_->load(map_rgb.ptr(), width, height, lt.get_data(), st.get_data(), height_rgb.ptr(), width, height, height_offset, height_scale, pc.get_data(), &error))
+        return to_godot(error);
+    return "";
+}
+
+Dictionary PlanetWorld::load_timings() const {
+    const auto& t = planet_->load_timings();
+    Dictionary d;
+    d["geography"] = t.geography;
+    d["height"] = t.height;
+    d["coast"] = t.coast;
+    d["climate"] = t.climate;
+    d["drainage"] = t.drainage;
+    d["places"] = t.places;
+    d["total"] = t.total;
+    return d;
+}
+
+double PlanetWorld::width_m() const { return planet_->width_m(); }
+double PlanetWorld::depth_m() const { return planet_->depth_m(); }
+Vector2i PlanetWorld::map_size() const { return Vector2i(planet_->map_width(), planet_->map_height()); }
+double PlanetWorld::pixel_m() const { return pl::PIXEL_M; }
+int PlanetWorld::page_levels() const { return pl::PAGE_LEVELS; }
+int PlanetWorld::page_texels() const { return pl::PAGE_DATA; }
+int PlanetWorld::page_side() const { return pl::PAGE_SIDE; }
+double PlanetWorld::page_size(int level) const { return pl::page_size(level); }
+int PlanetWorld::pages_x(int level) const { return planet_->pages_x(level); }
+int PlanetWorld::pages_z(int level) const { return planet_->pages_z(level); }
+double PlanetWorld::height_at(double x, double z) const { return planet_->height_at(x, z); }
+double PlanetWorld::water_at(double x, double z) const { return planet_->water_at(x, z); }
+
+Vector2 PlanetWorld::drawn_ground(double x, double z, int level) {
+    ERR_FAIL_COND_V(!planet_->loaded(), Vector2());
+    const auto [h, wl] = planet_->drawn_ground(x, z, level);
+    return Vector2(h, wl);
+}
+
+PackedFloat64Array PlanetWorld::ray_ground(double ox, double oy, double oz, const Vector3& dir, float exag, int level, double step, float top) {
+    PackedFloat64Array out;
+    ERR_FAIL_COND_V(!planet_->loaded(), out);
+    ERR_FAIL_COND_V(step <= 0.0, out);
+    std::array<double, 3> hit{};
+    if (planet_->ray_ground({ ox, oy, oz }, { dir.x, dir.y, dir.z }, exag, level, step, top, hit))
+        for (const double v : hit) out.push_back(v);
+    return out;
+}
+
+float PlanetWorld::height_bound(double x0, double z0, double x1, double z1) const {
+    ERR_FAIL_COND_V(!planet_->loaded(), 0.f);
+    return planet_->height_bound(x0, z0, x1, z1);
+}
+
+void PlanetWorld::invalidate(double x0, double z0, double x1, double z1) { planet_->invalidate({ { x0, z0, x1, z1 } }, true); }
+double PlanetWorld::page_reach(int level) const { return planet_->page_reach(std::clamp(level, 0, pl::PAGE_LEVELS - 1)); }
+double PlanetWorld::chunk_reach(int level) const { return planet_->chunk_reach(std::clamp(level, 0, pl::MAX_SYMBOL_LEVEL)); }
+double PlanetWorld::ribbon_reach() const { return planet_->ribbon_reach(); }
+
+Array PlanetWorld::page_images(int level, int px, int pz) {
+    ERR_FAIL_COND_V(!planet_->loaded(), Array());
+    ERR_FAIL_INDEX_V(level, pl::PAGE_LEVELS, Array());
+    ERR_FAIL_INDEX_V(pz, planet_->pages_z(level), Array());
+    const auto page = planet_->page(level, px, pz);
+    Array out;
+    out.push_back(Image::create_from_data(pl::PAGE_SIDE, pl::PAGE_SIDE, false, Image::FORMAT_RGF, bytes_of(page->hw.data(), page->hw.size() * sizeof(float))));
+    for (const auto* v : { &page->a, &page->b, &page->c }) out.push_back(Image::create_from_data(pl::PAGE_SIDE, pl::PAGE_SIDE, false, Image::FORMAT_RGBA8, bytes_of(v->data(), v->size())));
+    return out;
+}
+
+int PlanetWorld::max_level() const { return pl::MAX_SYMBOL_LEVEL; }
+double PlanetWorld::chunk_size(int level) const { return pl::chunk_size(level); }
+
+Dictionary PlanetWorld::build_chunk(int level, int cx, int cz) {
+    ERR_FAIL_COND_V(!planet_->loaded(), Dictionary());
+    int count = 0;
+    const auto buffers = planet_->build_chunk(level, cx, cz, &count);
+    return buffers_to_dict(buffers, count);
+}
+
+int PlanetWorld::ribbon_bands() const { return pl::RIBBON_BANDS; }
+double PlanetWorld::ribbon_tile_size(int band) const { return pl::ribbon_tile_size(band); }
+
+Array PlanetWorld::ribbon_tile(int what, int band, int tx, int tz) {
+    ERR_FAIL_COND_V(!planet_->loaded(), Array());
+    ERR_FAIL_INDEX_V(what, 5, Array());
+    ERR_FAIL_INDEX_V(band, pl::RIBBON_BANDS, Array());
+    return ribbon_to_arrays(planet_->ribbon_tile(what, band, tx, tz));
+}
+
+Array PlanetWorld::labels(double x0, double z0, double x1, double z1, float min_population, int max_count) const {
+    Array out;
+    for (const pl::Label& l : planet_->labels(x0, z0, x1, z1, min_population, max_count)) {
+        Dictionary d;
+        d["name"] = to_godot(l.name);
+        d["x"] = l.x;
+        d["z"] = l.z;
+        d["population"] = l.population;
+        d["location"] = static_cast<int>(l.location);
+        out.push_back(d);
+    }
+    return out;
+}
+
+int PlanetWorld::archetype_count() const { return rota::physical::A_COUNT; }
+Dictionary PlanetWorld::archetype_info(int archetype) const { return archetype_info_dict(archetype); }
+Array PlanetWorld::archetype_arrays(int archetype, int seed, float detail) const { return archetype_mesh_arrays(archetype, seed, detail); }
+
+int PlanetWorld::location_count() const { return static_cast<int>(planet_->location_count()); }
+int PlanetWorld::location_at(double x, double z) const { return planet_->loaded() ? static_cast<int>(planet_->location_at(x, z)) : -1; }
+
+int PlanetWorld::find_location(const String& name) const {
+    const std::uint32_t l = planet_->find_location(name.utf8().get_data());
+    return l < planet_->location_count() ? static_cast<int>(l) : -1;
+}
+
+Dictionary PlanetWorld::location_info(int location) const {
+    ERR_FAIL_INDEX_V(location, location_count(), Dictionary());
+    static const char* KOPPEN[pl::K_COUNT] = { "ocean", "tropical wet", "savanna", "desert", "steppe", "mediterranean", "humid subtropical", "oceanic", "continental",
+        "subarctic", "polar" };
+    static const char* CLIMATE[6] = { "", "tropical", "arid", "temperate", "continental", "polar" };
+    static const char* VEG[6] = { "", "barren", "sparse", "lush", "forested", "jungle" };
+    static const char* TOPO[6] = { "", "dunes", "flatland", "hills", "mountains", "wetlands" };
+    const pl::LocationGeo& g = planet_->location(static_cast<std::uint32_t>(location));
+    Dictionary d;
+    d["name"] = to_godot(g.name);
+    d["land"] = planet_->geography().is_land(static_cast<std::uint32_t>(location));
+    d["lat"] = g.lat;
+    d["lon"] = g.lon;
+    d["koppen"] = KOPPEN[g.koppen];
+    d["climate"] = CLIMATE[g.climate];
+    d["vegetation"] = VEG[g.vegetation];
+    d["topography"] = TOPO[g.topography];
+    d["coastal"] = g.coastal;
+    d["land_km2"] = g.land_km2;
+    d["has_seat"] = g.has_seat;
+    d["seat_x"] = g.seat_x;
+    d["seat_z"] = g.seat_z;
+    d["port"] = g.port;
+    PackedFloat64Array b;
+    for (const double v : g.bounds) b.push_back(v);
+    d["bounds"] = b;
+    return d;
+}
+
+Dictionary PlanetWorld::location_state(int location) const {
+    ERR_FAIL_INDEX_V(location, location_count(), Dictionary());
+    const auto s = planet_->state(static_cast<std::uint32_t>(location));
+    Dictionary d;
+    d["population"] = s.population;
+    d["agriculture"] = s.agriculture;
+    d["forestry"] = s.forestry;
+    d["infrastructure"] = s.infrastructure;
+    d["industry"] = s.industry;
+    d["wealth"] = s.wealth;
+    return d;
+}
+
+Dictionary PlanetWorld::set_location_state(int location, const Dictionary& values) {
+    ERR_FAIL_INDEX_V(location, location_count(), Dictionary());
+    auto s = planet_->state(static_cast<std::uint32_t>(location));
+    s.population = values.get("population", s.population);
+    s.agriculture = values.get("agriculture", s.agriculture);
+    s.forestry = values.get("forestry", s.forestry);
+    s.infrastructure = values.get("infrastructure", s.infrastructure);
+    s.industry = values.get("industry", s.industry);
+    s.wealth = values.get("wealth", s.wealth);
+    const pl::Planet::StateReach reach = planet_->set_state(static_cast<std::uint32_t>(location), s);
+    auto flat = [](const std::vector<std::array<double, 4>>& rects) {
+        PackedFloat64Array out;
+        for (const auto& r : rects)
+            for (const double v : r) out.push_back(v);
+        return out;
+    };
+    Dictionary d;
+    d["land"] = flat(reach.land);
+    d["roads"] = flat(reach.roads);
+    return d;
+}
+
+float PlanetWorld::get_era() const { return planet_->era(); }
+void PlanetWorld::set_era(float era) { planet_->set_era(era); }
+
+Array PlanetWorld::get_params() const {
+    pl::Params p = planet_->params();
+    const pl::Params defaults;
+    Array out;
+    for (const ParamDef& d : PARAMS) {
+        Dictionary e;
+        e["key"] = d.key;
+        e["studio"] = d.studio;
+        e["label"] = d.label;
+        e["min"] = d.min;
+        e["max"] = d.max;
+        e["step"] = d.step;
+        e["value"] = d.ref(p);
+        pl::Params dc = defaults;
+        e["default"] = d.ref(dc);
+        out.push_back(e);
+    }
+    return out;
+}
+
+bool PlanetWorld::set_param(const String& key, float value) {
+    const ParamDef* d = find_param(key);
+    if (!d) return false;
+    pl::Params p = planet_->params();
+    d->ref(p) = std::clamp(value, d->min, d->max);
+    planet_->set_params(p);
+    return true;
+}
+
+float PlanetWorld::get_param(const String& key) const {
+    const ParamDef* d = find_param(key);
+    ERR_FAIL_NULL_V(d, 0.f);
+    pl::Params p = planet_->params();
+    return d->ref(p);
+}
+
+Array PlanetWorld::inspect(double x, double z) {
+    Array out;
+    if (!planet_->loaded()) return out;
+    for (const auto& [k, v] : planet_->inspect(x, z)) {
+        Array row;
+        row.push_back(to_godot(k));
+        row.push_back(to_godot(v));
+        out.push_back(row);
+    }
+    return out;
+}
+
+Dictionary PlanetWorld::stats() {
+    auto& s = planet_->stats();
+    Dictionary d;
+    d["pages_generated"] = static_cast<int64_t>(s.pages_generated.load());
+    d["page_hits"] = static_cast<int64_t>(s.page_hits.load());
+    d["page_waits"] = static_cast<int64_t>(s.page_waits.load());
+    d["page_ms"] = s.page_ms_x1000.load() / 1000.0;
+    d["chunks_built"] = static_cast<int64_t>(s.chunks_built.load());
+    d["chunk_ms"] = s.chunk_ms_x1000.load() / 1000.0;
+    d["ribbons_built"] = static_cast<int64_t>(s.ribbons_built.load());
+    d["ribbon_ms"] = s.ribbon_ms_x1000.load() / 1000.0;
+    d["towns_laid_out"] = static_cast<int64_t>(s.layouts_grown.load());
+    d["town_hits"] = static_cast<int64_t>(s.layout_hits.load());
+    d["town_ms"] = s.layout_ms_x1000.load() / 1000.0;
+    d["routes_refined"] = static_cast<int64_t>(s.routes_refined.load());
+    d["route_hits"] = static_cast<int64_t>(s.route_hits.load());
+    d["route_ms"] = s.route_ms_x1000.load() / 1000.0;
+    d["river_curves"] = static_cast<int64_t>(s.river_polylines.load());
+    d["page_cache"] = static_cast<int64_t>(planet_->page_cache_count());
+    d["page_cache_capacity"] = static_cast<int64_t>(planet_->page_cache_capacity);
+    d["page_cache_mb"] = planet_->page_cache_bytes() / 1048576.0;
+    d["ground_cache"] = static_cast<int64_t>(planet_->ground_cache_count());
+    d["ground_hits"] = static_cast<int64_t>(s.ground_hits.load());
+    d["ground_cache_mb"] = planet_->ground_cache_bytes() / 1048576.0;
+    d["town_cache"] = static_cast<int64_t>(planet_->layout_cache_count());
+    d["route_cache"] = static_cast<int64_t>(planet_->route_cache_count());
+    d["river_cache"] = static_cast<int64_t>(planet_->river_cache_count());
+    d["macro_mb"] = planet_->macro_bytes() / 1048576.0;
+    d["river_nodes"] = static_cast<int64_t>(planet_->river_node_count());
+    d["trunk_edges"] = static_cast<int64_t>(planet_->trunk_edge_count());
+    return d;
+}
+
+void PlanetWorld::_bind_methods() {
+    ClassDB::bind_method(D_METHOD("load", "map_rgb", "width", "height", "locations_text", "straits_text", "height_rgb", "height_offset", "height_scale", "planet_csv"),
+        &PlanetWorld::load);
+    ClassDB::bind_method(D_METHOD("load_timings"), &PlanetWorld::load_timings);
+    ClassDB::bind_method(D_METHOD("width_m"), &PlanetWorld::width_m);
+    ClassDB::bind_method(D_METHOD("depth_m"), &PlanetWorld::depth_m);
+    ClassDB::bind_method(D_METHOD("map_size"), &PlanetWorld::map_size);
+    ClassDB::bind_method(D_METHOD("pixel_m"), &PlanetWorld::pixel_m);
+    ClassDB::bind_method(D_METHOD("page_levels"), &PlanetWorld::page_levels);
+    ClassDB::bind_method(D_METHOD("page_texels"), &PlanetWorld::page_texels);
+    ClassDB::bind_method(D_METHOD("page_side"), &PlanetWorld::page_side);
+    ClassDB::bind_method(D_METHOD("page_size", "level"), &PlanetWorld::page_size);
+    ClassDB::bind_method(D_METHOD("pages_x", "level"), &PlanetWorld::pages_x);
+    ClassDB::bind_method(D_METHOD("pages_z", "level"), &PlanetWorld::pages_z);
+    ClassDB::bind_method(D_METHOD("height_at", "x", "z"), &PlanetWorld::height_at);
+    ClassDB::bind_method(D_METHOD("water_at", "x", "z"), &PlanetWorld::water_at);
+    ClassDB::bind_method(D_METHOD("drawn_ground", "x", "z", "level"), &PlanetWorld::drawn_ground);
+    ClassDB::bind_method(D_METHOD("ray_ground", "ox", "oy", "oz", "dir", "exag", "level", "step", "top"), &PlanetWorld::ray_ground);
+    ClassDB::bind_method(D_METHOD("height_bound", "x0", "z0", "x1", "z1"), &PlanetWorld::height_bound);
+    ClassDB::bind_method(D_METHOD("invalidate", "x0", "z0", "x1", "z1"), &PlanetWorld::invalidate);
+    ClassDB::bind_method(D_METHOD("page_reach", "level"), &PlanetWorld::page_reach);
+    ClassDB::bind_method(D_METHOD("chunk_reach", "level"), &PlanetWorld::chunk_reach);
+    ClassDB::bind_method(D_METHOD("ribbon_reach"), &PlanetWorld::ribbon_reach);
+    ClassDB::bind_method(D_METHOD("page_images", "level", "px", "pz"), &PlanetWorld::page_images);
+    ClassDB::bind_method(D_METHOD("max_level"), &PlanetWorld::max_level);
+    ClassDB::bind_method(D_METHOD("chunk_size", "level"), &PlanetWorld::chunk_size);
+    ClassDB::bind_method(D_METHOD("build_chunk", "level", "cx", "cz"), &PlanetWorld::build_chunk);
+    ClassDB::bind_method(D_METHOD("ribbon_bands"), &PlanetWorld::ribbon_bands);
+    ClassDB::bind_method(D_METHOD("ribbon_tile_size", "band"), &PlanetWorld::ribbon_tile_size);
+    ClassDB::bind_method(D_METHOD("ribbon_tile", "what", "band", "tx", "tz"), &PlanetWorld::ribbon_tile);
+    ClassDB::bind_method(D_METHOD("labels", "x0", "z0", "x1", "z1", "min_population", "max_count"), &PlanetWorld::labels);
+    ClassDB::bind_method(D_METHOD("archetype_count"), &PlanetWorld::archetype_count);
+    ClassDB::bind_method(D_METHOD("archetype_info", "archetype"), &PlanetWorld::archetype_info);
+    ClassDB::bind_method(D_METHOD("archetype_arrays", "archetype", "seed", "detail"), &PlanetWorld::archetype_arrays);
+    ClassDB::bind_method(D_METHOD("location_count"), &PlanetWorld::location_count);
+    ClassDB::bind_method(D_METHOD("location_at", "x", "z"), &PlanetWorld::location_at);
+    ClassDB::bind_method(D_METHOD("find_location", "name"), &PlanetWorld::find_location);
+    ClassDB::bind_method(D_METHOD("location_info", "location"), &PlanetWorld::location_info);
+    ClassDB::bind_method(D_METHOD("location_state", "location"), &PlanetWorld::location_state);
+    ClassDB::bind_method(D_METHOD("set_location_state", "location", "values"), &PlanetWorld::set_location_state);
+    ClassDB::bind_method(D_METHOD("get_era"), &PlanetWorld::get_era);
+    ClassDB::bind_method(D_METHOD("set_era", "era"), &PlanetWorld::set_era);
+    ClassDB::bind_method(D_METHOD("get_params"), &PlanetWorld::get_params);
+    ClassDB::bind_method(D_METHOD("set_param", "key", "value"), &PlanetWorld::set_param);
+    ClassDB::bind_method(D_METHOD("get_param", "key"), &PlanetWorld::get_param);
+    ClassDB::bind_method(D_METHOD("inspect", "x", "z"), &PlanetWorld::inspect);
+    ClassDB::bind_method(D_METHOD("stats"), &PlanetWorld::stats);
+}
+
+}

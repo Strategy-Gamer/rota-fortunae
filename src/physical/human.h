@@ -5,7 +5,9 @@
 #include "terrain.h"
 #include "world_state.h"
 
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -113,6 +115,30 @@ struct Building {
     float lit; // share of windows lit at night
 };
 
+// Streets and plots by everything they depend on (site, size class, roads through town).
+struct CachedLayout {
+    std::vector<Street> streets;
+    std::vector<Plot> plots;
+};
+
+// What laying out a settlement asks of the ground, so a region and the planet share one layout.
+struct LayoutGround {
+    std::function<bool(float, float)> street_ok; // a street may step here
+    std::function<bool(float, float)> plot_ok;   // a house may stand here
+    std::function<bool(float, float)> dry;       // not water (wall segments)
+    std::function<float(float, float)> shore;    // metres to the sea
+};
+
+// Built-up radius of a settlement of this many people.
+float settlement_radius(float population, const HumanParams& p, float era);
+
+// Grows the settlement's streets and plots for its population, reusing a cached layout when `cached`
+// finds its key; returns the key (0 when the settlement is too small to lay out).
+std::uint64_t grow_layout(Settlement& S, const HumanParams& p, float era, const std::vector<std::vector<float>>& road_points,
+    const std::vector<std::array<float, 4>>& road_box, const LayoutGround& g, const std::function<const CachedLayout*(std::uint64_t)>& cached);
+// Appends what stands on a laid-out settlement's plots, its walls and its harbour.
+void settlement_buildings(const Settlement& S, int index, float wealth, float industry, float era, const LayoutGround& g, std::vector<Building>& out);
+
 struct Human {
     Locations locations;
     Grid<float> travel_cost;   // hours to cross a base cell
@@ -139,12 +165,7 @@ struct Human {
 
     double locations_ms = 0, settlements_ms = 0, layouts_ms = 0, land_use_ms = 0;
 
-    // Streets and plots by everything they depend on (site, size class, roads through town), so
-    // a settlement whose inputs didn't change keeps its exact layout. Clear it when the terrain changes.
-    struct CachedLayout {
-        std::vector<Street> streets;
-        std::vector<Plot> plots;
-    };
+    // A settlement whose inputs didn't change keeps its exact layout. Clear it when the terrain changes.
     std::unordered_map<std::uint64_t, CachedLayout> layout_cache;
     int layouts_reused = 0;
 
@@ -170,6 +191,9 @@ enum Crop : int {
     CROP_COUNT
 };
 
+// Primary crop (low nibble) and secondary (high nibble) for the climate, slope and access (hours) of a place.
+std::uint8_t crop_pair(float T, float ai, float wet, float slope, float access, float era);
+
 // Shared with the terrain shader: which field-block and parcel a world point falls in.
 struct ParcelInfo {
     std::uint32_t block_hash;
@@ -180,6 +204,7 @@ struct ParcelInfo {
     float angle;
     float block_edge;      // metres to the field block's boundary, where a lane runs
 };
-ParcelInfo parcel_at(float x, float z, float block_size, float strip_width, const Grid<std::uint8_t>& field_angle, float spacing);
+// angle_at gives the field direction at a block's seed.
+ParcelInfo parcel_at(float x, float z, float block_size, float strip_width, const std::function<std::uint8_t(float, float)>& angle_at);
 
 }

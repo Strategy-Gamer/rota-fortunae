@@ -1,0 +1,634 @@
+#include "planet.h"
+
+#include "../core/hash.h"
+#include "../core/noise.h"
+#include "../ecology.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+
+namespace rota::physical::planet {
+
+using noise::lerp;
+using noise::saturate;
+using noise::smoothstep;
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+
+constexpr float PI = 3.14159265f;
+constexpr double DETAIL_TOP = 4096.0;   // longest wavelength of relief finer than the map
+constexpr int DETAIL_OCTAVES = 8;
+constexpr double COAST_TOP = 8192.0;
+constexpr int COAST_OCTAVES = 9;
+constexpr float RIVER_STEP = 40.f;      // metres between river curve samples
+constexpr float CATCHMENT = 1.4f;       // how far a settlement's fields reach, in multiples of its built-up and farmland radii
+constexpr double CLASS_WANDER = 2500.0;  // metres a vegetation or terrain class border strays from the map's
+constexpr double PLACE_WINDOW = 6000.0;  // settlements this far past a page's edge still shape its ground
+
+// Gradient noise on a lattice of the given spacing that wraps east-west with the world, sampled in
+// double precision so it stays exact on the far side of the planet.
+float lattice(double x, double z, double lambda, double world_w, std::uint32_t seed, double ox, double oz) {
+    const double u = x / lambda + ox, v = z / lambda + oz;
+    const double fu = std::floor(u), fv = std::floor(v);
+    const auto period = static_cast<std::int64_t>(world_w / lambda + 0.5);
+    std::int64_t iu = static_cast<std::int64_t>(fu) % period;
+    if (iu < 0) iu += period;
+    const int ix = static_cast<int>(iu);
+    const int ix1 = static_cast<int>((iu + 1) % period);
+    const int iy = static_cast<int>(fv);
+    return noise::gradient_cell(ix, iy, ix1, iy + 1, static_cast<float>(u - fu), static_cast<float>(v - fv), seed);
+}
+
+float catmull(float p0, float p1, float p2, float p3, float t) {
+    const float t2 = t * t, t3 = t2 * t;
+    return 0.5f * (2.f * p1 + (p2 - p0) * t + (2.f * p0 - 5.f * p1 + 4.f * p2 - p3) * t2 + (3.f * p1 - p0 - 3.f * p2 + p3) * t3);
+}
+
+std::uint8_t q8(float v) { return static_cast<std::uint8_t>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); }
+
+} // namespace
+
+float Planet::macro_height(double x, double z) const {
+    const double u = x / PIXEL_M - 0.5, v = z / PIXEL_M - 0.5;
+    const double fu = std::floor(u), fv = std::floor(v);
+    const int ix = static_cast<int>(fu), iy = static_cast<int>(fv);
+    const float tx = static_cast<float>(u - fu), ty = static_cast<float>(v - fv);
+    float rows[4];
+    for (int j = 0; j < 4; ++j) {
+        const int yy = std::clamp(iy - 1 + j, 0, H_ - 1);
+        float c[4];
+        for (int i = 0; i < 4; ++i) c[i] = dem_[pix(wrap_px(ix - 1 + i), yy)];
+        rows[j] = catmull(c[0], c[1], c[2], c[3], tx);
+    }
+    return catmull(rows[0], rows[1], rows[2], rows[3], ty);
+}
+
+float Planet::amplitude(double x, double z) const {
+    const double u = x / PIXEL_M - 0.5, v = z / PIXEL_M - 0.5;
+    const double fu = std::floor(u), fv = std::floor(v);
+    const int ix = static_cast<int>(fu), iy = static_cast<int>(fv);
+    const float tx = static_cast<float>(u - fu), ty = static_cast<float>(v - fv);
+    auto a = [&](int x0, int y0) { return static_cast<float>(amp_[pix(wrap_px(x0), std::clamp(y0, 0, H_ - 1))]) * 8.f; };
+    return lerp(lerp(a(ix, iy), a(ix + 1, iy), tx), lerp(a(ix, iy + 1), a(ix + 1, iy + 1), tx), ty);
+}
+
+float Planet::coast_distance(double x, double z, double min_wl, float wander) const {
+    const double u = x / PIXEL_M - 0.5, v = z / PIXEL_M - 0.5;
+    const double fu = std::floor(u), fv = std::floor(v);
+    const int ix = static_cast<int>(fu), iy = static_cast<int>(fv);
+    const float tx = static_cast<float>(u - fu), ty = static_cast<float>(v - fv);
+    auto s = [&](int x0, int y0) { return static_cast<float>(sdf_[pix(wrap_px(x0), std::clamp(y0, 0, H_ - 1))]) / 16.f; };
+    const float d = lerp(lerp(s(ix, iy), s(ix + 1, iy), tx), lerp(s(ix, iy + 1), s(ix + 1, iy + 1), tx), ty);
+    if (std::fabs(d) > wander * 1.6f + 0.2f) return d * static_cast<float>(PIXEL_M);
+    float sum = 0.f, amp = 1.f;
+    double lambda = COAST_TOP;
+    for (int k = 0; k < COAST_OCTAVES && lambda >= min_wl; ++k, lambda *= 0.5, amp *= 0.5f)
+        sum += amp * lattice(x, z, lambda, width_m(), SALT_TERRAIN + 40U + static_cast<std::uint32_t>(k), 0.29 * k, 0.53 * k);
+    return (d + wander * sum) * static_cast<float>(PIXEL_M);
+}
+
+float Planet::water_level_near(double x, double z) const {
+    const int ix = wrap_px(static_cast<int>(std::floor(x / PIXEL_M)));
+    const int iz = std::clamp(static_cast<int>(std::floor(z / PIXEL_M)), 0, H_ - 1);
+    return water_levels_[wl_index_[pix(ix, iz)]];
+}
+
+float Planet::terrain_detail(double x, double z, float A, double min_wl, const Params& p) const {
+    if (A < 0.5f) return 0.f;
+    const float mtn = smoothstep(150.f, 600.f, A);
+    const float power = 1.f + 2.f * p.ridge_sharpness;
+    float fsum = 0.f, rsum = 0.f, weight = 1.f, amp = 1.f;
+    double lambda = DETAIL_TOP;
+    for (int k = 0; k < DETAIL_OCTAVES && lambda >= min_wl; ++k, lambda *= 0.5, amp *= 0.5f) {
+        const float g = lattice(x, z, lambda, width_m(), SALT_TERRAIN + 10U + static_cast<std::uint32_t>(k), 0.37 * k + 0.11, 0.61 * k + 0.23);
+        fsum += amp * g;
+        if (mtn > 0.f) {
+            float r = std::pow(std::max(1.f - std::fabs(g), 0.f), power);
+            r *= weight;
+            rsum += r * amp;
+            weight = std::clamp(r * 1.5f, 0.f, 1.f);
+        }
+    }
+    // normalised by the full band, so a coarse page is the fine one without its finest octaves
+    constexpr float NORM = 1.9921875f;
+    const float F = fsum / NORM, R = rsum / NORM;
+    return A * p.detail * ((1.f - mtn) * F * 1.2f + mtn * (R * 2.4f - 0.8f));
+}
+
+std::shared_ptr<const Planet::RiverLine> Planet::river_line(int node) const {
+    {
+        std::lock_guard lock(river_mutex_);
+        if (const auto* hit = river_lines_.get(static_cast<std::uint64_t>(node))) return *hit;
+    }
+    // a Catmull-Rom curve through the node, its main tributary and the nodes below, meandering
+    // along its normal by noise of world position, so neighbouring segments meet smoothly
+    const RiverNode& a = rivers_[static_cast<std::size_t>(node)];
+    const double w = width_m();
+    auto unwrap = [&](double x) { return x - a.x > w * 0.5 ? x - w : (a.x - x > w * 0.5 ? x + w : x); };
+    double p1x = a.x, p1z = a.z, p2x, p2z, p0x, p0z, p3x, p3z;
+    float l1 = a.level, l2, w1 = a.width, w2;
+    if (a.down >= 0) {
+        const RiverNode& b = rivers_[static_cast<std::size_t>(a.down)];
+        p2x = unwrap(b.x);
+        p2z = b.z;
+        l2 = b.level;
+        w2 = b.width;
+        if (b.down >= 0) {
+            p3x = unwrap(rivers_[static_cast<std::size_t>(b.down)].x);
+            p3z = rivers_[static_cast<std::size_t>(b.down)].z;
+        } else {
+            p3x = unwrap(b.mouth_x);
+            p3z = b.mouth_z;
+        }
+    } else {
+        p2x = unwrap(a.mouth_x);
+        p2z = a.mouth_z;
+        l2 = a.mouth_level;
+        w2 = a.width * 1.3f;
+        p3x = p2x + (p2x - p1x);
+        p3z = p2z + (p2z - p1z);
+    }
+    if (a.up >= 0) {
+        p0x = unwrap(rivers_[static_cast<std::size_t>(a.up)].x);
+        p0z = rivers_[static_cast<std::size_t>(a.up)].z;
+    } else {
+        p0x = p1x - (p2x - p1x);
+        p0z = p1z - (p2z - p1z);
+    }
+    auto line = std::make_shared<RiverLine>();
+    const float len = static_cast<float>(std::hypot(p2x - p1x, p2z - p1z));
+    const int n = std::max(2, static_cast<int>(std::ceil(len / RIVER_STEP)) + 1);
+    const float amp = std::min(0.12f * static_cast<float>(PIXEL_M), 10.f * a.width + 120.f);
+    const auto rel = [&](double v, double o) { return static_cast<float>(v - o); };
+    const float q0x = rel(p0x, p1x), q0z = rel(p0z, p1z), q2x = rel(p2x, p1x), q2z = rel(p2z, p1z), q3x = rel(p3x, p1x), q3z = rel(p3z, p1z);
+    line->dx.resize(static_cast<std::size_t>(n));
+    line->dz.resize(static_cast<std::size_t>(n));
+    line->level.resize(static_cast<std::size_t>(n));
+    line->width.resize(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(n - 1);
+        const float cx = catmull(q0x, 0.f, q2x, q3x, t), cz = catmull(q0z, 0.f, q2z, q3z, t);
+        const float e = 0.01f;
+        const float tx = catmull(q0x, 0.f, q2x, q3x, std::min(t + e, 1.f)) - catmull(q0x, 0.f, q2x, q3x, std::max(t - e, 0.f));
+        const float tz = catmull(q0z, 0.f, q2z, q3z, std::min(t + e, 1.f)) - catmull(q0z, 0.f, q2z, q3z, std::max(t - e, 0.f));
+        const float tl = std::max(1e-4f, std::hypot(tx, tz));
+        const double wx = p1x + cx, wz = p1z + cz;
+        float m = 0.7f * lattice(wx, wz, 2048.0, w, SALT_WANDER, 0.0, 0.0) + 0.3f * lattice(wx, wz, 512.0, w, SALT_WANDER + 1, 0.0, 0.0);
+        // the meander fades into each node, so tributaries and the next segment meet the curve exactly
+        m *= amp * smoothstep(0.f, 0.15f, t) * smoothstep(0.f, 0.15f, 1.f - t);
+        line->dx[static_cast<std::size_t>(i)] = cx - tz / tl * m;
+        line->dz[static_cast<std::size_t>(i)] = cz + tx / tl * m;
+        line->level[static_cast<std::size_t>(i)] = lerp(l1, l2, t);
+        line->width[static_cast<std::size_t>(i)] = lerp(w1, w2, t);
+    }
+    const auto [xa, xb] = std::minmax_element(line->dx.begin(), line->dx.end());
+    const auto [za, zb] = std::minmax_element(line->dz.begin(), line->dz.end());
+    line->x0 = *xa;
+    line->x1 = *xb;
+    line->z0 = *za;
+    line->z1 = *zb;
+    stats_.river_polylines.fetch_add(1);
+    std::lock_guard lock(river_mutex_);
+    river_lines_.put(static_cast<std::uint64_t>(node), line, river_cache_capacity);
+    return line;
+}
+
+Planet::RiverHit Planet::river_near(double x, double z, double min_wl, const Params& p) const {
+    RiverHit best;
+    const int cx = static_cast<int>(std::floor(x / PIXEL_M)), cz = static_cast<int>(std::floor(z / PIXEL_M));
+    const double w = width_m();
+    for (int dz = -2; dz <= 2; ++dz) {
+        const int yy = cz + dz;
+        if (yy < 0 || yy >= H_) continue;
+        for (int dx = -2; dx <= 2; ++dx) {
+            const auto it = river_at_.find(static_cast<std::uint32_t>(pix(wrap_px(cx + dx), yy)));
+            if (it == river_at_.end()) continue;
+            const RiverNode& nd = rivers_[static_cast<std::size_t>(it->second)];
+            const float valley = p.valley_width * (0.6f + 0.4f * std::log2(1.f + nd.km2 / 2500.f));
+            if (valley < min_wl * 0.25 && nd.width < min_wl * 0.25) continue;
+            const auto line = river_line(it->second);
+            double ox = x - nd.x;
+            if (ox > w * 0.5) ox -= w;
+            if (ox < -w * 0.5) ox += w;
+            const float px = static_cast<float>(ox), pz = static_cast<float>(z - nd.z);
+            // only a river within its valley's reach shapes the ground
+            const float bx = std::max({ line->x0 - px, 0.f, px - line->x1 }), bz = std::max({ line->z0 - pz, 0.f, pz - line->z1 });
+            if (bx * bx + bz * bz > std::max(valley, nd.width) * std::max(valley, nd.width)) continue;
+            const std::size_t n = line->dx.size();
+            const std::size_t stride = std::max<std::size_t>(1, static_cast<std::size_t>(min_wl / (2.0 * RIVER_STEP)));
+            for (std::size_t i = 0; i + 1 < n; i += stride) {
+                const std::size_t j = std::min(i + stride, n - 1);
+                const float ax = line->dx[i], az = line->dz[i], bx = line->dx[j], bz = line->dz[j];
+                const float ex = bx - ax, ez = bz - az;
+                const float t = std::clamp(((px - ax) * ex + (pz - az) * ez) / std::max(ex * ex + ez * ez, 1e-6f), 0.f, 1.f);
+                const float d = std::hypot(px - ax - ex * t, pz - az - ez * t);
+                if (d < best.dist) {
+                    best.dist = d;
+                    best.level = lerp(line->level[i], line->level[j], t);
+                    best.width = lerp(line->width[i], line->width[j], t);
+                    best.valley = valley;
+                    best.km2 = nd.km2;
+                }
+            }
+        }
+    }
+    return best;
+}
+
+void Planet::ground(double x, double z, double min_wl, const Params& p, float& h, float& wl, RiverHit* river) const {
+    x = wrap_x(x);
+    z = std::clamp(z, 0.0, depth_m());
+    const float m = macro_height(x, z);
+    const float c = coast_distance(x, z, min_wl, p.coast_wander);
+    const float wl0 = water_level_near(x, z);
+    if (c <= 0.f) {
+        const float d = -c;
+        const float shelf = wl0 - 0.6f - d * 0.012f;
+        h = lerp(shelf, std::min(shelf, std::min(m, wl0 - 2.f)), smoothstep(0.f, 4000.f, d));
+        wl = wl0;
+        if (river) *river = RiverHit{};
+        return;
+    }
+    const float A = amplitude(x, z);
+    const float hl = m + terrain_detail(x, z, A, min_wl, p);
+    const float ramp = 1500.f / (1.f + A / 150.f);
+    // a shore stands above its water, but only near it: wl0 is the nearest water's level out to
+    // several pixels, and inland ground may lie below a high lake there
+    const float rim = 1.f - smoothstep(ramp, 3.f * ramp, c);
+    const float land = hl + std::max(0.f, wl0 + 0.6f - hl) * rim;
+    h = lerp(wl0 + 0.4f + std::min(c, 3000.f) * 0.002f, land, smoothstep(0.f, ramp, c));
+    wl = std::min(wl0, h - 0.05f);
+    const RiverHit r = river_near(x, z, min_wl, p);
+    if (river) *river = r;
+    if (r.dist < r.valley) {
+        const float half = r.width * 0.5f;
+        const float floor = r.level + 0.4f + std::max(0.f, r.dist - half) * 0.012f;
+        h = lerp(floor, h, smoothstep(half, r.valley, r.dist));
+        if (r.dist < half + static_cast<float>(min_wl) * 0.25f) {
+            const float k = std::min(r.dist / std::max(half, 1.f), 1.f);
+            h = std::min(h, r.level - p.carve_depth * std::max(0.25f, 1.f - k * k));
+            wl = r.level;
+        }
+    }
+}
+
+float Planet::height_at(double x, double z) const {
+    float h, wl;
+    const Params p = params();
+    ground(x, z, 24.0, p, h, wl, nullptr);
+    return h;
+}
+
+float Planet::water_at(double x, double z) const {
+    float h, wl;
+    const Params p = params();
+    ground(x, z, 24.0, p, h, wl, nullptr);
+    return wl;
+}
+
+std::uint32_t Planet::location_at(double x, double z) const {
+    // borders roughened below the map's resolution, so locations don't meet along pixel edges
+    const double ux = x / PIXEL_M + 0.3 * lattice(x, z, 6144.0, width_m(), SALT_TERRAIN + 70, 0.0, 0.0) + 0.12 * lattice(x, z, 1536.0, width_m(), SALT_TERRAIN + 71, 0.0, 0.0);
+    const double uz = z / PIXEL_M + 0.3 * lattice(x, z, 6144.0, width_m(), SALT_TERRAIN + 72, 0.0, 0.0) + 0.12 * lattice(x, z, 1536.0, width_m(), SALT_TERRAIN + 73, 0.0, 0.0);
+    const int ix = wrap_px(static_cast<int>(std::floor(ux)));
+    const int iz = std::clamp(static_cast<int>(std::floor(uz)), 0, H_ - 1);
+    return geo_.pixel_location[pix(ix, iz)];
+}
+
+float Planet::farm_classes(const LocationGeo& g) {
+    static constexpr float VEG_FARM[6] = { 0.f, 0.05f, 0.35f, 1.f, 0.75f, 0.45f };
+    static constexpr float TOPO_FARM[6] = { 1.f, 0.15f, 1.f, 0.85f, 0.6f, 0.4f };
+    return VEG_FARM[g.vegetation] * TOPO_FARM[g.topography];
+}
+
+float Planet::forest_classes(const LocationGeo& g) {
+    static constexpr float VEG_FOREST[6] = { 0.f, 0.03f, 0.3f, 0.8f, 1.15f, 1.3f };
+    return VEG_FOREST[g.vegetation];
+}
+
+float Planet::farm_suitability(float slope, float T, float ai, float rock, float classes) const {
+    return (1.f - smoothstep(0.08f, 0.35f, slope)) * smoothstep(0.12f, 0.45f, ai) * smoothstep(1.f, 7.f, T) * (1.f - rock) * classes;
+}
+
+std::shared_ptr<const PageData> Planet::page(int level, int px, int pz) {
+    px = ((px % pages_x(level)) + pages_x(level)) % pages_x(level);
+    const std::uint64_t key = (static_cast<std::uint64_t>(level) << 48) | (static_cast<std::uint64_t>(static_cast<std::uint32_t>(px)) << 24) | static_cast<std::uint32_t>(pz);
+    std::uint64_t epoch = 0;
+    std::promise<std::shared_ptr<const PageData>> promise;
+    std::shared_future<std::shared_ptr<const PageData>> other;
+    {
+        std::lock_guard lock(page_mutex_);
+        if (const auto* hit = pages_.get(key)) {
+            stats_.page_hits.fetch_add(1);
+            return *hit;
+        }
+        epoch = invalidations_;
+        const auto it = making_.find(key);
+        if (it != making_.end() && it->second.first == epoch)
+            other = it->second.second;
+        else
+            making_[key] = { epoch, promise.get_future().share() };
+    }
+    if (other.valid()) {
+        stats_.page_waits.fetch_add(1);
+        return other.get();
+    }
+    std::shared_ptr<const PageData> made = generate_page(level, px, pz);
+    {
+        std::lock_guard lock(page_mutex_);
+        if (invalidations_ == epoch) pages_.put(key, made, page_cache_capacity);
+        const auto it = making_.find(key);
+        if (it != making_.end() && it->second.first == epoch) making_.erase(it);
+    }
+    promise.set_value(made);
+    return made;
+}
+
+int Planet::made_level(double x, double z, int level) {
+    std::lock_guard lock(page_mutex_);
+    for (int l = std::clamp(level, 0, PAGE_LEVELS - 1); l < PAGE_LEVELS - 1; ++l) {
+        const double ps = page_size(l);
+        const int px = ((static_cast<int>(std::floor(x / ps)) % pages_x(l)) + pages_x(l)) % pages_x(l);
+        const int pz = std::clamp(static_cast<int>(std::floor(z / ps)), 0, pages_z(l) - 1);
+        const std::uint64_t key = (static_cast<std::uint64_t>(l) << 48) | (static_cast<std::uint64_t>(static_cast<std::uint32_t>(px)) << 24) | static_cast<std::uint32_t>(pz);
+        if (pages_.get(key)) return l;
+    }
+    return PAGE_LEVELS - 1;
+}
+
+// A page reads the places in its window, and a place stands on its location's pixels give or take a border's wander.
+double Planet::page_reach(int level) const { return BORDER_WANDER + PLACE_WINDOW + 2.0 * texel_size(level); }
+
+void Planet::invalidate(const std::vector<std::array<double, 4>>& rects, bool ground) {
+    std::lock_guard lock(page_mutex_);
+    ++invalidations_;
+    if (ground) ++ground_invalidations_;
+    auto drop_from = [&](auto& lru) {
+        std::vector<std::uint64_t> drop;
+        for (const auto& kv : lru.order) {
+            const int level = static_cast<int>(kv.first >> 48);
+            const double s = page_size(level), m = page_reach(level);
+            const double x0 = static_cast<double>((kv.first >> 24) & 0xFFFFFF) * s - m, z0 = static_cast<double>(kv.first & 0xFFFFFF) * s - m;
+            const double x1 = x0 + s + 2.0 * m, z1 = z0 + s + 2.0 * m;
+            // a rectangle may run past either edge of the map; test its wrapped copies too
+            bool hit = false;
+            for (const auto& r : rects)
+                for (int k = -1; k <= 1 && !hit; ++k) {
+                    const double ox = k * width_m();
+                    hit = r[0] + ox < x1 && r[2] + ox > x0 && r[1] < z1 && r[3] > z0;
+                }
+            if (hit) drop.push_back(kv.first);
+        }
+        for (const std::uint64_t k : drop) {
+            lru.order.erase(lru.index[k]);
+            lru.index.erase(k);
+        }
+    };
+    drop_from(pages_);
+    if (ground) drop_from(grounds_);
+}
+
+std::size_t Planet::page_cache_count() const {
+    std::lock_guard lock(page_mutex_);
+    return pages_.order.size();
+}
+
+std::size_t Planet::page_cache_bytes() const {
+    return page_cache_count() * static_cast<std::size_t>(PAGE_TEXELS) * (8 + 12);
+}
+
+std::size_t Planet::ground_cache_count() const {
+    std::lock_guard lock(page_mutex_);
+    return grounds_.order.size();
+}
+
+std::size_t Planet::ground_cache_bytes() const {
+    return ground_cache_count() * static_cast<std::size_t>((PAGE_SIDE + 2) * (PAGE_SIDE + 2) * 2 + PAGE_TEXELS) * sizeof(float);
+}
+
+std::size_t Planet::layout_cache_count() const {
+    std::lock_guard lock(layout_mutex_);
+    return layouts_.order.size();
+}
+
+std::size_t Planet::route_cache_count() const {
+    std::lock_guard lock(route_mutex_);
+    return routes_.order.size();
+}
+
+std::size_t Planet::river_cache_count() const {
+    std::lock_guard lock(river_mutex_);
+    return river_lines_.order.size();
+}
+
+std::shared_ptr<const Planet::GroundPage> Planet::ground_page(int level, int px, int pz, const Params& p) {
+    const std::uint64_t key = (static_cast<std::uint64_t>(level) << 48) | (static_cast<std::uint64_t>(px) << 24) | static_cast<std::uint64_t>(pz);
+    std::uint64_t epoch = 0;
+    {
+        std::lock_guard lock(page_mutex_);
+        if (const auto* hit = grounds_.get(key)) {
+            stats_.ground_hits.fetch_add(1);
+            return *hit;
+        }
+        epoch = ground_invalidations_;
+    }
+    const double t = texel_size(level);
+    const double min_wl = 2.0 * t;
+    // data texel j is centred at (j + 0.5) texels from the page corner; the gutter is texel -1
+    const double ox = px * page_size(level) - 1.5 * t, oz = pz * page_size(level) - 1.5 * t; // centre of the ring outside the gutter
+    constexpr int G = PAGE_SIDE + 2;
+    auto out = std::make_shared<GroundPage>();
+    out->h.resize(static_cast<std::size_t>(G * G));
+    out->wl.resize(out->h.size());
+    out->river_wet.resize(static_cast<std::size_t>(PAGE_TEXELS));
+    RiverHit rh;
+    for (int j = 0; j < G; ++j)
+        for (int i = 0; i < G; ++i) {
+            const std::size_t k = static_cast<std::size_t>(j * G + i);
+            ground(ox + i * t, oz + j * t, min_wl, p, out->h[k], out->wl[k], &rh);
+            if (i < 1 || j < 1 || i > PAGE_SIDE || j > PAGE_SIDE) continue;
+            out->river_wet[static_cast<std::size_t>((j - 1) * PAGE_SIDE + i - 1)] =
+                rh.dist < rh.valley ? (1.f - smoothstep(rh.width * 0.5f, rh.valley, rh.dist)) * (0.5f + 0.5f * smoothstep(2500.f, 40000.f, rh.km2)) : 0.f;
+        }
+    std::lock_guard lock(page_mutex_);
+    if (ground_invalidations_ == epoch) grounds_.put(key, out, ground_cache_capacity);
+    return out;
+}
+
+std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
+    const auto t0 = Clock::now();
+    const Params p = params();
+    const float era_now = era();
+    auto out = std::make_shared<PageData>();
+    out->level = level;
+    out->px = px;
+    out->pz = pz;
+    const double t = texel_size(level);
+    const double ox = px * page_size(level) - 1.5 * t, oz = pz * page_size(level) - 1.5 * t;
+    constexpr int G = PAGE_SIDE + 2;
+    const std::shared_ptr<const GroundPage> gp = ground_page(level, px, pz, p);
+    const std::vector<float>& H = gp->h;
+    const std::vector<float>& WL = gp->wl;
+
+    // settlements near the page shape fields and built-up ground; at coarse levels only seats count
+    std::vector<Place> places;
+    const double reach = PLACE_WINDOW + 2.0 * t;
+    const double x0 = ox - reach, z0 = oz - reach, x1 = ox + G * t + reach, z1 = oz + G * t + reach;
+    if (level <= 5) villages_in(x0, z0, x1, z1, p, places);
+    seats_in(x0, z0, x1, z1, places);
+
+    out->hw.resize(static_cast<std::size_t>(PAGE_TEXELS) * 2);
+    out->a.resize(static_cast<std::size_t>(PAGE_TEXELS) * 4);
+    out->b.resize(static_cast<std::size_t>(PAGE_TEXELS) * 4);
+    out->c.resize(static_cast<std::size_t>(PAGE_TEXELS) * 4);
+    std::shared_lock lock(state_mutex_);
+    for (int j = 0; j < PAGE_SIDE; ++j) {
+        for (int i = 0; i < PAGE_SIDE; ++i) {
+            const std::size_t g = static_cast<std::size_t>((j + 1) * G + i + 1);
+            const std::size_t o = static_cast<std::size_t>(j * PAGE_SIDE + i);
+            const double x = ox + (i + 1) * t, z = oz + (j + 1) * t;
+            const float h = H[g], wl = WL[g];
+            out->hw[o * 2] = h;
+            out->hw[o * 2 + 1] = wl;
+            const float gx = (H[g + 1] - H[g - 1]) / static_cast<float>(2.0 * t);
+            const float gz = (H[g + G] - H[g - G]) / static_cast<float>(2.0 * t);
+            const float slope = std::sqrt(gx * gx + gz * gz);
+            const double xw = wrap_x(x);
+            const double u = xw / PIXEL_M - 0.5, v = std::clamp(z, 0.0, depth_m()) / PIXEL_M - 0.5;
+            const int ix = static_cast<int>(std::floor(u)), iz = static_cast<int>(std::floor(v));
+            const float tx = static_cast<float>(u - ix), tz = static_cast<float>(v - iz);
+            auto bil = [&](const std::vector<std::uint8_t>& f) {
+                auto at = [&](int a, int b) { return static_cast<float>(f[pix(wrap_px(a), std::clamp(b, 0, H_ - 1))]); };
+                return lerp(lerp(at(ix, iz), at(ix + 1, iz), tx), lerp(at(ix, iz + 1), at(ix + 1, iz + 1), tx), tz);
+            };
+            const float T = bil(tsea_) / 4.f - 30.f - 0.0065f * std::max(h, 0.f);
+            const std::uint32_t owner = location_at(xw, z);
+            const float dx = static_cast<float>(std::fmod(xw, DETAIL_PERIOD)), dz = static_cast<float>(std::fmod(z, DETAIL_PERIOD));
+            // vegetation and topography classes belong to locations; across a border they blend over a
+            // map pixel along a wandering line, so they never meet at a straight pixel edge
+            float farm_c = 0.f, forest_c = 0.f, wetland = 0.f;
+            {
+                const double cu = (xw + CLASS_WANDER * noise::fbm(dx / 7000.f, dz / 7000.f, 2, 94)) / PIXEL_M - 0.5;
+                const double cv = std::clamp(z + CLASS_WANDER * noise::fbm(dx / 7000.f + 31.7f, dz / 7000.f, 2, 95), 0.0, depth_m()) / PIXEL_M - 0.5;
+                const int ci = static_cast<int>(std::floor(cu)), cj = static_cast<int>(std::floor(cv));
+                const float fu = static_cast<float>(cu - ci), fv = static_cast<float>(cv - cj);
+                for (int k = 0; k < 4; ++k) {
+                    const std::uint32_t l = geo_.pixel_location[pix(wrap_px(ci + (k & 1)), std::clamp(cj + (k >> 1), 0, H_ - 1))];
+                    const LocationGeo& lg = locs_[geo_.is_land(l) ? l : owner];
+                    const float w = ((k & 1) ? fu : 1.f - fu) * ((k >> 1) ? fv : 1.f - fv);
+                    farm_c += w * farm_classes(lg);
+                    forest_c += w * forest_classes(lg);
+                    wetland += lg.topography == TOPO_WETLANDS ? w : 0.f;
+                }
+            }
+            float wet = gp->river_wet[o];
+            if (wetland > 0.f) wet = std::max(wet, wetland * (0.55f + 0.35f * noise::fbm(dx / 900.f, dz / 900.f, 2, 77)));
+            const float ai = bil(moist_) / 100.f * (0.9f + 0.2f * noise::fbm(dx / 30000.f, dz / 30000.f, 2, 91)) + 0.6f * wet;
+            const float alpine = 1.f - smoothstep(-2.5f, 1.5f, T);
+            float rock = std::max(smoothstep(0.6f, 1.2f, slope), alpine * smoothstep(0.15f, 0.55f, slope));
+            rock = saturate(rock + 0.15f * noise::fbm(dx / 700.f, dz / 700.f, 3, 92) * smoothstep(0.3f, 0.6f, slope));
+            const bool water = wl > h;
+
+            // land use: the owner's people, spread by how good the ground is and how near a village
+            float cult = 0.f, past = 0.f, forest = 0.f, urban = 0.f, access_m = 30000.f;
+            if (!water && geo_.is_land(owner)) {
+                const WorldState::Location& s = state_[owner];
+                const LocationGeo& lg = locs_[owner];
+                float near = 0.f;
+                for (const Place& pl : places) {
+                    double ddx = x - pl.x;
+                    if (ddx > width_m() * 0.5) ddx -= width_m();
+                    if (ddx < -width_m() * 0.5) ddx += width_m();
+                    const float d = static_cast<float>(std::hypot(ddx, z - pl.z));
+                    const float farm_r = std::sqrt(std::max(pl.population, 30.f) * p.human.hectares_per_person * 1e4f / (PI * 0.45f));
+                    const float rc = CATCHMENT * (pl.radius + farm_r);
+                    if (d < rc * 2.f) near = std::max(near, std::exp(-(d * d) / (rc * rc)));
+                    urban = std::max(urban, smoothstep(pl.radius, pl.radius * 0.55f, d));
+                    access_m = std::min(access_m, d - pl.radius * 0.5f);
+                }
+                const float rural = s.population * (1.f - urban_share(s)) / std::max(lg.land_km2, 1.f);
+                const float suit = farm_suitability(slope, T, ai, rock, farm_c);
+                const float need = rural * p.human.hectares_per_person * 0.01f * (1.25f - 0.5f * s.agriculture);
+                const float spread = level <= 5 ? 0.3f + 1.2f * near : 1.f;
+                cult = saturate(need / lg.suit_mean * suit * spread) * (1.f - urban);
+                const float psuit = (1.f - smoothstep(0.35f, 0.6f, slope)) * smoothstep(0.08f, 0.3f, ai) * (1.f - rock);
+                past = saturate(rural * p.human.pasture_per_person * 0.01f * 2.5f * psuit * spread) * (1.f - cult) * (1.f - urban);
+                float f = smoothstep(0.3f, 0.95f, ai) * smoothstep(-1.f, 2.f, T) * (1.f - smoothstep(0.9f, 1.5f, slope)) * (1.f - 0.8f * rock);
+                f *= saturate(0.72f + 0.6f * noise::fbm(dx / 2200.f, dz / 2200.f, 4, 93)) * forest_c;
+                f = saturate(f * p.forest_cover + 0.25f * wet * smoothstep(4.f, 9.f, T));
+                const float pressure = saturate((level <= 5 ? near : 0.5f) * 0.9f + rural / 150.f);
+                const float keep = std::max(lerp(1.f, s.forestry, pressure), 0.12f * rock);
+                forest = f * (1.f - cult) * (1.f - 0.75f * past) * (1.f - urban) * keep;
+            }
+            const std::size_t o4 = o * 4;
+            out->a[o4] = q8(cult);
+            out->a[o4 + 1] = q8(forest);
+            out->a[o4 + 2] = q8(urban);
+            out->a[o4 + 3] = q8(past);
+            out->b[o4] = q8((T + 25.f) / 60.f);
+            out->b[o4 + 1] = q8(ai * 0.5f);
+            out->b[o4 + 2] = q8(wet);
+            out->b[o4 + 3] = q8(rock);
+            const float hours = std::max(access_m, 0.f) / 4000.f;
+            out->c[o4] = crop_pair(T, ai, wet, slope, hours, era_now);
+            float ang;
+            if (slope > 0.035f) {
+                ang = std::atan2(gz, gx) + PI * 0.5f; // along the contour: terraces
+            } else {
+                ang = PI * noise::fbm(dx / 9000.f, dz / 9000.f, 2, 301);
+            }
+            ang = std::fmod(ang, PI);
+            if (ang < 0.f) ang += PI;
+            out->c[o4 + 1] = static_cast<std::uint8_t>(std::min(255.f, ang / PI * 256.f));
+            out->c[o4 + 2] = geo_.is_land(owner) ? static_cast<std::uint8_t>(1 + (hash_u32(owner) % 254U)) : 0;
+            out->c[o4 + 3] = q8(hours / 8.f);
+        }
+    }
+    out->ms = ms_since(t0);
+    stats_.pages_generated.fetch_add(1);
+    stats_.page_ms_x1000.fetch_add(static_cast<std::uint64_t>(out->ms * 1000.0));
+    return out;
+}
+
+std::vector<std::pair<std::string, std::string>> Planet::inspect(double x, double z) {
+    std::vector<std::pair<std::string, std::string>> rows;
+    x = wrap_x(x);
+    float h, wl;
+    RiverHit r;
+    const Params p = params();
+    ground(x, z, 24.0, p, h, wl, &r);
+    const std::uint32_t l = location_at(x, z);
+    const LocationGeo& g = locs_[l];
+    static const char* KOPPEN[K_COUNT] = { "ocean", "tropical wet", "savanna", "desert", "steppe", "mediterranean", "humid subtropical", "oceanic", "continental", "subarctic", "polar" };
+    static const char* CLIMATE[6] = { "-", "tropical", "arid", "temperate", "continental", "polar" };
+    static const char* VEG[6] = { "-", "barren", "sparse", "lush", "forested", "jungle" };
+    static const char* TOPO[6] = { "-", "dunes", "flatland", "hills", "mountains", "wetlands" };
+    auto f = [](double v, int d) {
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%.*f", d, v);
+        return std::string(buf);
+    };
+    rows.emplace_back("location", g.name + " (" + std::to_string(l) + ")");
+    rows.emplace_back("world", f(x / 1000.0, 2) + ", " + f(z / 1000.0, 2) + " km; sim pixel " + std::to_string(static_cast<int>(x / PIXEL_M)) + ", " + std::to_string(static_cast<int>(z / PIXEL_M)));
+    rows.emplace_back("lat / lon", f(g.lat, 2) + ", " + f(g.lon, 2));
+    rows.emplace_back("height", f(h, 1) + " m (map " + f(macro_height(x, z), 0) + " m, water " + f(wl, 1) + ")");
+    rows.emplace_back("climate", std::string(CLIMATE[g.climate]) + " (" + KOPPEN[g.koppen] + ")");
+    rows.emplace_back("vegetation / topography", std::string(VEG[g.vegetation]) + " / " + TOPO[g.topography]);
+    rows.emplace_back("relief below the map", f(amplitude(x, z), 0) + " m");
+    rows.emplace_back("coast distance", f(coast_distance(x, z, 24.0, p.coast_wander), 0) + " m");
+    if (r.dist < 1e29f) rows.emplace_back("river", f(r.dist, 0) + " m away, " + f(r.width, 0) + " m wide, " + f(r.km2, 0) + " km2");
+    if (geo_.is_land(l)) {
+        const WorldState::Location s = state(l);
+        rows.emplace_back("population", f(s.population, 0) + " on " + f(g.land_km2, 0) + " km2");
+        rows.emplace_back("agriculture / forestry", f(s.agriculture, 2) + " / " + f(s.forestry, 2));
+        rows.emplace_back("infrastructure / wealth", f(s.infrastructure, 2) + " / " + f(s.wealth, 2));
+    }
+    return rows;
+}
+
+}

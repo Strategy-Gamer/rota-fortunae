@@ -15,6 +15,9 @@ Sources that cover the regions in this repository (the Aegean and Balkans), and 
 - **EU-DEM**: "Produced using Copernicus data and information funded by the European Union -
   EU-DEM layers."
 
+`build_planet.py` samples the same tiles at zoom 5 for the whole sim map. Low zooms draw mainly
+on GMTED2010 and ETOPO1, which the combined credit line below covers.
+
 If you fetch a region elsewhere, check the attribution page for that area's sources (Australia,
 Austria, Canada, Mexico, New Zealand, Norway, the UK and ArcticDEM each have their own licence
 and credit line).
