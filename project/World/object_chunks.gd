@@ -25,6 +25,7 @@ var apply_budget_ms := 4.0
 var level := 0
 var paused := false             # true while the backend regenerates
 var wrap_width := 0.0           # metres around the world, 0 if it doesn't wrap
+var reach := PackedFloat64Array()  # per level, how far past a chunk its content reads; empty if changes come widened
 var local_positions := false    # the backend places instances relative to the chunk's corner
 var origin_x := 0.0             # world position drawn at the render origin
 var origin_z := 0.0
@@ -279,10 +280,16 @@ func _free_chunk(c: Dictionary) -> void:
 	c.items.clear()
 
 ## Marks chunks overlapping the changed rectangles for rebuilding; old content stays until the new is ready.
-func invalidate(rects: Array) -> void:
+## Returns how many cached or in-flight chunks they reach.
+func invalidate(rects: Array) -> int:
+	var n := 0
+	var box: Rect2 = rects[0]
+	for r: Rect2 in rects:
+		box = box.merge(r)
 	for key in _chunks.keys():
 		var c: Dictionary = _chunks[key]
-		if _touches(c.level, c.cx, c.cz, rects):
+		if _touches(c.level, c.cx, c.cz, rects, box):
+			n += 1
 			if _needed.has(key):
 				c.stale = true
 			else:
@@ -290,19 +297,24 @@ func invalidate(rects: Array) -> void:
 				_chunks.erase(key)
 	for key in _pending:
 		var v := coords_of(key)
-		if _touches(v.x, v.y, v.z, rects):
+		if _touches(v.x, v.y, v.z, rects, box):
 			_redo[key] = true
+			n += 1
+	return n
 
-func _touches(lvl: int, cx: int, cz: int, rects: Array) -> bool:
+## Whether a chunk, widened by its reach, meets any rectangle; box bounds them all.
+func _touches(lvl: int, cx: int, cz: int, rects: Array, box: Rect2) -> bool:
 	var size: float = world.chunk_size(lvl)
-	var r := Rect2(cx * size, cz * size, size, size)
+	var r := Rect2(cx * size, cz * size, size, size).grow(reach[lvl] if lvl < reach.size() else 0.0)
 	if wrap_width > 0.0:
 		r.position.x = fposmod(r.position.x, wrap_width)
-	for d: Rect2 in rects:
-		if r.intersects(d):
-			return true
-		if wrap_width > 0.0 and (r.intersects(Rect2(d.position - Vector2(wrap_width, 0.0), d.size)) or r.intersects(Rect2(d.position + Vector2(wrap_width, 0.0), d.size))):
-			return true
+	for shift in ([0.0, -wrap_width, wrap_width] if wrap_width > 0.0 else [0.0]):
+		var s := Rect2(r.position + Vector2(shift, 0.0), r.size)
+		if not s.intersects(box):
+			continue
+		for d: Rect2 in rects:
+			if s.intersects(d):
+				return true
 	return false
 
 func invalidate_all() -> void:
@@ -329,6 +341,9 @@ func chunk_count() -> int:
 
 func pending_count() -> int:
 	return _pending.size()
+
+func needed_count() -> int:
+	return _needed.size()
 
 ## Chunk rectangles currently drawn, in world metres, for the debug overlay.
 func visible_rects() -> Array:

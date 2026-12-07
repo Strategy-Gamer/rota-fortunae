@@ -132,6 +132,11 @@ float PlanetWorld::height_bound(double x0, double z0, double x1, double z1) cons
     return planet_->height_bound(x0, z0, x1, z1);
 }
 
+void PlanetWorld::invalidate(double x0, double z0, double x1, double z1) { planet_->invalidate({ { x0, z0, x1, z1 } }, true); }
+double PlanetWorld::page_reach(int level) const { return planet_->page_reach(std::clamp(level, 0, pl::PAGE_LEVELS - 1)); }
+double PlanetWorld::chunk_reach(int level) const { return planet_->chunk_reach(std::clamp(level, 0, pl::MAX_SYMBOL_LEVEL)); }
+double PlanetWorld::ribbon_reach() const { return planet_->ribbon_reach(); }
+
 Array PlanetWorld::page_images(int level, int px, int pz) {
     ERR_FAIL_COND_V(!planet_->loaded(), Array());
     ERR_FAIL_INDEX_V(level, pl::PAGE_LEVELS, Array());
@@ -231,8 +236,8 @@ Dictionary PlanetWorld::location_state(int location) const {
     return d;
 }
 
-PackedFloat64Array PlanetWorld::set_location_state(int location, const Dictionary& values) {
-    ERR_FAIL_INDEX_V(location, location_count(), PackedFloat64Array());
+Dictionary PlanetWorld::set_location_state(int location, const Dictionary& values) {
+    ERR_FAIL_INDEX_V(location, location_count(), Dictionary());
     auto s = planet_->state(static_cast<std::uint32_t>(location));
     s.population = values.get("population", s.population);
     s.agriculture = values.get("agriculture", s.agriculture);
@@ -240,9 +245,17 @@ PackedFloat64Array PlanetWorld::set_location_state(int location, const Dictionar
     s.infrastructure = values.get("infrastructure", s.infrastructure);
     s.industry = values.get("industry", s.industry);
     s.wealth = values.get("wealth", s.wealth);
-    PackedFloat64Array out;
-    for (const double v : planet_->set_state(static_cast<std::uint32_t>(location), s)) out.push_back(v);
-    return out;
+    const pl::Planet::StateReach reach = planet_->set_state(static_cast<std::uint32_t>(location), s);
+    auto flat = [](const std::vector<std::array<double, 4>>& rects) {
+        PackedFloat64Array out;
+        for (const auto& r : rects)
+            for (const double v : r) out.push_back(v);
+        return out;
+    };
+    Dictionary d;
+    d["land"] = flat(reach.land);
+    d["roads"] = flat(reach.roads);
+    return d;
 }
 
 float PlanetWorld::get_era() const { return planet_->era(); }
@@ -301,6 +314,7 @@ Dictionary PlanetWorld::stats() {
     Dictionary d;
     d["pages_generated"] = static_cast<int64_t>(s.pages_generated.load());
     d["page_hits"] = static_cast<int64_t>(s.page_hits.load());
+    d["page_waits"] = static_cast<int64_t>(s.page_waits.load());
     d["page_ms"] = s.page_ms_x1000.load() / 1000.0;
     d["chunks_built"] = static_cast<int64_t>(s.chunks_built.load());
     d["chunk_ms"] = s.chunk_ms_x1000.load() / 1000.0;
@@ -316,6 +330,9 @@ Dictionary PlanetWorld::stats() {
     d["page_cache"] = static_cast<int64_t>(planet_->page_cache_count());
     d["page_cache_capacity"] = static_cast<int64_t>(planet_->page_cache_capacity);
     d["page_cache_mb"] = planet_->page_cache_bytes() / 1048576.0;
+    d["ground_cache"] = static_cast<int64_t>(planet_->ground_cache_count());
+    d["ground_hits"] = static_cast<int64_t>(s.ground_hits.load());
+    d["ground_cache_mb"] = planet_->ground_cache_bytes() / 1048576.0;
     d["town_cache"] = static_cast<int64_t>(planet_->layout_cache_count());
     d["route_cache"] = static_cast<int64_t>(planet_->route_cache_count());
     d["river_cache"] = static_cast<int64_t>(planet_->river_cache_count());
@@ -344,6 +361,10 @@ void PlanetWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("drawn_ground", "x", "z", "level"), &PlanetWorld::drawn_ground);
     ClassDB::bind_method(D_METHOD("ray_ground", "ox", "oy", "oz", "dir", "exag", "level", "step", "top"), &PlanetWorld::ray_ground);
     ClassDB::bind_method(D_METHOD("height_bound", "x0", "z0", "x1", "z1"), &PlanetWorld::height_bound);
+    ClassDB::bind_method(D_METHOD("invalidate", "x0", "z0", "x1", "z1"), &PlanetWorld::invalidate);
+    ClassDB::bind_method(D_METHOD("page_reach", "level"), &PlanetWorld::page_reach);
+    ClassDB::bind_method(D_METHOD("chunk_reach", "level"), &PlanetWorld::chunk_reach);
+    ClassDB::bind_method(D_METHOD("ribbon_reach"), &PlanetWorld::ribbon_reach);
     ClassDB::bind_method(D_METHOD("page_images", "level", "px", "pz"), &PlanetWorld::page_images);
     ClassDB::bind_method(D_METHOD("max_level"), &PlanetWorld::max_level);
     ClassDB::bind_method(D_METHOD("chunk_size", "level"), &PlanetWorld::chunk_size);

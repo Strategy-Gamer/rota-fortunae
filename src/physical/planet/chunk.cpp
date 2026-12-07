@@ -21,6 +21,7 @@ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std:
 
 constexpr float SYMBOL_POPULATION = 25.f;  // people a place needs per 2^level to keep its buildings
 constexpr double TOWN_REACH = 6000.0;      // the farthest a town's buildings stand from its centre
+constexpr double ROUTE_MARGIN = 400.0;     // roads this near a chunk keep trees off and bridge water in it
 constexpr double OCC_CELL = 2.0;           // occupancy raster, metres
 constexpr double OCC_MARGIN = 16.0;
 constexpr int ROUTE_STREET_KIND = 5;       // ribbon kinds 5..7: town streets by level; ribbon.gdshader matches
@@ -208,8 +209,6 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
         else towns.emplace_back(pl, town(pl));
     }
 
-    // roads near the chunk: trees keep off them, and they bridge water
-    constexpr double ROUTE_MARGIN = 400.0;
     std::vector<RouteRef> routes;
     if (k <= 3) routes_in(x0 - ROUTE_MARGIN, z0 - ROUTE_MARGIN, x1 + ROUTE_MARGIN, z1 + ROUTE_MARGIN, k <= 1, routes);
 
@@ -314,6 +313,18 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
     stats_.chunk_ms_x1000.fetch_add(static_cast<std::uint64_t>(ms_since(t0) * 1000.0));
     return out;
 }
+
+// A chunk reads the pages under it (to a texel past its edge), the towns whose buildings can reach
+// it and, close in, the roads and tracks beside it. Places stand within BORDER_WANDER of their pixels.
+double Planet::chunk_reach(int k) const {
+    const int pl = page_level_for_symbol(k);
+    const double pages = page_reach(pl) + std::max(0.0, page_size(pl) - chunk_size(k)) + texel_size(pl);
+    const double roads = BORDER_WANDER + ROUTE_MARGIN + (k <= 1 ? link_reach(params()) : 0.0);
+    return std::max({ pages, BORDER_WANDER + TOWN_REACH, roads });
+}
+
+// A ribbon tile draws the roads and tracks through it and the streets of towns that reach it.
+double Planet::ribbon_reach() const { return BORDER_WANDER + std::max(TOWN_REACH, link_reach(params())); }
 
 Ribbon Planet::ribbon_tile(int what, int band, int tx, int tz) {
     const auto t0 = Clock::now();

@@ -28,6 +28,7 @@ constexpr int COAST_OCTAVES = 9;
 constexpr float RIVER_STEP = 40.f;      // metres between river curve samples
 constexpr float CATCHMENT = 1.4f;       // how far a settlement's fields reach, in multiples of its built-up and farmland radii
 constexpr double CLASS_WANDER = 2500.0;  // metres a vegetation or terrain class border strays from the map's
+constexpr double PLACE_WINDOW = 6000.0;  // settlements this far past a page's edge still shape its ground
 
 // Gradient noise on a lattice of the given spacing that wraps east-west with the world, sampled in
 // double precision so it stays exact on the far side of the planet.
@@ -318,6 +319,8 @@ std::shared_ptr<const PageData> Planet::page(int level, int px, int pz) {
     px = ((px % pages_x(level)) + pages_x(level)) % pages_x(level);
     const std::uint64_t key = (static_cast<std::uint64_t>(level) << 48) | (static_cast<std::uint64_t>(static_cast<std::uint32_t>(px)) << 24) | static_cast<std::uint32_t>(pz);
     std::uint64_t epoch = 0;
+    std::promise<std::shared_ptr<const PageData>> promise;
+    std::shared_future<std::shared_ptr<const PageData>> other;
     {
         std::lock_guard lock(page_mutex_);
         if (const auto* hit = pages_.get(key)) {
@@ -325,33 +328,57 @@ std::shared_ptr<const PageData> Planet::page(int level, int px, int pz) {
             return *hit;
         }
         epoch = invalidations_;
+        const auto it = making_.find(key);
+        if (it != making_.end() && it->second.first == epoch)
+            other = it->second.second;
+        else
+            making_[key] = { epoch, promise.get_future().share() };
+    }
+    if (other.valid()) {
+        stats_.page_waits.fetch_add(1);
+        return other.get();
     }
     std::shared_ptr<const PageData> made = generate_page(level, px, pz);
-    std::lock_guard lock(page_mutex_);
-    if (invalidations_ == epoch) pages_.put(key, made, page_cache_capacity);
+    {
+        std::lock_guard lock(page_mutex_);
+        if (invalidations_ == epoch) pages_.put(key, made, page_cache_capacity);
+        const auto it = making_.find(key);
+        if (it != making_.end() && it->second.first == epoch) making_.erase(it);
+    }
+    promise.set_value(made);
     return made;
 }
 
-void Planet::invalidate(const std::array<double, 4>& r) {
+// A page reads the places in its window, and a place stands on its location's pixels give or take a border's wander.
+double Planet::page_reach(int level) const { return BORDER_WANDER + PLACE_WINDOW + 2.0 * texel_size(level); }
+
+void Planet::invalidate(const std::vector<std::array<double, 4>>& rects, bool ground) {
     std::lock_guard lock(page_mutex_);
     ++invalidations_;
-    std::vector<std::uint64_t> drop;
-    for (const auto& kv : pages_.order) {
-        const PageData& pd = *kv.second;
-        const double s = page_size(pd.level);
-        const double x0 = pd.px * s, z0 = pd.pz * s;
-        // a rectangle may run past either edge of the map; test its wrapped copies too
-        bool hit = false;
-        for (int k = -1; k <= 1 && !hit; ++k) {
-            const double ox = k * width_m();
-            hit = r[0] + ox < x0 + s && r[2] + ox > x0 && r[1] < z0 + s && r[3] > z0;
+    if (ground) ++ground_invalidations_;
+    auto drop_from = [&](auto& lru) {
+        std::vector<std::uint64_t> drop;
+        for (const auto& kv : lru.order) {
+            const int level = static_cast<int>(kv.first >> 48);
+            const double s = page_size(level), m = page_reach(level);
+            const double x0 = static_cast<double>((kv.first >> 24) & 0xFFFFFF) * s - m, z0 = static_cast<double>(kv.first & 0xFFFFFF) * s - m;
+            const double x1 = x0 + s + 2.0 * m, z1 = z0 + s + 2.0 * m;
+            // a rectangle may run past either edge of the map; test its wrapped copies too
+            bool hit = false;
+            for (const auto& r : rects)
+                for (int k = -1; k <= 1 && !hit; ++k) {
+                    const double ox = k * width_m();
+                    hit = r[0] + ox < x1 && r[2] + ox > x0 && r[1] < z1 && r[3] > z0;
+                }
+            if (hit) drop.push_back(kv.first);
         }
-        if (hit) drop.push_back(kv.first);
-    }
-    for (const std::uint64_t k : drop) {
-        pages_.order.erase(pages_.index[k]);
-        pages_.index.erase(k);
-    }
+        for (const std::uint64_t k : drop) {
+            lru.order.erase(lru.index[k]);
+            lru.index.erase(k);
+        }
+    };
+    drop_from(pages_);
+    if (ground) drop_from(grounds_);
 }
 
 std::size_t Planet::page_cache_count() const {
@@ -361,6 +388,15 @@ std::size_t Planet::page_cache_count() const {
 
 std::size_t Planet::page_cache_bytes() const {
     return page_cache_count() * static_cast<std::size_t>(PAGE_TEXELS) * (8 + 12);
+}
+
+std::size_t Planet::ground_cache_count() const {
+    std::lock_guard lock(page_mutex_);
+    return grounds_.order.size();
+}
+
+std::size_t Planet::ground_cache_bytes() const {
+    return ground_cache_count() * static_cast<std::size_t>((PAGE_SIDE + 2) * (PAGE_SIDE + 2) * 2 + PAGE_TEXELS) * sizeof(float);
 }
 
 std::size_t Planet::layout_cache_count() const {
@@ -378,6 +414,40 @@ std::size_t Planet::river_cache_count() const {
     return river_lines_.order.size();
 }
 
+std::shared_ptr<const Planet::GroundPage> Planet::ground_page(int level, int px, int pz, const Params& p) {
+    const std::uint64_t key = (static_cast<std::uint64_t>(level) << 48) | (static_cast<std::uint64_t>(px) << 24) | static_cast<std::uint64_t>(pz);
+    std::uint64_t epoch = 0;
+    {
+        std::lock_guard lock(page_mutex_);
+        if (const auto* hit = grounds_.get(key)) {
+            stats_.ground_hits.fetch_add(1);
+            return *hit;
+        }
+        epoch = ground_invalidations_;
+    }
+    const double t = texel_size(level);
+    const double min_wl = 2.0 * t;
+    // data texel j is centred at (j + 0.5) texels from the page corner; the gutter is texel -1
+    const double ox = px * page_size(level) - 1.5 * t, oz = pz * page_size(level) - 1.5 * t; // centre of the ring outside the gutter
+    constexpr int G = PAGE_SIDE + 2;
+    auto out = std::make_shared<GroundPage>();
+    out->h.resize(static_cast<std::size_t>(G * G));
+    out->wl.resize(out->h.size());
+    out->river_wet.resize(static_cast<std::size_t>(PAGE_TEXELS));
+    RiverHit rh;
+    for (int j = 0; j < G; ++j)
+        for (int i = 0; i < G; ++i) {
+            const std::size_t k = static_cast<std::size_t>(j * G + i);
+            ground(ox + i * t, oz + j * t, min_wl, p, out->h[k], out->wl[k], &rh);
+            if (i < 1 || j < 1 || i > PAGE_SIDE || j > PAGE_SIDE) continue;
+            out->river_wet[static_cast<std::size_t>((j - 1) * PAGE_SIDE + i - 1)] =
+                rh.dist < rh.valley ? (1.f - smoothstep(rh.width * 0.5f, rh.valley, rh.dist)) * (0.5f + 0.5f * smoothstep(2500.f, 40000.f, rh.km2)) : 0.f;
+        }
+    std::lock_guard lock(page_mutex_);
+    if (ground_invalidations_ == epoch) grounds_.put(key, out, ground_cache_capacity);
+    return out;
+}
+
 std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
     const auto t0 = Clock::now();
     const Params p = params();
@@ -387,22 +457,15 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
     out->px = px;
     out->pz = pz;
     const double t = texel_size(level);
-    const double min_wl = 2.0 * t;
-    // data texel j is centred at (j + 0.5) texels from the page corner; the gutter is texel -1
-    const double ox = px * page_size(level) - 1.5 * t, oz = pz * page_size(level) - 1.5 * t; // centre of the ring outside the gutter
-    constexpr int G = PAGE_SIDE + 2;   // heights carry one more ring, for slopes at the gutter
-
-    std::vector<float> H(static_cast<std::size_t>(G * G)), WL(static_cast<std::size_t>(G * G));
-    std::vector<RiverHit> RH(static_cast<std::size_t>(G * G));
-    for (int j = 0; j < G; ++j)
-        for (int i = 0; i < G; ++i) {
-            const std::size_t k = static_cast<std::size_t>(j * G + i);
-            ground(ox + i * t, oz + j * t, min_wl, p, H[k], WL[k], &RH[k]);
-        }
+    const double ox = px * page_size(level) - 1.5 * t, oz = pz * page_size(level) - 1.5 * t;
+    constexpr int G = PAGE_SIDE + 2;
+    const std::shared_ptr<const GroundPage> gp = ground_page(level, px, pz, p);
+    const std::vector<float>& H = gp->h;
+    const std::vector<float>& WL = gp->wl;
 
     // settlements near the page shape fields and built-up ground; at coarse levels only seats count
     std::vector<Place> places;
-    const double reach = 6000.0 + 2.0 * t;
+    const double reach = PLACE_WINDOW + 2.0 * t;
     const double x0 = ox - reach, z0 = oz - reach, x1 = ox + G * t + reach, z1 = oz + G * t + reach;
     if (level <= 5) villages_in(x0, z0, x1, z1, p, places);
     seats_in(x0, z0, x1, z1, places);
@@ -451,8 +514,7 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                     wetland += lg.topography == TOPO_WETLANDS ? w : 0.f;
                 }
             }
-            const RiverHit& rh = RH[g];
-            float wet = rh.dist < rh.valley ? (1.f - smoothstep(rh.width * 0.5f, rh.valley, rh.dist)) * (0.5f + 0.5f * smoothstep(2500.f, 40000.f, rh.km2)) : 0.f;
+            float wet = gp->river_wet[o];
             if (wetland > 0.f) wet = std::max(wet, wetland * (0.55f + 0.35f * noise::fbm(dx / 900.f, dz / 900.f, 2, 77)));
             const float ai = bil(moist_) / 100.f * (0.9f + 0.2f * noise::fbm(dx / 30000.f, dz / 30000.f, 2, 91)) + 0.6f * wet;
             const float alpine = 1.f - smoothstep(-2.5f, 1.5f, T);

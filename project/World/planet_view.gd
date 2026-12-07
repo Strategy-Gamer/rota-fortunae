@@ -17,6 +17,11 @@ const MAP_PATH := "res://MapData/provinces.png"
 const PLANET_DIR := "res://World/Planet"
 const HEIGHT_OFFSET := 12000.0  # tools/world_import/build_planet.py
 const HEIGHT_SCALE := 2.0
+const DIRTY_KEPT := 8
+const EVERYWHERE := Rect2(-1e12, -1e12, 2e12, 2e12)
+
+## A change to the world has been drawn everywhere the view looks: what it reached and what it cost.
+signal change_settled(info: Dictionary)
 
 var pages := PlanetPages.new()
 var ribbons := PlanetRibbons.new()
@@ -28,8 +33,12 @@ var vt_debug := 0
 var loaded := false
 var load_ms := 0.0
 var rebases := 0
+var show_dirty := false
+var last_change := {}
 var _labels_cache: Array = []   # [name, render position, population], by population
 var _labels_age := INF
+var _dirty: Array = []          # [land, roads] rectangles of each recent change, oldest first
+var _change := {}               # the change followed until the view settles
 
 func _make_world() -> Object:
 	return PlanetWorld.new()
@@ -64,6 +73,9 @@ func load_planet() -> String:
 	build_archetypes()
 	chunks.wrap_width = world.width_m()
 	chunks.local_positions = true
+	chunks.reach.clear()
+	for k in world.max_level() + 1:
+		chunks.reach.append(world.chunk_reach(k))
 	set_uniform("rf_vt_hw", pages.hw)
 	set_uniform("rf_vt_a", pages.layer_a)
 	set_uniform("rf_vt_b", pages.layer_b)
@@ -137,6 +149,8 @@ func _process(delta: float) -> void:
 	_handle_keys(delta)
 	if not loaded:
 		return
+	if _regen_at >= 0 and Time.get_ticks_msec() >= _regen_at:
+		_apply_queued()
 	_rebase()
 	if _view_rect.has_area():
 		_max_height = world.height_bound(origin_x + _view_rect.position.x, origin_z + _view_rect.position.y,
@@ -178,30 +192,92 @@ func _process(delta: float) -> void:
 	if _labels_age >= LABEL_SECONDS:
 		_refresh_labels(x0, z0, x1, z1)
 	_labels.queue_redraw()
+	if not _change.is_empty() and settled():
+		_finish_change()
 	frame_ms = (Time.get_ticks_usec() - t0) / 1000.0
 
 # ---------------------------------------------------------------- the mock simulation
 
 ## Changes a location's mock state and regenerates only what it can reach. Returns the world
-## rectangle it dirtied as [x0, z0, x1, z1].
-func set_location_state(location: int, values: Dictionary) -> PackedFloat64Array:
-	var r: PackedFloat64Array = world.set_location_state(location, values)
-	_invalidate(r[0], r[1], r[2], r[3])
-	return r
+## rectangles it dirtied.
+func set_location_state(location: int, values: Dictionary) -> Array[Rect2]:
+	var reach: Dictionary = world.set_location_state(location, values)
+	var land := _rects(reach.land)
+	var roads := _rects(reach.roads)
+	_invalidate(land, roads, world.location_info(location).name)
+	var all := land.duplicate()
+	all.append_array(roads)
+	return all
+
+static func _rects(r: PackedFloat64Array) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for i in range(0, r.size(), 4):
+		out.append(Rect2(r[i], r[i + 1], r[i + 2] - r[i], r[i + 3] - r[i + 1]))
+	return out
 
 func set_era(era: float) -> void:
 	world.set_era(era)
-	_invalidate(-1e12, -1e12, 1e12, 1e12)
+	_invalidate([EVERYWHERE], [], "era")
 
-func set_planet_param(key: String, value: float) -> void:
-	world.set_param(key, value)
-	_invalidate(-1e12, -1e12, 1e12, 1e12)
+## Regenerates everything, as a change without a known reach would have to.
+func regenerate_all() -> void:
+	world.invalidate(EVERYWHERE.position.x, EVERYWHERE.position.y, EVERYWHERE.end.x, EVERYWHERE.end.y)
+	_invalidate([EVERYWHERE], [], "everything")
 
-func _invalidate(x0: float, z0: float, x1: float, z1: float) -> void:
-	pages.invalidate(x0, z0, x1, z1)
-	ribbons.invalidate(x0, z0, x1, z1)
-	chunks.invalidate([Rect2(x0, z0, x1 - x0, z1 - z0)])
+## True from a change until the view has drawn it.
+func changing() -> bool:
+	return not _change.is_empty()
+
+func _apply_queued() -> void:
+	for key in _queued_params:
+		world.set_param(key, _queued_params[key])
+	var what := ", ".join(_queued_params.keys())
+	_queued_params.clear()
+	_regen_at = -1
+	_invalidate([EVERYWHERE], [], what)
+
+## Marks what world rectangles reach out of date, and follows the change until the view has redrawn it.
+## Land rectangles reach everything drawn; road rectangles only objects and road ribbons.
+func _invalidate(land: Array[Rect2], roads: Array[Rect2], what: String) -> void:
+	var view_pages := pages.needed
+	var view_chunks := chunks.needed_count()
+	var view_ribbons := ribbons.needed_count()
+	var map := Rect2(0.0, 0.0, world.width_m(), world.depth_m())
+	var rects := land.duplicate()
+	rects.append_array(roads)
+	var area := 0.0
+	for r in rects:
+		area += r.intersection(map).get_area() if r.size.x < map.size.x else map.get_area()
+	_change = {
+		"what": what, "rects": rects, "share": minf(area / map.get_area(), 1.0),
+		"pages_reached": pages.invalidate(land),
+		"ribbons_reached": ribbons.invalidate(rects),
+		"chunks_reached": chunks.invalidate(rects),
+		"view_pages": view_pages, "view_chunks": view_chunks, "view_ribbons": view_ribbons,
+		"start_us": Time.get_ticks_usec(),
+		"pages0": pages.generated, "page_ms0": pages.generate_ms,
+		"chunks0": chunks.builds, "chunk_ms0": chunks.build_ms_total,
+		"ribbons0": ribbons.builds, "ribbon_ms0": ribbons.build_ms,
+	}
+	if land[0].size.x < map.size.x:
+		_dirty.append([land, roads])
+		if _dirty.size() > DIRTY_KEPT:
+			_dirty.pop_front()
 	_labels_age = INF
+
+func _finish_change() -> void:
+	var c := _change
+	_change = {}
+	last_change = {
+		"what": c.what, "rects": c.rects, "map_share": c.share,
+		"settle_ms": (Time.get_ticks_usec() - c.start_us) / 1000.0,
+		"pages_reached": c.pages_reached, "chunks_reached": c.chunks_reached, "ribbons_reached": c.ribbons_reached,
+		"view_pages": c.view_pages, "view_chunks": c.view_chunks, "view_ribbons": c.view_ribbons,
+		"pages_built": pages.generated - c.pages0, "page_ms": pages.generate_ms - c.page_ms0,
+		"chunks_built": chunks.builds - c.chunks0, "chunk_ms": chunks.build_ms_total - c.chunk_ms0,
+		"ribbons_built": ribbons.builds - c.ribbons0, "ribbon_ms": ribbons.build_ms - c.ribbon_ms0,
+	}
+	change_settled.emit(last_change)
 
 # ---------------------------------------------------------------- picking and labels
 
@@ -217,8 +293,8 @@ func screen_to_ground(screen_pos: Vector2) -> Vector3:
 		return Vector3.INF
 	return Vector3(hit[0] - origin_x, hit[1], hit[2] - origin_z)
 
-func inspect_at(p: Vector3) -> Array:
-	return world.inspect(origin_x + p.x, origin_z + p.z)
+func to_world(p: Vector3) -> Vector3:
+	return Vector3(origin_x + p.x, p.y, origin_z + p.z)
 
 func _refresh_labels(x0: float, z0: float, x1: float, z1: float) -> void:
 	_labels_age = 0.0
@@ -239,6 +315,13 @@ func _draw_labels() -> void:
 				var g: Vector2 = world.drawn_ground(k.x, k.y, vt_level)
 				pts.append(ground_to_screen(Vector3(k.x - origin_x, maxf(g.x, g.y), k.y - origin_z)))
 			_labels.draw_polyline(pts, colours[e[1] % colours.size()], 1.0)
+	if show_dirty:
+		for i in _dirty.size():
+			var a := 0.35 + 0.65 * float(i + 1) / _dirty.size()
+			for r: Rect2 in _dirty[i][0]:
+				_draw_world_rect(r, Color(1.0, 0.25, 0.2, a), 2.0)
+			for r: Rect2 in _dirty[i][1]:
+				_draw_world_rect(r, Color(1.0, 0.8, 0.2, a), 2.0)
 	if not show_labels:
 		return
 	var font := get_theme_default_font()
@@ -260,6 +343,20 @@ func _draw_labels() -> void:
 		_labels.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 5, Color(0.12, 0.1, 0.08, 0.9))
 		_labels.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1.0, 0.97, 0.88))
 
+## Outlines a world rectangle on the drawn ground, at whichever copy of it lies nearest the view.
+func _draw_world_rect(r: Rect2, colour: Color, width: float) -> void:
+	var w: float = world.width_m()
+	var dx := roundf((origin_x + target.x - r.get_center().x) / w) * w
+	var corners := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y), r.position]
+	var pts := PackedVector2Array()
+	for i in 4:
+		for k in 16:
+			var q: Vector2 = (corners[i] as Vector2).lerp(corners[i + 1], k / 16.0) + Vector2(dx, 0.0)
+			var g: Vector2 = world.drawn_ground(q.x, clampf(q.y, 0.0, world.depth_m()), vt_level)
+			pts.append(ground_to_screen(Vector3(q.x - origin_x, maxf(g.x, g.y), q.y - origin_z)))
+	pts.append(pts[0])
+	_labels.draw_polyline(pts, colour, width)
+
 # ---------------------------------------------------------------- diagnostics
 
 func render_stats() -> Dictionary:
@@ -270,6 +367,7 @@ func render_stats() -> Dictionary:
 		"origin": Vector2(origin_x, origin_z),
 		"rebases": rebases,
 		"pages_resident": pages.resident_count(),
+		"pages_stale": pages.stale_count(),
 		"pages_by_level": by_level,
 		"pages_needed": pages.needed,
 		"pages_missing": pages.missing,
@@ -288,5 +386,5 @@ func render_stats() -> Dictionary:
 
 ## True once everything the view wants is on screen.
 func settled() -> bool:
-	return loaded and pages.missing == 0 and pages.pending_count() == 0 and ribbons.pending_count() == 0 \
+	return loaded and pages.missing == 0 and pages.outdated == 0 and pages.pending_count() == 0 and ribbons.pending_count() == 0 \
 		and (chunks.settled or not show_objects or mpp > OBJECTS_MAX_MPP)

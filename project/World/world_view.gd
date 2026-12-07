@@ -665,7 +665,8 @@ func _gui_input(event: InputEvent) -> void:
 			grab_focus()
 			var p := screen_to_ground(mb.position)
 			if p != Vector3.INF and not generating:
-				inspected.emit(p, inspect_at(p))
+				var w := to_world(p)
+				inspected.emit(w, world.inspect(w.x, w.z))
 		accept_event()
 	elif event is InputEventMouseMotion and _drag:
 		pan_screen(-(event as InputEventMouseMotion).relative / pixel_scale)
@@ -677,9 +678,9 @@ func _gui_input(event: InputEvent) -> void:
 			KEY_R: pitch = clampf(pitch + 5.0, 25.0, 89.0)
 			KEY_F: pitch = clampf(pitch - 5.0, 25.0, 89.0)
 
-## What the backend knows about a ground point under the cursor, as [label, value] rows.
-func inspect_at(p: Vector3) -> Array:
-	return world.inspect(p.x, p.z)
+## A render-space point as a world position.
+func to_world(p: Vector3) -> Vector3:
+	return p
 
 ## The ground point under a screen position, by marching the view ray over the heights.
 func screen_to_ground(screen_pos: Vector2) -> Vector3:

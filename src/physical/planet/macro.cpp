@@ -680,19 +680,63 @@ WorldState::Location Planet::state(std::uint32_t id) const {
     return id < state_.size() ? state_[id] : WorldState::Location{};
 }
 
-std::array<double, 4> Planet::set_state(std::uint32_t id, const WorldState::Location& s) {
-    if (id >= state_.size()) return { 0, 0, 0, 0 };
+Planet::StateReach Planet::set_state(std::uint32_t id, const WorldState::Location& s) {
+    if (id >= state_.size()) return {};
+    const Params p = params();
+    const float era_now = era();
+    // a road's class and railway hang on both its ends, so a change can redraw a neighbour's half and seat
+    std::vector<std::uint32_t> neighbours;
     {
         std::unique_lock lock(state_mutex_);
+        const std::vector<int>& edges = loc_edges_[id];
+        std::vector<std::pair<int, bool>> before;
+        for (const int e : edges) before.emplace_back(edge_kind_locked(e, era_now), edge_rail_locked(e, era_now, p));
         state_[id] = s;
+        for (std::size_t i = 0; i < edges.size(); ++i) {
+            if (std::make_pair(edge_kind_locked(edges[i], era_now), edge_rail_locked(edges[i], era_now, p)) == before[i]) continue;
+            const TrunkEdge& e = edges_[static_cast<std::size_t>(edges[i])];
+            neighbours.push_back(e.a == id ? e.b : e.a);
+        }
     }
-    // fields, villages and the seat stay inside the location, give or take a catchment; roads to
-    // its neighbours change class along their whole half
-    const LocationGeo& g = locs_[id];
-    const double margin = 4.0 * params().human.village_spacing + 0.5 * PIXEL_M;
-    std::array<double, 4> r = { g.bounds[0] - margin, g.bounds[1] - margin, g.bounds[2] + margin, g.bounds[3] + margin };
-    invalidate(r);
-    return r;
+    std::sort(neighbours.begin(), neighbours.end());
+    neighbours.erase(std::unique(neighbours.begin(), neighbours.end()), neighbours.end());
+    // the location's pixels, as runs merged down the rows they repeat in, and its seat, which a port
+    // may have walked out of them
+    auto cover = [&](std::uint32_t l, std::vector<std::array<double, 4>>& rects) {
+        const LocationGeo& g = locs_[l];
+        if (g.has_seat) rects.push_back({ g.seat_x, g.seat_z, g.seat_x + 1.0, g.seat_z + 1.0 });
+        const int x0 = static_cast<int>(std::floor(g.bounds[0] / PIXEL_M)), x1 = static_cast<int>(std::ceil(g.bounds[2] / PIXEL_M));
+        const int y0 = static_cast<int>(std::floor(g.bounds[1] / PIXEL_M)), y1 = static_cast<int>(std::ceil(g.bounds[3] / PIXEL_M));
+        std::vector<std::pair<int, int>> prev, runs;
+        std::vector<std::size_t> prev_rect, rect_of;
+        for (int y = y0; y < y1; ++y) {
+            runs.clear();
+            for (int x = x0; x < x1; ++x) {
+                if (geo_.pixel_location[pix(wrap_px(x), y)] != l) continue;
+                if (!runs.empty() && runs.back().second == x) runs.back().second = x + 1;
+                else runs.push_back({ x, x + 1 });
+            }
+            rect_of.assign(runs.size(), 0);
+            for (std::size_t i = 0; i < runs.size(); ++i) {
+                const auto same = std::find(prev.begin(), prev.end(), runs[i]);
+                if (same != prev.end()) {
+                    rect_of[i] = prev_rect[static_cast<std::size_t>(same - prev.begin())];
+                    rects[rect_of[i]][3] = (y + 1) * PIXEL_M;
+                } else {
+                    rect_of[i] = rects.size();
+                    rects.push_back({ runs[i].first * PIXEL_M, y * PIXEL_M, runs[i].second * PIXEL_M, (y + 1) * PIXEL_M });
+                }
+            }
+            std::swap(prev, runs);
+            std::swap(prev_rect, rect_of);
+        }
+    };
+    StateReach reach;
+    cover(id, reach.land);
+    // whole neighbours, not the roads' own boxes: routing a road's new class here would stall the caller
+    for (const std::uint32_t l : neighbours) cover(l, reach.roads);
+    invalidate(reach.land, false);  // pages draw no roads
+    return reach;
 }
 
 float Planet::era() const {
@@ -705,7 +749,7 @@ void Planet::set_era(float e) {
         std::unique_lock lock(state_mutex_);
         era_ = e;
     }
-    invalidate({ -1e30, -1e30, 1e30, 1e30 });
+    invalidate({ { -1e30, -1e30, 1e30, 1e30 } }, false);
 }
 
 Params Planet::params() const {
@@ -719,7 +763,7 @@ void Planet::set_params(const Params& p) {
         params_ = p;
     }
     params_version_.fetch_add(1);
-    invalidate({ -1e30, -1e30, 1e30, 1e30 });
+    invalidate({ { -1e30, -1e30, 1e30, 1e30 } }, true);
     {
         std::lock_guard lock(layout_mutex_);
         layouts_.clear();

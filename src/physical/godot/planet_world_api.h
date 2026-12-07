@@ -44,6 +44,11 @@ public:
     // [x, y, z] where a ray from (ox, oy, oz) first meets the drawn ground, or empty
     PackedFloat64Array ray_ground(double ox, double oy, double oz, const Vector3& dir, float exag, int level, double step, float top);
     float height_bound(double x0, double z0, double x1, double z1) const;
+    void invalidate(double x0, double z0, double x1, double z1);  // drops cached pages and their ground in the rectangle
+    // how far past its own rectangle an item reads a location's places, roads and borders
+    double page_reach(int level) const;
+    double chunk_reach(int level) const;
+    double ribbon_reach() const;
 
     // generation
     Array page_images(int level, int px, int pz);  // [height+water RGF, A, B, C RGBA8], PAGE_SIDE square
@@ -64,7 +69,8 @@ public:
     int find_location(const String& name) const;
     Dictionary location_info(int location) const;
     Dictionary location_state(int location) const;
-    PackedFloat64Array set_location_state(int location, const Dictionary& values); // the world rect it dirties
+    // the world rects it dirties as {land, roads} (see Planet::StateReach), x0, z0, x1, z1 each
+    Dictionary set_location_state(int location, const Dictionary& values);
     float get_era() const;
     void set_era(float era);
 

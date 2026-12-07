@@ -171,28 +171,37 @@ func set_origin(x: float, z: float) -> void:
 		if t.inst.is_valid():
 			RenderingServer.instance_set_transform(t.inst, _corner(t))
 
-## Marks tiles in the world rectangle out of date.
-func invalidate(x0: float, z0: float, x1: float, z1: float) -> void:
+## Marks tiles the world rectangles reach out of date. Returns how many cached or in-flight tiles they reached.
+func invalidate(rects: Array[Rect2]) -> int:
 	var w: float = planet.width_m()
+	var reach: float = planet.ribbon_reach()
+	var box := rects[0]
+	for r in rects:
+		box = box.merge(r)
+	var n := 0
 	for key in _tiles:
 		var t: Dictionary = _tiles[key]
-		if _touches(t.band, t.tx, t.tz, x0, z0, x1, z1, w):
+		if _touches(t.band, t.tx, t.tz, rects, box, w, reach):
 			_stale[key] = true
+			n += 1
 	for key in _pending:
 		var tx: int = ((key >> 24) & 0xFFFFFF) - (1 << 23)
-		if _touches((key >> 52) & 15, tx, key & 0xFFFFFF, x0, z0, x1, z1, w):
+		if _touches((key >> 52) & 15, tx, key & 0xFFFFFF, rects, box, w, reach):
 			_redo[key] = true
+			n += 1
+	return n
 
-func _touches(band: int, tx: int, tz: int, x0: float, z0: float, x1: float, z1: float, w: float) -> bool:
+func _touches(band: int, tx: int, tz: int, rects: Array[Rect2], box: Rect2, w: float, reach: float) -> bool:
 	var size: float = planet.ribbon_tile_size(band)
-	var margin := size * 0.5
-	var px := fposmod(tx * size, w)
-	var pz := tz * size
-	if z1 <= pz - margin or z0 >= pz + size + margin:
-		return false
-	for shift in [-w, 0.0, w]:
-		if x0 + shift < px + size + margin and x1 + shift > px - margin:
-			return true
+	# a tile carries ribbons a little past its edges
+	var tile := Rect2(fposmod(tx * size, w), tz * size, size, size).grow(size * 0.5 + reach)
+	for shift in [0.0, -w, w]:
+		var t := Rect2(tile.position + Vector2(shift, 0.0), tile.size)
+		if not t.intersects(box):
+			continue
+		for r in rects:
+			if t.intersects(r):
+				return true
 	return false
 
 func wait_idle() -> void:
@@ -211,6 +220,9 @@ func clear() -> void:
 
 func tile_count() -> int:
 	return _tiles.size()
+
+func needed_count() -> int:
+	return _needed.size()
 
 func pending_count() -> int:
 	return _pending.size()

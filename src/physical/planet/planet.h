@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <future>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -26,6 +27,7 @@ namespace rota::physical::planet {
 // chunk by chunk, so memory follows the view, not the map. See docs/WORLD_RENDERER.md.
 
 constexpr double PIXEL_M = 6144.0;        // render metres per sim map pixel
+constexpr double BORDER_WANDER = 0.5 * PIXEL_M; // farther than a roughened border or a road's border crossing strays
 constexpr double TEXEL0_M = 16.0;         // ground texel at page level 0
 constexpr int PAGE_DATA = 64;             // data texels per page side
 constexpr int PAGE_SIDE = PAGE_DATA + 2;  // with a one-texel gutter, so bilinear filtering never crosses pages
@@ -122,7 +124,8 @@ struct Town {
 };
 
 struct Stats {
-    std::atomic<std::uint64_t> pages_generated{ 0 }, page_hits{ 0 }, page_ms_x1000{ 0 };
+    std::atomic<std::uint64_t> pages_generated{ 0 }, page_hits{ 0 }, page_waits{ 0 }, page_ms_x1000{ 0 };
+    std::atomic<std::uint64_t> ground_hits{ 0 };
     std::atomic<std::uint64_t> chunks_built{ 0 }, chunk_ms_x1000{ 0 };
     std::atomic<std::uint64_t> ribbons_built{ 0 }, ribbon_ms_x1000{ 0 };
     std::atomic<std::uint64_t> layouts_grown{ 0 }, layout_hits{ 0 }, layout_ms_x1000{ 0 };
@@ -159,9 +162,14 @@ public:
     std::uint32_t find_location(const std::string& name) const;
     std::uint32_t location_at(double x, double z) const; // the location owning a point, borders roughened
 
-    // Mock sim state. A change returns the world rectangle whose content it can alter.
+    // Mock sim state. A change returns the world rectangles whose content it can alter; an item is
+    // out of date where they come within its reach (below).
+    struct StateReach {
+        std::vector<std::array<double, 4>> land;   // the location's pixels and seat: ground pages, objects and roads
+        std::vector<std::array<double, 4>> roads;  // neighbours whose road changed class: only roads and towns
+    };
     WorldState::Location state(std::uint32_t id) const;
-    std::array<double, 4> set_state(std::uint32_t id, const WorldState::Location& s);
+    StateReach set_state(std::uint32_t id, const WorldState::Location& s);
     float era() const;
     void set_era(float era);
     Params params() const;
@@ -182,16 +190,25 @@ public:
     bool ray_ground(const std::array<double, 3>& o, const std::array<double, 3>& d, float exag, int level, double step, float top,
         std::array<double, 3>& hit);
     float height_bound(double x0, double z0, double x1, double z1) const; // no ground in the rectangle rises above this
-    void invalidate(const std::array<double, 4>& rect);   // drops cached pages in the rectangle
+    // How far past its own rectangle each kind of item reads places, roads and location borders.
+    double page_reach(int level) const;
+    double chunk_reach(int k) const;
+    double ribbon_reach() const;
+    // Drops cached pages the rectangles reach; with ground, also the physical ground they were made
+    // from, which no change of state alters.
+    void invalidate(const std::vector<std::array<double, 4>>& rects, bool ground);
 
     // Diagnostics.
     Stats& stats() { return stats_; }
     std::size_t page_cache_count() const;
     std::size_t page_cache_bytes() const;
+    std::size_t ground_cache_count() const;
+    std::size_t ground_cache_bytes() const;
     std::size_t layout_cache_count() const;
     std::size_t route_cache_count() const;
     std::size_t river_cache_count() const;
     std::size_t page_cache_capacity = 1536;
+    std::size_t ground_cache_capacity = 1024;
     std::size_t layout_cache_capacity = 2048;
     std::size_t route_cache_capacity = 8192;
     std::size_t river_cache_capacity = 8192;
@@ -280,6 +297,15 @@ private:
     mutable std::mutex page_mutex_;
     Lru<std::shared_ptr<const PageData>> pages_;
     std::uint64_t invalidations_ = 0;  // under page_mutex_; a page made across one is not cached
+    // pages being made, with the invalidation count they started under: a second request for one
+    // waits for it instead of making it again (under page_mutex_)
+    std::unordered_map<std::uint64_t, std::pair<std::uint64_t, std::shared_future<std::shared_ptr<const PageData>>>> making_;
+    struct GroundPage {               // the ground under a page, as no change of state alters it
+        std::vector<float> h, wl;     // PAGE_SIDE + 2 squared: one more ring, for slopes at the gutter
+        std::vector<float> river_wet; // PAGE_SIDE squared
+    };
+    Lru<std::shared_ptr<const GroundPage>> grounds_;  // under page_mutex_, keyed as pages
+    std::uint64_t ground_invalidations_ = 0;
     mutable std::mutex layout_mutex_;
     Lru<std::shared_ptr<const CachedLayout>> layouts_;
     Lru<std::shared_ptr<const Town>> towns_;
@@ -319,9 +345,11 @@ private:
     void ground(double x, double z, double min_wavelength, const Params& p, float& h, float& wl, RiverHit* river) const;
     std::shared_ptr<const RiverLine> river_line(int node) const;
     std::shared_ptr<PageData> generate_page(int level, int px, int pz);
+    std::shared_ptr<const GroundPage> ground_page(int level, int px, int pz, const Params& p);
 
     // --- places and routes (places.cpp). "Locked" helpers expect the caller to hold state_mutex_. ---
     int village_columns(const Params& p) const;
+    double link_reach(const Params& p) const;  // how far past a rectangle villages' tracks are looked for
     bool village_at_locked(int gi, int gj, const Params& p, float era, Place& out) const;
     Place seat_place_locked(std::uint32_t loc, const Params& p, float era) const;
     float site_suitability(double x, double z) const;

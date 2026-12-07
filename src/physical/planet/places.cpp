@@ -25,6 +25,7 @@ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std:
 constexpr int BIN_PX = 16;              // seat and location bins, in sim pixels
 constexpr double ROAD_STEP = 250.0;     // metres between a trunk road's refined points
 constexpr double TRACK_STEP = 80.0;
+constexpr double LINK_GATHER = 2.5;     // village spacings past a rectangle within which villages' tracks are looked for
 constexpr int DX8[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
 constexpr int DY8[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 
@@ -500,6 +501,8 @@ std::shared_ptr<const Route> Planet::village_link(const Place& v, const Params& 
     return made;
 }
 
+double Planet::link_reach(const Params& p) const { return LINK_GATHER * p.human.village_spacing; }
+
 void Planet::routes_in(double x0, double z0, double x1, double z1, bool links, std::vector<RouteRef>& out) {
     const Params p = params();
     const float era_now = era();
@@ -529,7 +532,7 @@ void Planet::routes_in(double x0, double z0, double x1, double z1, bool links, s
     }
     for (const Want& w : want) keep(trunk_half(w.edge, w.from_b, w.kind));
     if (links) {
-        const double reach = 2.5 * p.human.village_spacing;
+        const double reach = link_reach(p);
         std::vector<Place> villages;
         villages_in(x0 - reach, z0 - reach, x1 + reach, z1 + reach, p, villages);
         for (const Place& v : villages) keep(village_link(v, p));

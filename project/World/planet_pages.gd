@@ -23,6 +23,7 @@ var table: ImageTexture
 
 var _levels := 0
 var _top := 0
+var _reach := PackedFloat64Array()  # per level: how far past a page its content reads
 var _table: Image
 var _table_dirty := false
 var _slot_key := PackedInt64Array()  # table slot -> key of the page it points at, -1 if none
@@ -43,6 +44,7 @@ var _base: Array = []                # keys of the top level
 # diagnostics
 var needed := 0                 # pages the view wants
 var missing := 0                # of those at the view's own level, how many aren't resident
+var outdated := 0               # pages the view wants that are resident but stale
 var requests := 0
 var generated := 0
 var generate_ms := 0.0
@@ -57,6 +59,9 @@ func setup(p) -> void:
 	planet = p
 	_levels = planet.page_levels()
 	_top = _levels - 1
+	_reach.clear()
+	for l in _levels:
+		_reach.append(planet.page_reach(l))
 	var side: int = planet.page_side()
 	var blank_hw := Image.create_empty(side, side, false, Image.FORMAT_RGF)
 	var blank := Image.create_empty(side, side, false, Image.FORMAT_RGBA8)
@@ -98,20 +103,24 @@ func base_ready() -> bool:
 
 ## Wants the pages that draw the world rectangle [x0, x1) x [z0, z1) at a page level: the view's own
 ## level with a ring around it, and the coarser levels under it. Coarse pages and pages near the
-## centre are made first.
+## centre are made first, and out-of-date pages of the coarsest level last.
 func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 	_frame += 1
 	var want: Array = []
+	var stale_base: Array = []           # still drawing, so refreshed after the view's own pages
 	for key in _base:
 		var layer: int = _layer_of.get(key, -1)
-		if layer >= 0:
-			_point(key, layer)
-		if layer < 0 or _stale.has(key):
+		if layer < 0:
 			want.append(key)
+			continue
+		_point(key, layer)
+		if _stale.has(key):
+			stale_base.append(key)
 	var cx := (x0 + x1) * 0.5
 	var cz := (z0 + z1) * 0.5
 	needed = 0
 	missing = 0
+	outdated = 0
 	for l in range(mini(level + COARSER_LEVELS, _top - 1), level - 1, -1):
 		var size: float = planet.page_size(l)
 		var ring := RING if l == level else 0
@@ -132,6 +141,7 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 					_point(key, layer)
 					if not _stale.has(key):
 						continue
+					outdated += 1
 				elif l == level:
 					missing += 1
 				var dx := (i + 0.5) * size - cx
@@ -140,6 +150,9 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 		near.sort()
 		for e in near:
 			want.append(e[1])
+	if level + COARSER_LEVELS >= _top:
+		outdated += stale_base.size()  # the coarsest level is one the view draws
+	want.append_array(stale_base)
 	_apply_results()
 	for key in want:
 		if _pending.size() >= max_in_flight:
@@ -245,25 +258,35 @@ func _point(key: int, layer: int) -> void:
 	_table.set_pixel(slot % WINDOW, slot / WINDOW, Color(layer, (key >> 20) & 0xFFFFF, key & 0xFFFFF, 1.0))
 	_table_dirty = true
 
-## Marks pages in the world rectangle out of date: they keep drawing until their replacements arrive.
-func invalidate(x0: float, z0: float, x1: float, z1: float) -> void:
+## Marks pages the world rectangles reach out of date: they keep drawing until their replacements
+## arrive. Returns how many resident or in-flight pages they reached.
+func invalidate(rects: Array[Rect2]) -> int:
 	var w: float = planet.width_m()
+	var box := rects[0]
+	for r in rects:
+		box = box.merge(r)
+	var n := 0
 	for key in _layer_of:
-		if _touches(key, x0, z0, x1, z1, w):
+		if _touches(key, rects, box, w):
 			_stale[key] = true
+			n += 1
 	for key in _pending:
-		if _touches(key, x0, z0, x1, z1, w):
+		if _touches(key, rects, box, w):
 			_redo[key] = true
+			n += 1
+	return n
 
-func _touches(key: int, x0: float, z0: float, x1: float, z1: float, w: float) -> bool:
+## Whether a page, widened by how far its content reads (PlanetWorld.page_reach), meets any rectangle.
+func _touches(key: int, rects: Array[Rect2], box: Rect2, w: float) -> bool:
 	var size: float = planet.page_size(key >> 40)
-	var px := ((key >> 20) & 0xFFFFF) * size
-	var pz := (key & 0xFFFFF) * size
-	if z1 <= pz or z0 >= pz + size:
-		return false
-	for shift in [-w, 0.0, w]:
-		if x0 + shift < px + size and x1 + shift > px:
-			return true
+	var page := Rect2(((key >> 20) & 0xFFFFF) * size, (key & 0xFFFFF) * size, size, size).grow(_reach[key >> 40])
+	for shift in [0.0, -w, w]:
+		var p := Rect2(page.position + Vector2(shift, 0.0), page.size)
+		if not p.intersects(box):
+			continue
+		for r in rects:
+			if p.intersects(r):
+				return true
 	return false
 
 func wait_idle() -> void:
@@ -280,6 +303,9 @@ func pending_count() -> int:
 
 func resident_count() -> int:
 	return _layer_of.size()
+
+func stale_count() -> int:
+	return _stale.size()
 
 ## Resident pages per level, for the diagnostics panel.
 func resident_by_level() -> PackedInt32Array:
