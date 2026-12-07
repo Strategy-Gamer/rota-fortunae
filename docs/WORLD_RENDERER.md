@@ -95,10 +95,17 @@ it back must restore the original.
 
 **Symbol levels bound detail by the screen, not the world.**
 - Level *k* = round(log2(metres per pixel / 3)). Level-*k* chunks are 1024·2^k m across. A
-  building is a few pixels at every level: at 6 m/px a town shows its streets of houses, at 40 m/px
-  a town is many roofs and a village one or two, and at 400 m/px towns keep a symbol.
-- At level *k* an object stands for 2^k of its kind: buildings merge into representatives. A
-  settlement keeps a symbol only while it's large enough for the level.
+  building is a few pixels at every level: at 6 m/px a town shows its streets of houses and at
+  40 m/px a town is many roofs and a village one or two.
+- At level *k* an object stands for 2^k of its kind: buildings merge into representatives, one per
+  cell of their place's own layout. A settlement keeps a symbol only while it's large enough for
+  the level.
+- Past the village tier, places are larger than life, for a game map's readability: a seat is
+  drawn as it is at that tier, magnified about a point so it keeps its size on screen (a dozen
+  buildings for a modest seat at 400 m/px, dozens for a great city). The object shader makes the
+  magnification continuous between levels and keeps each building on the drawn ground. A place on
+  the sea grows from its shore, so it spreads along the coast and inland rather than over the
+  water. Villages are drawn true to size and only up to the village tier.
 - Instance counts per screen stay roughly flat from a village to a continent, and chunks
   crossfade (dithered) across a level change.
 
@@ -140,12 +147,13 @@ These live in two places and must change together:
 - Ribbon kinds (streets are kinds 5–7, `ROUTE_STREET_KIND`), and the levels at which tracks and
   streets vanish ↔ `ribbon.gdshader`, `TILED_RIBBONS` in `world_view.gd` and the limits in
   `planet_ribbons.gd`.
-- The 16-float instance layout ↔ `object.gdshader` and `object_chunks.gd`.
+- The 16-float instance layout ↔ `rf_object.gdshaderinc` and `object_chunks.gd`; how magnified
+  places pack their buildings (`TRUE_LEVEL`, `ANCHOR_M` in `chunk.cpp`) ↔ `rf_object.gdshaderinc`.
 - Ground-layer packing ↔ `terrain.gdshader` and `rf_ground.gdshaderinc` (the planet's pages).
 - The planet's page geometry, origin tile and detail period ↔ `rf_ground.gdshaderinc` and
   `planet_view.gd`.
 - Which page level a symbol level draws on: `page_level_for_symbol` in `planet.h` ↔ `PAGE_BASE_MPP`
-  and `SYMBOL_BASE_MPP` in the views.
+  and `SYMBOL_BASE_MPP` in the views (and `rf_object.gdshaderinc`).
 
 ---
 
@@ -469,6 +477,11 @@ them against how a cycle should look:
   compilation and instance-buffer uploads are the suspects. Not investigated further.
 - **Street-zoom chunks are the costliest work** (tens of ms each on a worker), so a fast pan at
   village zoom settles about a second after it stops.
+- **Great cities are laid out as soon as they are in view**, at any zoom, since magnified places
+  draw from their own layout. A city of a hundred thousand takes about 0.2 s on a worker, so the
+  first zoom into populous land settles more slowly (Yunnan: 3.2 s instead of 1.4 s).
+- **A magnified building can stand on a road or a river**: the place grows over ground its layout
+  never saw. Only water under a building's own position drops it.
 - **Seams.** Procedural ground detail repeats every 2^20 m (float precision in the shaders), and
   the village lattice has a seam at the date line.
 - **Long tracks can be cut.** A village's track can reach farther than villages are gathered

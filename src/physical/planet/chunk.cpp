@@ -21,6 +21,8 @@ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std:
 
 constexpr float SYMBOL_POPULATION = 12.f;  // people a place needs per 2^level to keep its buildings
 constexpr double TOWN_REACH = 6000.0;      // the farthest a town's buildings stand from its centre
+constexpr int TRUE_LEVEL = 4;              // places keep their true size up to this symbol level; rf_object.gdshaderinc matches
+constexpr float ANCHOR_M = 24.f;           // unit of a building's packed offset from its place; rf_object.gdshaderinc matches
 constexpr double ROUTE_MARGIN = 400.0;     // roads this near a chunk may bridge water in it
 constexpr int ROUTE_STREET_KIND = 5;       // ribbon kinds 5..7: town streets by level; ribbon.gdshader matches
 
@@ -89,6 +91,16 @@ private:
     }
 };
 
+// Past TRUE_LEVEL a place is drawn as it is there, magnified so it keeps its size on screen.
+double magnification(int k) { return k > TRUE_LEVEL ? static_cast<double>(1 << (k - TRUE_LEVEL)) : 1.0; }
+
+// Where the symbol scale goes: a place's building past TRUE_LEVEL, as its level and its offset from the
+// point the place grows from in the place's own metres, negated so rf_object.gdshaderinc can tell.
+float pack_anchor(int k, float dx, float dz) {
+    auto q = [](float v) { return static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(v / ANCHOR_M)) + 512, 0, 1023)); };
+    return -static_cast<float>(static_cast<std::uint32_t>(k) | (q(dx) << 4) | (q(dz) << 14));
+}
+
 std::shared_ptr<const Town> symbol_town(const Place& pl, float era) {
     auto t = std::make_shared<Town>();
     t->buildings.push_back({ 0.f, 0.f, unit(rehash(pl.seed, 1)) * 3.14159265f, 11.f, 19.f, era < 0.7f ? B_TEMPLE : B_CHURCH, 0, pl.seed, 0.4f });
@@ -99,8 +111,8 @@ struct Candidate {
     std::int64_t cell;
     float score;
     std::uint32_t hash;
-    double x, z;
     const Building* b;
+    std::size_t town;
 };
 
 } // namespace
@@ -132,20 +144,40 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
     sc.era = era_now;
     sc.mediterranean = locs_[location_at(x0 + C * 0.5, z0 + C * 0.5)].koppen == K_MEDITERRANEAN;
 
-    // places whose buildings can reach the chunk, nearest first by seed for a stable order
-    const float min_pop = SYMBOL_POPULATION * static_cast<float>(1 << k);
+    // places whose buildings can reach the chunk, nearest first by seed for a stable order; villages
+    // only while they are drawn true to size
+    const int kt = std::min(k, TRUE_LEVEL);
+    const double mag = magnification(k);
+    const double reach = TOWN_REACH * (2.0 * mag - 1.0);  // a magnified place grows from a point up to its own reach off centre
+    const float min_pop = SYMBOL_POPULATION * static_cast<float>(1 << kt);
     std::vector<Place> places;
-    seats_in(x0 - TOWN_REACH, z0 - TOWN_REACH, x1 + TOWN_REACH, z1 + TOWN_REACH, places);
-    if (k <= 5) villages_in(x0 - TOWN_REACH, z0 - TOWN_REACH, x1 + TOWN_REACH, z1 + TOWN_REACH, p, places);
-    const double cell = p.human.house_spacing * 1.1 * (1 << k);
-    std::vector<std::pair<Place, std::shared_ptr<const Town>>> towns;
+    seats_in(x0 - reach, z0 - reach, x1 + reach, z1 + reach, places);
+    if (k <= TRUE_LEVEL) villages_in(x0 - reach, z0 - reach, x1 + reach, z1 + reach, p, places);
+    const double cell = p.human.house_spacing * 1.1 * (1 << kt);  // in the place's own metres
+    // the point a magnified place grows from, off its centre: on the shore for a place against the sea,
+    // so it spreads along the coast and inland instead of over the water
+    auto anchor_of = [&](const Place& pl) -> std::array<double, 2> {
+        constexpr double H = 64.0;
+        const auto cd = [&](double x, double z) { return static_cast<double>(coast_distance(x, z, 256.0, p.coast_wander)); };
+        const double d = cd(pl.x, pl.z);
+        if (mag == 1.0 || d >= pl.radius) return { 0.0, 0.0 };
+        const double gx = (cd(pl.x + H, pl.z) - cd(pl.x - H, pl.z)) / (2.0 * H), gz = (cd(pl.x, pl.z + H) - cd(pl.x, pl.z - H)) / (2.0 * H);
+        const double g2 = gx * gx + gz * gz;
+        return g2 > 1e-4 ? std::array<double, 2>{ -d * gx / g2, -d * gz / g2 } : std::array<double, 2>{ 0.0, 0.0 };
+    };
+    struct Shown {
+        Place pl;
+        std::shared_ptr<const Town> t;
+        std::array<double, 2> anchor;
+    };
+    std::vector<Shown> towns;
     for (const Place& pl : places) {
         if (pl.population < min_pop) continue;
-        const double r = pl.radius * 1.6 + 300.0;
+        const double r = (pl.radius * 1.6 + 300.0) * (2.0 * mag - 1.0);
         if (pl.x + r < x0 || pl.x - r > x1 || pl.z + r < z0 || pl.z - r > z1) continue;
         // a town no wider than a symbol cell shows as its one most important building, so it needs no layout
-        if (k > 0 && cell >= 2.0 * pl.radius) towns.emplace_back(pl, symbol_town(pl, era_now));
-        else towns.emplace_back(pl, town(pl));
+        const bool symbol = k > 0 && cell >= 2.0 * pl.radius;
+        towns.push_back({ pl, symbol ? symbol_town(pl, era_now) : town(pl), anchor_of(pl) });
     }
 
     std::vector<RouteRef> routes;
@@ -153,20 +185,15 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
 
     scatter_nature(sc, g, out, count);
 
-    // buildings: every one at level 0, one representative per cell above it, as on a map
+    // buildings: every one at level 0, one representative per cell of its place above it, as on a map
     std::vector<Candidate> cands;
-    for (const auto& [pl, t] : towns) {
-        for (const Building& b : t->buildings) {
-            const double bx = pl.x + b.x, bz = pl.z + b.z;
-            if (k == 0) {
-                if (bx < x0 || bx >= x1 || bz < z0 || bz >= z1) continue;
-                cands.push_back({ 0, 0.f, b.hash, bx, bz, &b });
-                continue;
-            }
-            if (b.kind == B_WALL || b.kind == B_PIER || b.kind == B_CRANE) continue;
-            if (bx < x0 - cell || bx >= x1 + cell || bz < z0 - cell || bz >= z1 + cell) continue;
-            const std::int64_t key = (static_cast<std::int64_t>(std::floor(bx / cell)) << 32) ^ static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(bz / cell)));
-            cands.push_back({ key, static_cast<float>(building_importance(b.kind)) + unit(b.hash) * 2.5f, b.hash, bx, bz, &b });
+    for (std::size_t ti = 0; ti < towns.size(); ++ti) {
+        for (const Building& b : towns[ti].t->buildings) {
+            if (k > 0 && (b.kind == B_WALL || b.kind == B_PIER || b.kind == B_CRANE)) continue;
+            const auto ci = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(b.x / cell))) & 0xffffU;
+            const auto cj = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(b.z / cell))) & 0xffffU;
+            const std::int64_t key = k == 0 ? 0 : static_cast<std::int64_t>((static_cast<std::uint64_t>(ti) << 32) | (ci << 16) | cj);
+            cands.push_back({ key, static_cast<float>(building_importance(b.kind)) + unit(b.hash) * 2.5f, b.hash, &b, ti });
         }
     }
     std::sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) {
@@ -177,9 +204,15 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
     for (std::size_t i = 0; i < cands.size(); ++i) {
         const Candidate& c = cands[i];
         if (k > 0 && i > 0 && cands[i - 1].cell == c.cell) continue;
-        if (c.x < x0 || c.x >= x1 || c.z < z0 || c.z >= z1) continue;
         const Building& b = *c.b;
-        emit_building(sc, g, c.x, c.z, b.angle, b.width, b.depth, b.kind, b.hash, b.lit, b.kind == B_PIER ? g.water_level(c.x, c.z) : 0.f, out, count);
+        const Shown& S = towns[c.town];
+        const double ox = b.x - S.anchor[0], oz = b.z - S.anchor[1];
+        const double bx = S.pl.x + S.anchor[0] + ox * mag, bz = S.pl.z + S.anchor[1] + oz * mag;
+        if (bx < x0 || bx >= x1 || bz < z0 || bz >= z1) continue;
+        // a magnified place spreads over ground its own layout never saw
+        if (mag > 1.0 && g.water(bx, bz)) continue;
+        const float anchor = k >= TRUE_LEVEL ? pack_anchor(k, static_cast<float>(ox), static_cast<float>(oz)) : 0.f;
+        emit_building(sc, g, bx, bz, b.angle, b.width, b.depth, b.kind, b.hash, b.lit, b.kind == B_PIER ? g.water_level(bx, bz) : 0.f, out, count, anchor);
     }
 
     // bridges where a road meets visible water
@@ -236,7 +269,7 @@ double Planet::chunk_reach(int k) const {
     const int pl = page_level_for_symbol(k);
     const double pages = page_reach(pl) + std::max(0.0, page_size(pl) - chunk_size(k)) + texel_size(pl);
     const double roads = BORDER_WANDER + ROUTE_MARGIN + (k <= 1 ? link_reach(params()) : 0.0);
-    return std::max({ pages, BORDER_WANDER + TOWN_REACH, roads });
+    return std::max({ pages, BORDER_WANDER + TOWN_REACH * (2.0 * magnification(k) - 1.0), roads });
 }
 
 // A ribbon tile draws the roads and tracks through it and the streets of towns that reach it.

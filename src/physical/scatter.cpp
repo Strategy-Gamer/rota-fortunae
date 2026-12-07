@@ -108,7 +108,7 @@ void scatter_nature(const ScatterContext& cx, const ScatterGround& g, std::vecto
 }
 
 void emit_building(const ScatterContext& cx, const ScatterGround& g, double x, double z, float angle, float width, float depth, int kind, std::uint32_t hash,
-    float lit, float pier_level, std::vector<std::vector<float>>& out, int& count) {
+    float lit, float pier_level, std::vector<std::vector<float>>& out, int& count, float anchor) {
     const float scale = static_cast<float>(1 << cx.level);
     const float bscale = cx.p.building_scale;
     const float sw = width * bscale * scale, sd = depth * bscale * scale;
@@ -155,7 +155,8 @@ void emit_building(const ScatterContext& cx, const ScatterGround& g, double x, d
         wall = jitter(hex(pal[rehash(h, 26) % 4U]), rehash(h, 25), 0.05f);
     }
     const float bx = static_cast<float>(x - cx.origin_x), bz = static_cast<float>(z - cx.origin_z);
-    push_instance(out[static_cast<std::size_t>(A_BUILDING_FIRST + kind)], bx, y, bz, angle, sw, sy, sd, kind, unit(rehash(h, 27)), scale, roof, lit, wall, temp_code(T));
+    push_instance(out[static_cast<std::size_t>(A_BUILDING_FIRST + kind)], bx, y, bz, angle, sw, sy, sd, kind, unit(rehash(h, 27)), anchor != 0.f ? anchor : scale, roof, lit,
+        wall, temp_code(T));
     ++count;
     // smoke: factories always, houses in the cold months (the shader hides it otherwise)
     if (cx.level <= 2 && cx.p.smoke > 0.f) {

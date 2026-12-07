@@ -153,11 +153,13 @@ func _make_item(c: Dictionary, a: int, buf: PackedFloat32Array) -> Array:
 	RenderingServer.multimesh_allocate_data(mm, buf.size() / 16, RenderingServer.MULTIMESH_TRANSFORM_3D, false, true)
 	RenderingServer.multimesh_set_buffer(mm, buf)
 	var inst := RenderingServer.instance_create2(mm, scenario)
+	# rf_object.gdshaderinc moves the buildings of magnified places a little past their chunk
+	var pad := size * 0.25
 	if local_positions:
 		RenderingServer.instance_set_transform(inst, _corner_transform(c, size))
-		RenderingServer.instance_set_custom_aabb(inst, AABB(Vector3(0.0, -2000.0, 0.0), Vector3(size, 40000.0, size)))
+		RenderingServer.instance_set_custom_aabb(inst, AABB(Vector3(-pad, -2000.0, -pad), Vector3(size + 2.0 * pad, 40000.0, size + 2.0 * pad)))
 	else:
-		RenderingServer.instance_set_custom_aabb(inst, AABB(Vector3(c.cx * size, -2000.0, c.cz * size), Vector3(size, 40000.0, size)))
+		RenderingServer.instance_set_custom_aabb(inst, AABB(Vector3(c.cx * size - pad, -2000.0, c.cz * size - pad), Vector3(size + 2.0 * pad, 40000.0, size + 2.0 * pad)))
 	RenderingServer.instance_geometry_set_cast_shadows_setting(inst,
 		RenderingServer.SHADOW_CASTING_SETTING_ON if casts_shadow[a] else RenderingServer.SHADOW_CASTING_SETTING_OFF)
 	return [mm, inst]

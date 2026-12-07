@@ -62,8 +62,9 @@ struct ScatterContext {
 // Boulders and flocks; trees, orchards and hedgerows are drawn by the ground shader.
 void scatter_nature(const ScatterContext& cx, const ScatterGround& g, std::vector<std::vector<float>>& out, int& count);
 
-// One building (and its smoke), styled by climate and era. pier_level is the water a pier stands in.
+// One building (and its smoke), styled by climate and era. pier_level is the water a pier stands in;
+// a non-zero anchor takes the symbol scale's place in the instance (planet chunks' magnified places).
 void emit_building(const ScatterContext& cx, const ScatterGround& g, double x, double z, float angle, float width, float depth, int kind, std::uint32_t hash,
-    float lit, float pier_level, std::vector<std::vector<float>>& out, int& count);
+    float lit, float pier_level, std::vector<std::vector<float>>& out, int& count, float anchor = 0.f);
 
 }

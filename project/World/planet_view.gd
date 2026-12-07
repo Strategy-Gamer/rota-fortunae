@@ -46,7 +46,7 @@ func _make_world() -> Object:
 	return PlanetWorld.new()
 
 func _shader(name: String) -> Shader:
-	if name in ["terrain", "ribbon"]:
+	if name in ["terrain", "ribbon", "object"]:
 		return load("res://World/Shaders/%s_planet.gdshader" % name)
 	return super(name)
 
