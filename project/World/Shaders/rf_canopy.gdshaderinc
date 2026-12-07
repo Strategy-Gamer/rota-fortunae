@@ -1,7 +1,8 @@
 // Trees seen from above, drawn into the ground: woods, scrub, lone trees and gardens. Crowns stand on
 // a jittered lattice, each a species the climate favours; the visible one at a point is the highest,
 // so crowns overlap as a canopy does. The lattice is never finer than CROWN_PX pixels: further out the
-// same pattern is drawn larger, so woods keep the colour they have up close.
+// same pattern is drawn larger, so woods keep the colour they have up close, and over each octave of
+// zoom the crowns of the finer lattice replace those of the coarser one by one.
 
 uniform float rf_tree_spacing = 8.0;  // metres between crown sites
 uniform float rf_tree_size = 1.0;
@@ -31,6 +32,15 @@ float bell(float x, float centre, float half_width) {
 // The power of two a pattern of this size is scaled by so it spans at least min_px pixels.
 float lod_k(float size_m, float min_px) {
 	return exp2(max(0.0, ceil(log2(min_px * rf_mpp / size_m))));
+}
+
+// lod_k, and how far the view has zoomed towards the next finer power: a pattern shows each element of
+// the finer scale with that probability, so it changes gradually instead of all at once. The change
+// takes the second half of each octave, so the first draws one scale only.
+vec2 lod_blend(float size_m, float min_px) {
+	float l = log2(min_px * rf_mpp / size_m);
+	float n = max(0.0, ceil(l));
+	return vec2(exp2(n), n > 0.0 ? clamp(2.0 * (n - l) - 1.0, 0.0, 1.0) : 0.0);
 }
 
 // Light on a surface tilted to n, against flat ground under the same sun: the bands relief is drawn in.
@@ -66,11 +76,7 @@ vec3 crowns(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stan
 	for (int s = 0; s < 11; s++) total += w[s];
 	if (total < 1e-4 && scrub <= 0.0) return g;
 
-	float k = lod_k(rf_tree_spacing, CROWN_PX);
-	float c = rf_tree_spacing * k;
-	vec2 b = p / c;
-	// the four sites nearest p: crowns are a few pixels across, so one reaching in from further is never missed
-	ivec2 i0 = ivec2(floor(b - 0.5));
+	vec2 kt = lod_blend(rf_tree_spacing, CROWN_PX);
 	// shadows fall away from the sun, by a crown's height, kept near the sites searched
 	vec2 away = -rf_sun_dir.xz / max(rf_sun_dir.y, 0.2);
 	float best = -1.0, shade = 1.0;
@@ -78,55 +84,64 @@ vec3 crowns(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stan
 	uint bh = 0u;
 	vec2 bd = vec2(0.0);
 	float br = 1.0, bR = 1.0;
-	for (int j = 0; j <= 1; j++) {
-		for (int i = 0; i <= 1; i++) {
-			ivec2 ci = i0 + ivec2(i, j);
-			uint h = hash2(ci.x, ci.y, SALT_CROWN);
-			vec2 u1 = halves(rehash(h, 1u)); // whether a site grows anything, and whether it is a shrub
-			int s = SP_SHRUB;
-			float occ = stand + scrub;
-			if (u1.y * (stand + scrub) >= scrub) {
-				float pick = unit(h) * total;
-				s = 10;
-				for (int q = 0; q < 10; q++) {
-					pick -= w[q];
-					if (pick <= 0.0) {
-						s = q;
-						break;
+	for (int lv = 0; lv < 2 && (lv == 0 || kt.y > 0.0); lv++) {
+		float k = kt.x * (lv == 0 ? 1.0 : 0.5);
+		float c = rf_tree_spacing * k;
+		vec2 b = p / c;
+		// the four sites nearest p: crowns are a few pixels across, so one reaching in from further is never missed
+		ivec2 i0 = ivec2(floor(b - 0.5));
+		for (int j = 0; j <= 1; j++) {
+			for (int i = 0; i <= 1; i++) {
+				ivec2 ci = i0 + ivec2(i, j);
+				uint h = hash2(ci.x, ci.y, SALT_CROWN + uint(k));
+				// the coarser lattice keeps the sites the finer one hasn't taken over yet
+				if ((unit(rehash(h, 3u)) < kt.y) == (lv == 0)) continue;
+				vec2 u1 = halves(rehash(h, 1u)); // whether a site grows anything, and whether it is a shrub
+				int s = SP_SHRUB;
+				float occ = stand + scrub;
+				if (u1.y * (stand + scrub) >= scrub) {
+					float pick = unit(h) * total;
+					s = 10;
+					for (int q = 0; q < 10; q++) {
+						pick -= w[q];
+						if (pick <= 0.0) {
+							s = q;
+							break;
+						}
 					}
+					occ = total < 1e-4 ? 0.0 : occ * SP_STAND[s];
 				}
-				occ = total < 1e-4 ? 0.0 : occ * SP_STAND[s];
-			}
-			if (u1.x >= occ) continue;
-			vec2 centre = (vec2(ci) + 0.15 + 0.7 * halves(rehash(h, 2u))) * c;
-			vec2 u5 = halves(rehash(h, 5u)); // size and turn
-			float R = min(0.5 * SP_CROWN[s] * rf_tree_size * (0.7 + 0.6 * u5.x) * k * mix(0.55, 1.0, leafiness(s, T)), 1.1 * c);
-			float tall = R * SP_TALL[s];
-			vec2 d = p - centre;
-			vec2 off = away * tall;
-			off *= min(1.0, 0.9 * c / max(length(off), 1e-3));
-			vec2 ds = d - off;
-			if (dot(ds, ds) < R * R) shade = 0.62;
-			float dd = dot(d, d);
-			if (dd >= R * R * 1.21) continue;
-			int shape = SP_SHAPE[s];
-			float r = sqrt(dd) / R;
-			if (shape != 1 && shape != 4) {
-				float a = atan(d.y, d.x) + u5.y * 6.2832;
-				if (shape == 0) r /= 1.0 + 0.1 * sin(5.0 * a);
-				else if (shape == 2) r /= 1.0 + 0.18 * sin(3.0 * a);
-				else if (shape == 3) r /= 0.3 + 0.7 * pow(abs(cos(3.5 * a)), 2.0);
-				else r /= 0.35 + 0.65 * pow(abs(cos(2.0 * a)), 6.0);
-			}
-			if (r >= 1.0) continue;
-			float top = tall + R * (shape == 1 ? 1.5 * (1.0 - r) : (shape == 4 ? 0.0 : sqrt(1.0 - r * r)));
-			if (top > best) {
-				best = top;
-				bs = s;
-				bh = h;
-				bd = d;
-				br = r;
-				bR = R;
+				if (u1.x >= occ) continue;
+				vec2 centre = (vec2(ci) + 0.15 + 0.7 * halves(rehash(h, 2u))) * c;
+				vec2 u5 = halves(rehash(h, 5u)); // size and turn
+				float R = min(0.5 * SP_CROWN[s] * rf_tree_size * (0.7 + 0.6 * u5.x) * k * mix(0.55, 1.0, leafiness(s, T)), 1.1 * c);
+				float tall = R * SP_TALL[s];
+				vec2 d = p - centre;
+				vec2 off = away * tall;
+				off *= min(1.0, 0.9 * c / max(length(off), 1e-3));
+				vec2 ds = d - off;
+				if (dot(ds, ds) < R * R) shade = 0.62;
+				float dd = dot(d, d);
+				if (dd >= R * R * 1.21) continue;
+				int shape = SP_SHAPE[s];
+				float r = sqrt(dd) / R;
+				if (shape != 1 && shape != 4) {
+					float a = atan(d.y, d.x) + u5.y * 6.2832;
+					if (shape == 0) r /= 1.0 + 0.1 * sin(5.0 * a);
+					else if (shape == 2) r /= 1.0 + 0.18 * sin(3.0 * a);
+					else if (shape == 3) r /= 0.3 + 0.7 * pow(abs(cos(3.5 * a)), 2.0);
+					else r /= 0.35 + 0.65 * pow(abs(cos(2.0 * a)), 6.0);
+				}
+				if (r >= 1.0) continue;
+				float top = tall + R * (shape == 1 ? 1.5 * (1.0 - r) : (shape == 4 ? 0.0 : sqrt(1.0 - r * r)));
+				if (top > best) {
+					best = top;
+					bs = s;
+					bh = h;
+					bd = d;
+					br = r;
+					bR = R;
+				}
 			}
 		}
 	}

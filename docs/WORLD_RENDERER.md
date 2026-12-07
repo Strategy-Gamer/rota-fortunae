@@ -104,11 +104,14 @@ it back must restore the original.
 
 **The ground keeps its look as the view zooms.**
 - Each land use covers the share of the ground its layer gives it, in patches of a noise fixed in
-  the world and uniform over 0..1, so the same places are wooded or farmed at every zoom. The noise
-  is read at the seed of a cell at least a few pixels wide, so its finer octaves never alias, and
+  the world and uniform over 0..1, so the same places are wooded or farmed at every zoom. An
+  octave of the noise fades out smoothly as it shrinks towards a pixel, instead of aliasing, and
+  each octave is warped by a noise of its own size so patch edges stay organic. The noise comes
   from a texture of random bytes, which costs far less than hashing per pixel.
 - Every pattern (field strips, crowns, hedges, rows) is drawn at its own size, or at the power of
-  two of it that spans a few pixels, so an area keeps its mean colour.
+  two of it that spans a few pixels, so an area keeps its mean colour. Over the second half of each
+  octave of zoom the finer layout takes over element by element (parcel by parcel, crown by
+  crown), so a small zoom step changes little.
 - Trees are part of the ground: crowns on a jittered lattice seen from above, each a species the
   climate favours, with their shadows. Meshes for them were noisy, hid roads and rivers, and cost
   more than the shader does.

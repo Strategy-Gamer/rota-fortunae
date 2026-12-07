@@ -1,9 +1,10 @@
 // Ground, sea and lakes: the body of terrain.gdshader and terrain_planet.gdshader. One camera-following
 // grid displaced by the height; everything the ground shows (land use, fields, woods, snow, shores, water
 // depth) is decided per pixel from the backend's layers. Each land use covers the share of the ground its
-// layer gives it, in patches of a noise fixed in the world and uniform over 0..1, so the same places are
-// wooded at every zoom; every pattern is drawn at its own size or at the power of two of it that spans a
-// few pixels, so an area keeps its colour as the view zooms.
+// layer gives it, in patches of a noise fixed in the world, so the same places are wooded at every zoom;
+// octaves of it too small to see fade out as the view pulls back. Every pattern is drawn at its own size
+// or at the power of two of it that spans a few pixels, blending into the next as the view zooms, so an
+// area keeps its look.
 
 uniform float rf_sea_level = 0.0;
 uniform float rf_field_size = 1.0;
@@ -29,15 +30,16 @@ const float BLOCK_M = 380.0;        // field blocks and strips at field size 1
 const float STRIP_M = 34.0;
 const float FIELD_PX = 2.5;         // the narrowest a strip of fields is drawn
 const float PATCH_M = 128.0;        // the land noise's finest octave; each next is four times wider
-const float CELL_M = 32.0;          // land use is constant over cells this wide, or wider as the view pulls back
-const float CELL_PX = 8.0;
+const float FADE_PX = 3.0;          // an octave of it fades out between this many pixels per lattice step
+const float FULL_PX = 8.0;          // and this many
 const int NOISE_N = 256;
 const float NOISE_WRAP_M = 1048576.0; // the planet's rf_detail period, so the noise has no seam where it wraps
 const float LAND_W[4] = float[4](0.1408, 0.1971, 0.2759, 0.3863);
-// the distribution of land_noise's raw sum at 0.15, 0.15 + 0.7/32 .. 0.85, which maps it to uniform
-const float LAND_CDF[33] = float[33](0.0, 0.00079, 0.00194, 0.00422, 0.00837, 0.01535, 0.0262, 0.04217, 0.06426, 0.09368, 0.13086, 0.17632,
-	0.22963, 0.29012, 0.35655, 0.42721, 0.5, 0.57279, 0.64345, 0.70988, 0.77037, 0.82368, 0.86914, 0.90632, 0.93574, 0.95783, 0.9738, 0.98465,
-	0.99163, 0.99578, 0.99806, 0.99921, 1.0);
+const float NOISE_SIGMA = 0.2153;   // standard deviation of one octave of tnoise
+// the distribution of land_noise's normalised sum at -3, -2.75 .. 3, which maps it to uniform; within
+// two hundredths for any octaves faded out
+const float LAND_CDF[25] = float[25](0.0, 0.0014, 0.0041, 0.0098, 0.0207, 0.0394, 0.0684, 0.1098, 0.1652, 0.2341, 0.3151, 0.4052, 0.5,
+	0.5948, 0.6849, 0.7659, 0.8348, 0.8902, 0.9316, 0.9606, 0.9793, 0.9902, 0.9959, 0.9986, 1.0);
 
 // How many lattice points of this spacing the noise repeats after: a power of two, as the spacings are.
 int noise_period(float spacing_m) {
@@ -63,46 +65,33 @@ vec4 tnoise(vec2 p, float spacing_m, vec2 shift) {
 	return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
 }
 
-float land_cdf(float n) {
-	float x = clamp((n - 0.15) / 0.7, 0.0, 1.0) * 32.0;
-	int i = min(int(x), 31);
+float land_cdf(float z) {
+	float x = clamp((z + 3.0) / 6.0, 0.0, 1.0) * 24.0;
+	int i = min(int(x), 23);
 	return mix(LAND_CDF[i], LAND_CDF[i + 1], x - float(i));
 }
 
-// Three independent land noises: octaves of value noise from PATCH_M up, each mapped through their
-// distribution so a threshold t covers a share t.
-vec3 land_noise(vec2 p) {
+// Three independent land noises, each mapped through its distribution so a threshold t covers a share t:
+// octaves of value noise from PATCH_M up. An octave fades out as its lattice shrinks to a few pixels,
+// so it never aliases and nothing jumps as the view zooms; the sum is rescaled to the octaves left, so
+// the shares still hold. The widest octave stays.
+vec3 land_noise(vec2 p, float px) {
 	vec3 n = vec3(0.0);
+	float var = 0.0;
 	float s = PATCH_M;
 	for (int j = 0; j < 4; j++) {
-		n += LAND_W[j] * tnoise(p, s, vec2(17.31, 5.79) * float(j + 1)).rgb;
+		float a = LAND_W[j] * (j == 3 ? 1.0 : smoothstep(FADE_PX, FULL_PX, s / px));
+		if (a > 0.0) {
+			vec2 shift = vec2(17.31, 5.79) * float(j + 1);
+			// a noise of the octave's own size wiggles it, so its blobs don't line up with the lattice
+			vec2 warp = tnoise(p, s, shift + vec2(41.0, 23.0)).ba - 0.5;
+			n += a * (tnoise(p + warp * s * 0.8, s, shift).rgb - 0.5);
+		}
+		var += a * a;
 		s *= 4.0;
 	}
+	n /= NOISE_SIGMA * sqrt(var);
 	return vec3(land_cdf(n.x), land_cdf(n.y), land_cdf(n.z));
-}
-
-// The seed of the jittered cell of width c that p falls in. Land use read at the seed is constant over the
-// cell, so the noise's finer octaves never alias, and it is still the noise at a point, so its shares hold.
-vec2 cell_seed(vec2 p, float c) {
-	vec2 b = p / c;
-	ivec2 i0 = ivec2(floor(b));
-	int n = noise_period(c);
-	float best = 1e30;
-	vec2 seed = b;
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			ivec2 ci = i0 + ivec2(i, j);
-			// texels away from those the land noise reads near here, so where a seed falls is independent of it
-			vec2 jit = texelFetch(rf_noise, (ci + ivec2(91, 173)) & ivec2(n - 1), 0).rg;
-			vec2 q = vec2(ci) + vec2(0.15) + 0.7 * jit;
-			float d = dot(q - b, q - b);
-			if (d < best) {
-				best = d;
-				seed = q;
-			}
-		}
-	}
-	return seed * c;
 }
 
 // Value noise for texture of a given size, drawn larger as the view pulls back.
@@ -339,19 +328,22 @@ void fragment() {
 		}
 		n = vec3(0.0, 1.0, 0.0);
 	} else {
-		// three independent land noises, read at the seed of the cell p falls in: one takes the fields,
-		// one sorts the other land uses, one places rock, sand and snow edges. A noise of the cell's own
-		// size wiggles its edges.
-		float C = CELL_M * lod_k(CELL_M, CELL_PX);
-		vec2 warp = tnoise(p, C, vec2(0.0)).ba - 0.5;
-		vec3 land = land_noise(cell_seed(p + warp * C * 0.8, C));
+		// three independent land noises: one takes the fields, one sorts the other land uses, one places
+		// rock, sand and snow edges
+		vec3 land = land_noise(p, px);
 		float v = land.y;
 		float v2 = land.z;
 		// red tropical earth wherever it isn't desert
 		float laterite = smoothstep(19.0, 24.0, T) * smoothstep(0.35, 0.8, ai);
 		if (land.x < A.r) {
-			float fk = lod_k(STRIP_M * rf_field_size, FIELD_PX);
+			vec2 ft = lod_blend(STRIP_M * rf_field_size, FIELD_PX);
+			float fk = ft.x;
 			Parcel P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk);
+			// fields of the finer layout take over the coarser one's parcel by parcel
+			if (unit(rehash(P.ph, 13u)) < ft.y) {
+				fk *= 0.5;
+				P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk);
+			}
 			col = field_colour(P, p, r, T, laterite, fk, px);
 		} else {
 			// the rest of the ground, in proportion to what is left of it once the fields are taken
