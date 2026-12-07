@@ -6,7 +6,7 @@ extends RefCounted
 ## on worker threads, kept least-recently-used, and drawn relative to the floating origin. While a new
 ## band fills in, the old one stays on screen.
 
-const ROADS_MAX_BAND := 2        # roads and railways vanish from views wider than this band suits
+const ROADS_MAX_BAND := 3        # roads and railways vanish from views wider than this band suits
 const TRACKS_MAX_LEVEL := 3      # symbol levels that draw tracks between villages
 const STREETS_MAX_LEVEL := 1     # and town streets
 const MATERIAL_OF := [0, 1, 2, 1, 1]  # backend kind -> ribbon shader `what`: streets and tracks draw as roads

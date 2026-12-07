@@ -31,8 +31,8 @@ void vertex() {
 	} else if (what == 1) {
 		if (kind > 4.5) min_px = lvl < (kind > 6.5 ? 0.5 : 1.5) ? 1.0 : 0.0; // town streets (5 main .. 7 lane)
 		else if (kind < 0.5) min_px = lvl < 3.5 ? 1.0 : 0.0;
-		else if (kind < 1.5) min_px = lvl < 3.5 ? 2.0 : (lvl < 8.5 ? 1.0 : 0.0);
-		else min_px = lvl < 6.5 ? 2.0 : 1.0;
+		else if (kind < 1.5) min_px = lvl < 2.5 ? 2.0 : (lvl < 4.5 ? 3.0 : (lvl < 8.5 ? 2.0 : 0.0));
+		else min_px = lvl < 2.5 ? 3.0 : (lvl < 6.5 ? 4.0 : 3.0);
 		if (min_px == 0.0) width = 0.0;
 	} else {
 		min_px = lvl < 7.5 ? 2.0 : 1.0;
@@ -70,8 +70,9 @@ void fragment() {
 		if (v_kind < 0.5) col = vec3(0.68, 0.60, 0.44);
 		if (v_kind > 4.5) col = rf_era > 3.6 ? vec3(0.40, 0.40, 0.42) : (rf_era > 1.5 && v_kind < 5.5 ? vec3(0.66, 0.64, 0.60) : vec3(0.76, 0.70, 0.57));
 		if (a * v_width > v_core) col = paved ? vec3(0.30, 0.30, 0.32) : vec3(0.44, 0.38, 0.28);
-		// too narrow for edges: dark, so it reads against fields of its own hue
-		if (v_line > 0.5) col = paved ? vec3(0.27, 0.26, 0.28) : vec3(0.45, 0.31, 0.21);
+		// drawn wider than it is: dark, so it reads against fields of its own hue, or once wide enough
+		// a line of its own colour cased in dark
+		if (v_line > 0.5 && (v_width < px * 2.5 || a * v_width > v_width - px * 2.0)) col = paved ? vec3(0.27, 0.26, 0.28) : vec3(0.45, 0.31, 0.21);
 		if (paved && v_kind > 1.5 && v_core > px * 6.0 && a < px / v_width && fract(v_dist / 12.0) < 0.5) col = vec3(0.92, 0.9, 0.82);
 	} else {
 		col = vec3(0.47, 0.42, 0.38);

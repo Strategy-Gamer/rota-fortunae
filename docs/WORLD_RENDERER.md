@@ -132,7 +132,7 @@ it back must restore the original.
 - Terrain is one camera-following grid displaced in its vertex shader; water is drawn in the
   same shader. Rivers, roads and rails are ribbons draped on the drawn ground, each with a
   minimum width in pixels while it matters at the current zoom. A river is a pixel wider for every
-  threefold of the area it drains.
+  threefold of the area it drains, and roads reach the valley tier.
 - Tracks and town streets only show close up. They are tiled, culled tile by tile, and hidden
   outright above their level.
 - Chunks, ribbon tiles and traffic sit directly on the RenderingServer, so the scene tree stays
