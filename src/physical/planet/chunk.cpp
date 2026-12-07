@@ -262,7 +262,7 @@ Ribbon Planet::ribbon_tile(int what, int band, int tx, int tz) {
     const std::size_t stride = static_cast<std::size_t>(1) << std::min(band * 2, 6);
 
     if (what == 0) {
-        const float min_km2 = RIVER_KM2 * static_cast<float>(1 << band); // coarse tiles keep only the larger rivers
+        const float min_km2 = RIVER_KM2 * std::sqrt(static_cast<float>(1 << band)); // coarse tiles keep only the larger rivers
         const int px0 = static_cast<int>(std::floor(x0 / PIXEL_M)) - 1, px1 = static_cast<int>(std::floor(x1 / PIXEL_M)) + 1;
         const int pz0 = std::max(0, static_cast<int>(std::floor(z0 / PIXEL_M)) - 1), pz1 = std::min(H_ - 1, static_cast<int>(std::floor(z1 / PIXEL_M)) + 1);
         for (int py = pz0; py <= pz1; ++py) {

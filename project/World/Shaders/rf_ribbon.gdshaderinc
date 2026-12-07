@@ -10,6 +10,7 @@ varying float v_dist;
 varying float v_kind;
 varying float v_width;
 varying float v_core;
+varying float v_line; // 1 where a road is drawn wider than it is, as a line on a map
 
 void vertex() {
 	vec2 side = UV;
@@ -22,14 +23,14 @@ void vertex() {
 	float min_px = 0.0;
 	if (what == 0) {
 		// importance is the drainage area at the river's end, km2
-		float show_from = 40.0 * exp2(lvl * 1.2);
+		float show_from = 20.0 * exp2(lvl);
 		min_px = importance > show_from ? (importance > 4000.0 ? 2.0 : 1.0) : 0.0;
 		if (importance < show_from * 0.25) width = 0.0;
 	} else if (what == 1) {
 		if (kind > 4.5) min_px = lvl < (kind > 6.5 ? 0.5 : 1.5) ? 1.0 : 0.0; // town streets (5 main .. 7 lane)
 		else if (kind < 0.5) min_px = lvl < 3.5 ? 1.0 : 0.0;
-		else if (kind < 1.5) min_px = lvl < 3.5 ? 2.0 : (lvl < 6.5 ? 1.0 : 0.0);
-		else min_px = lvl < 5.5 ? 2.0 : 1.0;
+		else if (kind < 1.5) min_px = lvl < 3.5 ? 2.0 : (lvl < 8.5 ? 1.0 : 0.0);
+		else min_px = lvl < 6.5 ? 2.0 : 1.0;
 		if (min_px == 0.0) width = 0.0;
 	} else {
 		min_px = lvl < 7.5 ? 2.0 : 1.0;
@@ -38,6 +39,7 @@ void vertex() {
 	// roads close up get a dark pixel each side so they read against fields of the same hue
 	float edge_px = what == 1 && kind > 0.5 && kind < 4.5 && lvl < 2.5 ? 1.0 : 0.0;
 	float w = core > 0.0 ? core + edge_px * rf_mpp : 0.0;
+	v_line = what == 1 && edge_px == 0.0 && kind < 4.5 && width * 0.5 < core ? 1.0 : 0.0;
 	vec2 xz = VERTEX.xz + side * sgn * w;
 	// a planet tile's vertices are relative to its corner
 	float h = rf_hw((MODEL_MATRIX * vec4(xz.x, 0.0, xz.y, 1.0)).xz, max(rf_mpp * 2.0, 1.0)).x;
@@ -66,6 +68,8 @@ void fragment() {
 		if (v_kind < 0.5) col = vec3(0.68, 0.60, 0.44);
 		if (v_kind > 4.5) col = rf_era > 3.6 ? vec3(0.40, 0.40, 0.42) : (rf_era > 1.5 && v_kind < 5.5 ? vec3(0.66, 0.64, 0.60) : vec3(0.76, 0.70, 0.57));
 		if (a * v_width > v_core) col = paved ? vec3(0.30, 0.30, 0.32) : vec3(0.44, 0.38, 0.28);
+		// too narrow for edges: dark, so it reads against fields of its own hue
+		if (v_line > 0.5) col = paved ? vec3(0.27, 0.26, 0.28) : vec3(0.45, 0.31, 0.21);
 		if (paved && v_kind > 1.5 && v_core > px * 6.0 && a < px / v_width && fract(v_dist / 12.0) < 0.5) col = vec3(0.92, 0.9, 0.82);
 	} else {
 		col = vec3(0.47, 0.42, 0.38);
