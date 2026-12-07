@@ -3,7 +3,6 @@
 #include "core/grid.h"
 #include "terrain.h"
 
-#include <array>
 #include <cstdint>
 
 namespace rota::physical {
@@ -22,22 +21,6 @@ struct ClimateParams {
     float snowline_shift = 0.f;          // metres added to the snowline
 };
 
-// The species the renderer can draw. Order is part of the asset contract (archetype ids).
-enum Species : int {
-    SP_BROADLEAF = 0,  // oak, beech, chestnut
-    SP_FIR,            // fir, spruce
-    SP_PINE,           // black and Aleppo pine
-    SP_CYPRESS,
-    SP_OLIVE,
-    SP_PALM,
-    SP_SHRUB,          // maquis, scrub
-    SP_POPLAR,         // poplar, plane, birch: riparian and cold
-    SP_JUNGLE,
-    SP_ACACIA,
-    SP_CACTUS,
-    SP_COUNT
-};
-
 struct Ecology {
     Grid<float> temperature;      // annual mean, degrees C
     Grid<float> precipitation;    // mm a year
@@ -51,8 +34,5 @@ struct Ecology {
 
     double build_ms = 0.0;
 };
-
-// Relative suitability of each species for a climate; the scatter draws species from these.
-std::array<float, SP_COUNT> species_weights(float temperature, float aridity, float wetness, float rock);
 
 }

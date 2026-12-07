@@ -65,7 +65,7 @@ public:
     Array ribbon_tiles(int what, float tile) const;
     int archetype_count() const;
     Dictionary archetype_info(int archetype) const;
-    Array archetype_arrays(int archetype, int seed, float detail) const;
+    Array archetype_arrays(int archetype, int seed) const;
     PackedFloat32Array archetype_sample(int archetype) const;
 
     // the mock simulation

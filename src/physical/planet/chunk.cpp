@@ -21,12 +21,8 @@ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std:
 
 constexpr float SYMBOL_POPULATION = 25.f;  // people a place needs per 2^level to keep its buildings
 constexpr double TOWN_REACH = 6000.0;      // the farthest a town's buildings stand from its centre
-constexpr double ROUTE_MARGIN = 400.0;     // roads this near a chunk keep trees off and bridge water in it
-constexpr double OCC_CELL = 2.0;           // occupancy raster, metres
-constexpr double OCC_MARGIN = 16.0;
+constexpr double ROUTE_MARGIN = 400.0;     // roads this near a chunk may bridge water in it
 constexpr int ROUTE_STREET_KIND = 5;       // ribbon kinds 5..7: town streets by level; ribbon.gdshader matches
-
-float route_half_width(int kind) { return kind == ROUTE_HIGHWAY ? 7.f : (kind == ROUTE_RAIL || kind == ROUTE_ROAD ? 4.f : 2.5f); }
 
 // The ground as the view draws it at one page level: what objects stand on, so they sit on the terrain.
 class PageGround final : public ScatterGround {
@@ -41,54 +37,11 @@ public:
             return lerp(lerp(at(q.o00), at(q.o10), q.tx), lerp(at(q.o01), at(q.o11), q.tx), q.tz) / 255.f;
         };
         const PageData& d = *q.page;
-        return { ch(d.a, 1), ch(d.a, 2), ch(d.a, 0), ch(d.a, 3), ch(d.b, 0) * 60.f - 25.f, ch(d.b, 1) * 2.f, ch(d.b, 2), ch(d.b, 3) };
-    }
-    float cultivated(double x, double z) const override {
-        Tap q = tap(x, z);
-        auto at = [&](std::size_t o) { return static_cast<float>(q.page->a[o * 4]); };
-        return lerp(lerp(at(q.o00), at(q.o10), q.tx), lerp(at(q.o01), at(q.o11), q.tx), q.tz) / 255.f;
+        return { ch(d.a, 3), ch(d.b, 0) * 60.f - 25.f, ch(d.b, 1) * 2.f, ch(d.b, 3) };
     }
     float height(double x, double z) const override { return hw(x, z, 0); }
     float water_level(double x, double z) const { return hw(x, z, 1); }
     bool water(double x, double z) const override { return hw(x, z, 0) < hw(x, z, 1) + 0.3f; }
-    bool occupied(double x, double z, float r) const override {
-        if (occ_.empty()) return false;
-        const int ri = static_cast<int>(std::ceil(r / OCC_CELL));
-        const int ci = static_cast<int>(std::floor((x - occ_x0_) / OCC_CELL)), cj = static_cast<int>(std::floor((z - occ_z0_) / OCC_CELL));
-        for (int j = cj - ri; j <= cj + ri; ++j)
-            for (int i = ci - ri; i <= ci + ri; ++i)
-                if (i >= 0 && j >= 0 && i < occ_n_ && j < occ_n_ && occ_[static_cast<std::size_t>(j * occ_n_ + i)]) return true;
-        return false;
-    }
-    std::uint8_t field_angle(double x, double z) const override { return nearest(x, z, 1); }
-    std::uint8_t crop(double x, double z) const override { return nearest(x, z, 0); }
-
-    // Things trees keep clear of, rasterised over the chunk.
-    void begin_occupancy(double x0, double z0, double size) {
-        occ_x0_ = x0 - OCC_MARGIN;
-        occ_z0_ = z0 - OCC_MARGIN;
-        occ_n_ = static_cast<int>(std::ceil((size + 2.0 * OCC_MARGIN) / OCC_CELL));
-        occ_.assign(static_cast<std::size_t>(occ_n_) * occ_n_, 0);
-    }
-    void mark_disc(double x, double z, double r) {
-        const int i0 = static_cast<int>(std::floor((x - r - occ_x0_) / OCC_CELL)), i1 = static_cast<int>(std::floor((x + r - occ_x0_) / OCC_CELL));
-        const int j0 = static_cast<int>(std::floor((z - r - occ_z0_) / OCC_CELL)), j1 = static_cast<int>(std::floor((z + r - occ_z0_) / OCC_CELL));
-        for (int j = std::max(j0, 0); j <= std::min(j1, occ_n_ - 1); ++j) {
-            for (int i = std::max(i0, 0); i <= std::min(i1, occ_n_ - 1); ++i) {
-                const double cx = occ_x0_ + (i + 0.5) * OCC_CELL - x, cz = occ_z0_ + (j + 0.5) * OCC_CELL - z;
-                if (cx * cx + cz * cz <= r * r) occ_[static_cast<std::size_t>(j * occ_n_ + i)] = 1;
-            }
-        }
-    }
-    void mark_line(double ax, double az, double bx, double bz, double r) {
-        const double len = std::hypot(bx - ax, bz - az);
-        const int n = std::max(1, static_cast<int>(std::ceil(len / OCC_CELL)));
-        for (int k = 0; k <= n; ++k) mark_disc(ax + (bx - ax) * k / n, az + (bz - az) * k / n, r);
-    }
-    bool near_chunk(double x, double z, double r) const {
-        const double s = occ_n_ * OCC_CELL;
-        return x + r >= occ_x0_ && z + r >= occ_z0_ && x - r <= occ_x0_ + s && z - r <= occ_z0_ + s;
-    }
 
 private:
     struct Tap {
@@ -100,9 +53,6 @@ private:
     int level_;
     double t_, ps_;
     mutable std::vector<std::pair<std::uint64_t, std::shared_ptr<const PageData>>> recent_;
-    std::vector<std::uint8_t> occ_;
-    double occ_x0_ = 0.0, occ_z0_ = 0.0;
-    int occ_n_ = 0;
 
     const PageData& page_at(double x, double z, double& lx, double& lz) const {
         const int pxs = P.pages_x(level_);
@@ -136,12 +86,6 @@ private:
         Tap q = tap(x, z);
         auto at = [&](std::size_t o) { return q.page->hw[o * 2 + static_cast<std::size_t>(c)]; };
         return lerp(lerp(at(q.o00), at(q.o10), q.tx), lerp(at(q.o01), at(q.o11), q.tx), q.tz);
-    }
-    std::uint8_t nearest(double x, double z, int c) const {
-        double lx, lz;
-        const PageData& d = page_at(x, z, lx, lz);
-        const int i = static_cast<int>(lx / t_) + 1, j = static_cast<int>(lz / t_) + 1;
-        return d.c[static_cast<std::size_t>(j * PAGE_SIDE + i) * 4 + static_cast<std::size_t>(c)];
     }
 };
 
@@ -184,12 +128,7 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
     sc.size = static_cast<float>(C);
     sc.origin_x = x0;
     sc.origin_z = z0;
-    sc.detail_x0 = std::fmod(x0, DETAIL_PERIOD);
-    sc.detail_z0 = std::fmod(z0, DETAIL_PERIOD);
     sc.p = p.scatter;
-    sc.garden_trees = p.human.garden_trees;
-    sc.field_size = p.human.field_size;
-    sc.hedgerows = p.human.hedgerows;
     sc.era = era_now;
     sc.mediterranean = locs_[location_at(x0 + C * 0.5, z0 + C * 0.5)].koppen == K_MEDITERRANEAN;
 
@@ -211,29 +150,6 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
 
     std::vector<RouteRef> routes;
     if (k <= 3) routes_in(x0 - ROUTE_MARGIN, z0 - ROUTE_MARGIN, x1 + ROUTE_MARGIN, z1 + ROUTE_MARGIN, k <= 1, routes);
-
-    if (k == 0) {
-        g.begin_occupancy(x0, z0, C);
-        for (const auto& [pl, t] : towns) {
-            for (const Building& b : t->buildings) {
-                const double bx = pl.x + b.x, bz = pl.z + b.z;
-                const double r = 0.55 * std::max(b.width, b.depth) * p.scatter.building_scale;
-                if (g.near_chunk(bx, bz, r)) g.mark_disc(bx, bz, r);
-            }
-            for (const Street& st : t->layout.streets)
-                for (std::size_t i = 0; i + 1 < st.x.size(); ++i) {
-                    const double ax = pl.x + st.x[i], az = pl.z + st.z[i];
-                    if (g.near_chunk(ax, az, 60.0)) g.mark_line(ax, az, pl.x + st.x[i + 1], pl.z + st.z[i + 1], st.width * 0.5 + 1.0);
-                }
-        }
-        for (const RouteRef& rr : routes) {
-            const Route& r = *rr.route;
-            for (std::size_t i = 0; i + 1 < r.x.size(); ++i) {
-                const double ax = r.x[i] + rr.shift, az = r.z[i];
-                if (g.near_chunk(ax, az, 300.0)) g.mark_line(ax, az, r.x[i + 1] + rr.shift, r.z[i + 1], route_half_width(r.kind));
-            }
-        }
-    }
 
     scatter_nature(sc, g, out, count);
 

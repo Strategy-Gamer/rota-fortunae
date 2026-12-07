@@ -45,7 +45,7 @@ func _make_world() -> Object:
 	return PlanetWorld.new()
 
 func _shader(name: String) -> Shader:
-	if name in ["terrain", "ribbon", "foliage"]:
+	if name in ["terrain", "ribbon"]:
 		return load("res://World/Shaders/%s_planet.gdshader" % name)
 	return super(name)
 
@@ -170,9 +170,10 @@ func _process(delta: float) -> void:
 	set_uniform("rf_season", season)
 	set_uniform("rf_mpp", mpp)
 	set_uniform("rf_exag", exaggeration())
-	set_uniform("rf_level_scale", float(1 << _level))
 	set_uniform("rf_symbol_level", float(_level))
 	set_uniform("rf_era", world.get_era())
+	for key in TREE_PARAMS:
+		set_uniform("rf_" + key, world.get_param(key))
 	set_uniform("rf_field_size", world.get_param("field_size"))
 	set_uniform("rf_vt_level", vt_level)
 	set_uniform("rf_fine_spacing", 16.0 * float(1 << vt_level))
@@ -185,7 +186,7 @@ func _process(delta: float) -> void:
 	_outline.visible = outline_strength > 0.0
 
 	if show_objects and mpp <= OBJECTS_MAX_MPP:
-		chunks.set_view(_level, _view_rect, mpp)
+		chunks.set_view(_level, _view_rect)
 	else:
 		chunks.want_nothing()
 	chunks.update(delta)

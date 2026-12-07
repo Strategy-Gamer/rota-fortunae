@@ -194,17 +194,4 @@ enum Crop : int {
 // Primary crop (low nibble) and secondary (high nibble) for the climate, slope and access (hours) of a place.
 std::uint8_t crop_pair(float T, float ai, float wet, float slope, float access, float era);
 
-// Shared with the terrain shader: which field-block and parcel a world point falls in.
-struct ParcelInfo {
-    std::uint32_t block_hash;
-    std::uint32_t parcel_hash;
-    float cx, cz;          // parcel centre
-    float u, v;            // position inside the parcel frame, metres from its centre
-    float length, width;   // parcel extent along and across its rows
-    float angle;
-    float block_edge;      // metres to the field block's boundary, where a lane runs
-};
-// angle_at gives the field direction at a block's seed.
-ParcelInfo parcel_at(float x, float z, float block_size, float strip_width, const std::function<std::uint8_t(float, float)>& angle_at);
-
 }

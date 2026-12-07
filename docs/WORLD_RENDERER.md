@@ -95,14 +95,21 @@ it back must restore the original.
 
 **Symbol levels bound detail by the screen, not the world.**
 - Level *k* = round(log2(metres per pixel / 1.5)). Level-*k* chunks are 512·2^k m across.
-- At level *k* an object stands for 2^k of its kind: trees thin out and grow, and buildings
-  merge into representatives. A settlement keeps a symbol only while it's large enough for the
-  level.
-- Instance counts per screen stay roughly flat from a village to a continent.
-- Levels 1 and up use far meshes with fewer triangles, and chunks crossfade (dithered) across a
-  level change. At level 0 a tree switches to its far mesh once it is only a few pixels wide
-  (`ObjectChunks.FAR_TREE_PX`, with hysteresis); over dense forest at 1.8 m/px that halves the frame
-  (25 ms to 12 ms on an RTX 3060 at 1080p) and the canopy looks the same.
+- At level *k* an object stands for 2^k of its kind: buildings merge into representatives. A
+  settlement keeps a symbol only while it's large enough for the level.
+- Instance counts per screen stay roughly flat from a village to a continent, and chunks
+  crossfade (dithered) across a level change.
+
+**The ground keeps its look as the view zooms.**
+- Each land use covers the share of the ground its layer gives it, in patches of a noise fixed in
+  the world and uniform over 0..1, so the same places are wooded or farmed at every zoom. The noise
+  is read at the seed of a cell at least a few pixels wide, so its finer octaves never alias, and
+  from a texture of random bytes, which costs far less than hashing per pixel.
+- Every pattern (field strips, crowns, hedges, rows) is drawn at its own size, or at the power of
+  two of it that spans a few pixels, so an area keeps its mean colour.
+- Trees are part of the ground: crowns on a jittered lattice seen from above, each a species the
+  climate favours, with their shadows. Meshes for them were noisy, hid roads and rivers, and cost
+  more than the shader does.
 
 **Rendering.**
 - 3D is drawn into a low-resolution viewport and upscaled with nearest filtering. The
@@ -123,12 +130,10 @@ it back must restore the original.
 
 These live in two places and must change together:
 
-- The parcel function and lane width: [`human.cpp`](../src/physical/human.cpp) `parcel_at` and
-  `LANE_HALF_WIDTH` ↔ `terrain.gdshader`.
 - Ribbon kinds (streets are kinds 5–7, `ROUTE_STREET_KIND`), and the levels at which tracks and
   streets vanish ↔ `ribbon.gdshader`, `TILED_RIBBONS` in `world_view.gd` and the limits in
   `planet_ribbons.gd`.
-- The 16-float instance layout ↔ `object.gdshader`, `foliage.gdshader` and `object_chunks.gd`.
+- The 16-float instance layout ↔ `object.gdshader` and `object_chunks.gd`.
 - Ground-layer packing ↔ `terrain.gdshader` and `rf_ground.gdshaderinc` (the planet's pages).
 - The planet's page geometry, origin tile and detail period ↔ `rf_ground.gdshaderinc` and
   `planet_view.gd`.
@@ -178,7 +183,7 @@ prints every level's mean land use around each place.
 
 ### 4.3 Objects and ribbons
 
-Object chunks (trees, buildings, rocks, animals) are generated per symbol level from the pages
+Object chunks (buildings, rocks, animals) are generated per symbol level from the pages
 under them (at the page level the view draws at that zoom, so objects sit on the drawn ground),
 the towns that reach them and the roads beside them. Rivers, roads, railways, tracks and streets
 are ribbon tiles in five bands of size, each drawn only at the zooms that suit it.
@@ -197,8 +202,8 @@ every linear feature is a whole object that any piece can ask for:
 - **Village tracks** link a village to a neighbour nearer its seat, chosen from a global hashed
   village lattice. A track depends only on its own location's state.
 
-Bridges and tree clearing come from the roads within a margin of each chunk, so a road crossing a
-chunk border clears both sides.
+Bridges come from the roads within a margin of each chunk, so a road crossing a chunk border is
+bridged on both sides.
 
 ### 4.5 Streaming, caches and the floating origin
 

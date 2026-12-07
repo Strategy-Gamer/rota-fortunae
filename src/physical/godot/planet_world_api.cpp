@@ -184,7 +184,7 @@ Array PlanetWorld::labels(double x0, double z0, double x1, double z1, float min_
 
 int PlanetWorld::archetype_count() const { return rota::physical::A_COUNT; }
 Dictionary PlanetWorld::archetype_info(int archetype) const { return archetype_info_dict(archetype); }
-Array PlanetWorld::archetype_arrays(int archetype, int seed, float detail) const { return archetype_mesh_arrays(archetype, seed, detail); }
+Array PlanetWorld::archetype_arrays(int archetype, int seed) const { return archetype_mesh_arrays(archetype, seed); }
 
 int PlanetWorld::location_count() const { return static_cast<int>(planet_->location_count()); }
 int PlanetWorld::location_at(double x, double z) const { return planet_->loaded() ? static_cast<int>(planet_->location_at(x, z)) : -1; }
@@ -375,7 +375,7 @@ void PlanetWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("labels", "x0", "z0", "x1", "z1", "min_population", "max_count"), &PlanetWorld::labels);
     ClassDB::bind_method(D_METHOD("archetype_count"), &PlanetWorld::archetype_count);
     ClassDB::bind_method(D_METHOD("archetype_info", "archetype"), &PlanetWorld::archetype_info);
-    ClassDB::bind_method(D_METHOD("archetype_arrays", "archetype", "seed", "detail"), &PlanetWorld::archetype_arrays);
+    ClassDB::bind_method(D_METHOD("archetype_arrays", "archetype", "seed"), &PlanetWorld::archetype_arrays);
     ClassDB::bind_method(D_METHOD("location_count"), &PlanetWorld::location_count);
     ClassDB::bind_method(D_METHOD("location_at", "x", "z"), &PlanetWorld::location_at);
     ClassDB::bind_method(D_METHOD("find_location", "name"), &PlanetWorld::find_location);

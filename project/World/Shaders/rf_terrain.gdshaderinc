@@ -1,12 +1,17 @@
 // Ground, sea and lakes: the body of terrain.gdshader and terrain_planet.gdshader. One camera-following
-// grid displaced by the height; everything the ground shows (biomes, fields, snow, shores, water depth)
-// is decided per pixel from the backend's layers, so it stays sharp at any zoom without per-chunk textures.
+// grid displaced by the height; everything the ground shows (land use, fields, woods, snow, shores, water
+// depth) is decided per pixel from the backend's layers. Each land use covers the share of the ground its
+// layer gives it, in patches of a noise fixed in the world and uniform over 0..1, so the same places are
+// wooded at every zoom; every pattern is drawn at its own size or at the power of two of it that spans a
+// few pixels, so an area keeps its colour as the view zooms.
 
 uniform float rf_sea_level = 0.0;
 uniform float rf_field_size = 1.0;
 uniform float rf_drought = 0.7;
-uniform float rf_symbol_level = 0.0;
+uniform float rf_hedgerows = 0.3;     // share of field sides a hedge runs along
+uniform float rf_orchard_spacing = 7.0;
 uniform bool show_borders = false;
+uniform sampler2D rf_noise : filter_linear, repeat_enable; // NOISE_N square of random bytes
 uniform vec2 grid_origin = vec2(0.0);
 uniform float grid_spacing = 10.0;
 #ifdef RF_PLANET
@@ -19,7 +24,91 @@ uniform float debug_mix = 0.0;
 varying vec3 v_world;
 
 const uint SALT_PARCEL = 8193u;
-const float LANE_HALF_WIDTH = 1.25; // mirrors physical_world.cpp
+const float LANE_HALF_WIDTH = 1.25;
+const float BLOCK_M = 380.0;        // field blocks and strips at field size 1
+const float STRIP_M = 34.0;
+const float FIELD_PX = 2.5;         // the narrowest a strip of fields is drawn
+const float PATCH_M = 128.0;        // the land noise's finest octave; each next is four times wider
+const float CELL_M = 32.0;          // land use is constant over cells this wide, or wider as the view pulls back
+const float CELL_PX = 8.0;
+const int NOISE_N = 256;
+const float NOISE_WRAP_M = 1048576.0; // the planet's rf_detail period, so the noise has no seam where it wraps
+const float LAND_W[4] = float[4](0.1408, 0.1971, 0.2759, 0.3863);
+// the distribution of land_noise's raw sum at 0.15, 0.15 + 0.7/32 .. 0.85, which maps it to uniform
+const float LAND_CDF[33] = float[33](0.0, 0.00079, 0.00194, 0.00422, 0.00837, 0.01535, 0.0262, 0.04217, 0.06426, 0.09368, 0.13086, 0.17632,
+	0.22963, 0.29012, 0.35655, 0.42721, 0.5, 0.57279, 0.64345, 0.70988, 0.77037, 0.82368, 0.86914, 0.90632, 0.93574, 0.95783, 0.9738, 0.98465,
+	0.99163, 0.99578, 0.99806, 0.99921, 1.0);
+
+// How many lattice points of this spacing the noise repeats after: a power of two, as the spacings are.
+int noise_period(float spacing_m) {
+	return min(NOISE_N, int(NOISE_WRAP_M / spacing_m + 0.5));
+}
+
+// Four independent value noises on a lattice of spacing_m, read from rf_noise: its texels are the
+// lattice points. Smoothing the position within a texel gives the hardware's bilinear blend a
+// smoothstep's shape; a lattice repeating sooner than the texture blends its corners by hand.
+vec4 tnoise(vec2 p, float spacing_m, vec2 shift) {
+	vec2 q = p / spacing_m + shift;
+	vec2 i = floor(q);
+	vec2 f = q - i;
+	f = f * f * (3.0 - 2.0 * f);
+	int n = noise_period(spacing_m);
+	if (n == NOISE_N) return textureLod(rf_noise, (mod(i, float(NOISE_N)) + f + 0.5) / float(NOISE_N), 0.0);
+	ivec2 c = ivec2(i) & ivec2(n - 1);
+	ivec2 c1 = (c + 1) & ivec2(n - 1);
+	vec4 a = texelFetch(rf_noise, c, 0);
+	vec4 b = texelFetch(rf_noise, ivec2(c1.x, c.y), 0);
+	vec4 d = texelFetch(rf_noise, ivec2(c.x, c1.y), 0);
+	vec4 e = texelFetch(rf_noise, c1, 0);
+	return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+}
+
+float land_cdf(float n) {
+	float x = clamp((n - 0.15) / 0.7, 0.0, 1.0) * 32.0;
+	int i = min(int(x), 31);
+	return mix(LAND_CDF[i], LAND_CDF[i + 1], x - float(i));
+}
+
+// Three independent land noises: octaves of value noise from PATCH_M up, each mapped through their
+// distribution so a threshold t covers a share t.
+vec3 land_noise(vec2 p) {
+	vec3 n = vec3(0.0);
+	float s = PATCH_M;
+	for (int j = 0; j < 4; j++) {
+		n += LAND_W[j] * tnoise(p, s, vec2(17.31, 5.79) * float(j + 1)).rgb;
+		s *= 4.0;
+	}
+	return vec3(land_cdf(n.x), land_cdf(n.y), land_cdf(n.z));
+}
+
+// The seed of the jittered cell of width c that p falls in. Land use read at the seed is constant over the
+// cell, so the noise's finer octaves never alias, and it is still the noise at a point, so its shares hold.
+vec2 cell_seed(vec2 p, float c) {
+	vec2 b = p / c;
+	ivec2 i0 = ivec2(floor(b));
+	int n = noise_period(c);
+	float best = 1e30;
+	vec2 seed = b;
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			ivec2 ci = i0 + ivec2(i, j);
+			// texels away from those the land noise reads near here, so where a seed falls is independent of it
+			vec2 jit = texelFetch(rf_noise, (ci + ivec2(91, 173)) & ivec2(n - 1), 0).rg;
+			vec2 q = vec2(ci) + vec2(0.15) + 0.7 * jit;
+			float d = dot(q - b, q - b);
+			if (d < best) {
+				best = d;
+				seed = q;
+			}
+		}
+	}
+	return seed * c;
+}
+
+// Value noise for texture of a given size, drawn larger as the view pulls back.
+float grain(vec2 p, float size_m, uint salt) {
+	return vnoise(p / (size_m * lod_k(size_m, 2.0)), salt);
+}
 
 struct Parcel {
 	uint bh;
@@ -32,7 +121,7 @@ struct Parcel {
 	float edge;
 };
 
-// Mirrors parcel_at in src/physical/human.cpp. p is the detail position, pr the same point in render space.
+// The field block (a jittered Voronoi cell) and the strip parcel p falls in. pr is p in render space.
 Parcel parcel_at(vec2 p, vec2 pr, float block, float strip) {
 	vec2 b = p / block;
 	ivec2 i0 = ivec2(floor(b));
@@ -43,7 +132,7 @@ Parcel parcel_at(vec2 p, vec2 pr, float block, float strip) {
 		for (int i = -1; i <= 1; i++) {
 			ivec2 c = i0 + ivec2(i, j);
 			uint hh = hash2(c.x, c.y, SALT_PARCEL);
-			vec2 q = vec2(c) + vec2(0.15) + 0.7 * vec2(unit(hh), unit(rehash(hh, 1u)));
+			vec2 q = vec2(c) + vec2(0.15) + 0.7 * halves(hh);
 			float d = dot(q - b, q - b);
 			if (d < best) {
 				best = d;
@@ -60,7 +149,7 @@ Parcel parcel_at(vec2 p, vec2 pr, float block, float strip) {
 			if (i == 0 && j == 0) continue;
 			ivec2 c = bi + ivec2(i, j);
 			uint hh = hash2(c.x, c.y, SALT_PARCEL);
-			vec2 o = vec2(c) + vec2(0.15) + 0.7 * vec2(unit(hh), unit(rehash(hh, 1u)));
+			vec2 o = vec2(c) + vec2(0.15) + 0.7 * halves(hh);
 			r.edge = min(r.edge, dot((q0 + o) * 0.5 - b, normalize(o - q0)));
 		}
 	}
@@ -131,7 +220,64 @@ vec3 natural_ground(float T, float ai, float wet, vec2 p) {
 	float winter = 1.0 - smoothstep(0.12, 0.28, rf_season) + smoothstep(0.86, 0.98, rf_season);
 	c = mix(c, c * vec3(0.92, 0.88, 0.8) + vec3(0.04, 0.03, 0.02), winter * smoothstep(14.0, 6.0, T) * 0.6);
 	c = mix(c, tundra, smoothstep(3.0, -3.0, T));
-	return c * (0.94 + 0.12 * vnoise(p / (24.0 * rf_level_scale), 11u));
+	return c * (0.94 + 0.12 * grain(p, 24.0, 11u));
+}
+
+// A field's colour: its crop in season, its rows, and the orchards, hedges, baulks and lanes it has,
+// each drawn once it spans a pixel and otherwise blended in by the share of the field it covers.
+vec3 field_colour(Parcel P, vec2 p, vec2 r, float T, float laterite, float fk, float px) {
+	int cb = int(floor(rf_layer_c(r + (P.c - p)).r * 255.0 + 0.5));
+	int crop = unit(rehash(P.ph, 5u)) < 0.62 ? (cb & 15) : (cb >> 4);
+	// cooler land ripens later, and every farmer keeps his own calendar
+	float month = rf_season * 12.0 + (12.0 - T) * 0.08 + (unit(rehash(P.ph, 6u)) - 0.5) * 1.1;
+	vec3 fc = crop_colour(crop, month) * (0.93 + 0.14 * unit(rehash(P.ph, 7u)));
+	if (crop == 5) fc *= 0.9 + 0.2 * step(0.5, fract(P.v / (6.0 * fk) + unit(rehash(P.ph, 8u))));
+	bool rows = crop == 2 || crop == 4 || crop == 7 || crop == 9 || crop == 11;
+	if (rows && px < 1.4) fc *= 0.86 + 0.14 * step(0.45, fract(P.v / 2.6));
+	// furrows along the strip, and soil patches that keep a field from reading as flat paint
+	else if (px * 14.0 < P.wid) fc *= 0.965 + 0.05 * step(0.5, fract(P.v / max(2.6, px * 2.5) + unit(rehash(P.ph, 9u))));
+	fc *= 0.97 + 0.05 * step(0.55, grain(p, 11.0, 101u + (P.ph & 7u)));
+
+	// olive groves and orchards: crowns in rows across the parcel
+	if (crop == 3 || crop == 4) {
+		float sp = rf_orchard_spacing * fk;
+		float rad = crop == 3 ? 0.36 : 0.4;
+		vec3 cc = crop == 3 ? vec3(0.486, 0.549, 0.353) : vec3(0.424, 0.604, 0.227);
+		if (sp >= 2.0 * px) {
+			vec2 f = vec2(P.u, P.v) / sp;
+			f -= floor(f) + 0.5;
+			float rr = length(f) / rad;
+			bool inner = abs(P.v) < P.wid * 0.5 - sp * 0.6 && abs(P.u) < P.len * 0.5 - sp * 0.6;
+			if (inner && rr < 1.0) fc = cc * (1.04 - 0.16 * rr * rr);
+		} else {
+			fc = mix(fc, cc * 0.96, PI * rad * rad * max(0.0, 1.0 - 1.2 * sp * (1.0 / P.wid + 1.0 / P.len)));
+		}
+	}
+	// a hedge runs the whole length of a field's side, or not at all
+	if (unit(rehash(P.ph, P.v > 0.0 ? 11u : 12u)) < rf_hedgerows * 0.3) {
+		float hedge = 3.0 * fk;
+		vec3 hc = vec3(0.302, 0.478, 0.173) * (0.85 + 0.25 * step(0.5, fract(P.u / (5.0 * fk))));
+		if (hedge >= px) {
+			if (abs(P.v) > P.wid * 0.5 - hedge) fc = hc;
+		} else {
+			fc = mix(fc, hc, hedge / (P.wid * 0.5));
+		}
+	}
+	vec3 baulk = vec3(0.46, 0.52, 0.30);
+	float bw = fk;
+	if (bw >= px * 0.8) {
+		if (abs(P.v) > P.wid * 0.5 - bw || abs(P.u) > P.len * 0.5 - bw) fc = mix(fc, baulk, 0.55);
+	} else {
+		fc = mix(fc, baulk, 0.55 * 2.0 * bw * (1.0 / P.wid + 1.0 / P.len));
+	}
+	vec3 lane = mix(vec3(0.61, 0.57, 0.41), vec3(0.66, 0.40, 0.26), laterite);
+	float lw = LANE_HALF_WIDTH * fk;
+	if (lw * 2.0 >= px) {
+		if (P.edge < lw) fc = lane;
+	} else {
+		fc = mix(fc, lane, 4.0 * lw / (BLOCK_M * rf_field_size * fk));
+	}
+	return fc;
 }
 
 void vertex() {
@@ -166,10 +312,6 @@ void fragment() {
 	float wet = B.b;
 	float rock = B.a;
 	float px = rf_mpp;
-	// thresholds against world-anchored noise give land-use patches crisp, organic edges
-	float n1 = vnoise(p / (9.0 * rf_level_scale), 21u);
-	float n2 = vnoise(p / (37.0 * rf_level_scale), 22u);
-	float edge_noise = mix(n1, n2, 0.5);
 
 	float depth = wl - h;
 	vec3 col;
@@ -197,67 +339,58 @@ void fragment() {
 		}
 		n = vec3(0.0, 1.0, 0.0);
 	} else {
-		vec3 natural = natural_ground(T, ai, wet, p);
+		// three independent land noises, read at the seed of the cell p falls in: one takes the fields,
+		// one sorts the other land uses, one places rock, sand and snow edges. A noise of the cell's own
+		// size wiggles its edges.
+		float C = CELL_M * lod_k(CELL_M, CELL_PX);
+		vec2 warp = tnoise(p, C, vec2(0.0)).ba - 0.5;
+		vec3 land = land_noise(cell_seed(p + warp * C * 0.8, C));
+		float v = land.y;
+		float v2 = land.z;
 		// red tropical earth wherever it isn't desert
 		float laterite = smoothstep(19.0, 24.0, T) * smoothstep(0.35, 0.8, ai);
-		// bare rock on steep or rocky ground, and above the treeline
-		vec3 rock_col = mix(vec3(0.55, 0.52, 0.48), vec3(0.66, 0.62, 0.56), vnoise(p / (14.0 * rf_level_scale), 41u));
-		rock_col = mix(rock_col, vec3(0.45, 0.42, 0.40), smoothstep(0.9, 1.6, slope));
-		float rockiness = clamp(rock * 1.25 + smoothstep(0.6, 1.1, slope) * 0.6, 0.0, 1.0);
-		col = mix(natural, rock_col, step(edge_noise, rockiness * 0.9));
-
-		// forest floor and, at a distance, the canopy itself
-		float canopy_far = smoothstep(1.0, 3.0, rf_symbol_level);
-		vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), vnoise(p / (6.0 * rf_level_scale), 51u));
-		floor_col = mix(floor_col, mix(vec3(0.30, 0.42, 0.22), vec3(0.17, 0.30, 0.16), step(0.5, vnoise(p / (3.0 * px), 52u))), canopy_far * 0.5);
-		floor_col = mix(floor_col, floor_col * vec3(1.05, 1.22, 0.85), laterite);
-		if (A.g > edge_noise * 0.85 + 0.08) col = mix(col, floor_col, 0.85);
-
-		// grazing
-		if (A.a > edge_noise * 0.9 + 0.1) {
-			vec3 graze = mix(vec3(0.60, 0.66, 0.36), vec3(0.66, 0.64, 0.42), smoothstep(0.4, 1.2, ai) * rf_drought * 0.5 + 0.2);
-			col = mix(col, graze * (0.95 + 0.1 * step(0.7, vnoise(p / (2.0 * px), 61u))), 0.8);
-		}
-
-		// fields: the same parcels the backend lines orchards up with
-		if (A.r > 0.02) {
-			float fscale = exp2(max(0.0, rf_symbol_level - 1.0));
-			Parcel P = parcel_at(p, r, 380.0 * rf_field_size * fscale, 34.0 * rf_field_size * fscale);
-			float cult = rf_layer_a(r + (P.c - p)).r;
-			if (unit(P.ph) < cult) {
-				int cb = int(floor(rf_layer_c(r + (P.c - p)).r * 255.0 + 0.5));
-				int crop = unit(rehash(P.ph, 5u)) < 0.62 ? (cb & 15) : (cb >> 4);
-				// cooler land ripens later, and every farmer keeps his own calendar
-				float month = rf_season * 12.0 + (12.0 - T) * 0.08 + (unit(rehash(P.ph, 6u)) - 0.5) * 1.1;
-				vec3 fc = crop_colour(crop, month) * (0.93 + 0.14 * unit(rehash(P.ph, 7u)));
-				if (crop == 5) fc *= 0.9 + 0.2 * step(0.5, fract(P.v / 6.0 + unit(rehash(P.ph, 8u))));
-				bool rows = crop == 2 || crop == 4 || crop == 7 || crop == 9 || crop == 11;
-				if (rows && px < 1.4) fc *= 0.86 + 0.14 * step(0.45, fract(P.v / 2.6));
-				// furrows along the strip, and soil patches that keep a field from reading as flat paint
-				else if (px * 14.0 < P.wid) fc *= 0.965 + 0.05 * step(0.5, fract(P.v / max(2.6, px * 2.5) + unit(rehash(P.ph, 9u))));
-				fc *= 0.97 + 0.05 * step(0.55, vnoise(p / (11.0 * rf_level_scale), 101u + (P.ph & 7u)));
-				float border = max(px * 0.9, 1.0) * rf_level_scale * 0.7;
-				bool baulk = abs(P.v) > P.wid * 0.5 - border || abs(P.u) > P.len * 0.5 - border;
-				if (baulk && px * 8.0 < P.wid) fc = mix(fc, vec3(0.46, 0.52, 0.30), 0.55);
-				if (P.edge < max(LANE_HALF_WIDTH * fscale, px * 0.6)) fc = mix(vec3(0.61, 0.57, 0.41), vec3(0.66, 0.40, 0.26), laterite);
-				col = fc;
+		if (land.x < A.r) {
+			float fk = lod_k(STRIP_M * rf_field_size, FIELD_PX);
+			Parcel P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk);
+			col = field_colour(P, p, r, T, laterite, fk, px);
+		} else {
+			// the rest of the ground, in proportion to what is left of it once the fields are taken
+			float rest = max(1.0 - A.r, 0.05);
+			float to_urban = A.b / rest;
+			float to_pasture = to_urban + A.a / rest;
+			float to_forest = to_pasture + A.g / rest;
+			if (v < to_urban) {
+				col = mix(mix(vec3(0.63, 0.58, 0.50), vec3(0.55, 0.52, 0.48), step(0.6, grain(p, 4.0, 71u))), vec3(0.64, 0.42, 0.30), laterite * 0.8);
+				col = crowns(p, col, T, ai, wet, rock, rf_garden_trees * 0.3, 0.0, true);
+			} else if (v < to_pasture) {
+				vec3 graze = mix(vec3(0.60, 0.66, 0.36), vec3(0.66, 0.64, 0.42), smoothstep(0.4, 1.2, ai) * rf_drought * 0.5 + 0.2);
+				col = crowns(p, graze * (0.95 + 0.1 * step(0.7, grain(p, 4.0, 61u))), T, ai, wet, rock, rf_lone_trees, 0.0, false);
+			} else if (v < to_forest) {
+				vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), grain(p, 6.0, 51u));
+				floor_col = mix(floor_col, floor_col * vec3(1.05, 1.22, 0.85), laterite);
+				col = crowns(p, mix(natural_ground(T, ai, wet, p) * 0.8, floor_col, canopy_closure(T, ai, wet, rock)), T, ai, wet, rock, 1.0, 0.0, false);
+			} else {
+				// open country: bare rock where the ground is rocky, scrub and the odd tree elsewhere
+				vec3 rock_col = mix(vec3(0.55, 0.52, 0.48), vec3(0.66, 0.62, 0.56), grain(p, 14.0, 41u));
+				rock_col = mix(rock_col, vec3(0.45, 0.42, 0.40), smoothstep(0.9, 1.6, slope));
+				float scrub = rf_shrubs * 0.35 * smoothstep(0.15, 0.5, ai) * smoothstep(4.0, 12.0, T);
+				col = crowns(p, v2 < rock ? rock_col : natural_ground(T, ai, wet, p), T, ai, wet, rock, rf_lone_trees, scrub, false);
 			}
 		}
 
-		// built-up ground
-		// only dense built-up land keeps its ground at coarse levels, where small places lose their symbols
-		if (A.b > edge_noise * 0.7 + 0.15 + 0.08 * max(0.0, rf_symbol_level - 1.0)) col = mix(mix(vec3(0.63, 0.58, 0.50), vec3(0.55, 0.52, 0.48), step(0.6, vnoise(p / (4.0 * rf_level_scale), 71u))), vec3(0.64, 0.42, 0.30), laterite * 0.8);
-
-		// beaches where low ground meets the sea
-		// beaches: a strip above the sea's edge, as wide as the shore is gentle
+		// beaches: a strip above the sea's edge, as wide as the shore is gentle, where the ground downhill
+		// does run into the sea (low inland ground otherwise reads as shore)
 		float above = h - wl;
 		float beach_m = above / max(slope, 1e-3);
-		if (abs(wl - rf_sea_level) < 0.5 && beach_m < 25.0 + 30.0 * n2 + px * 1.5 && slope < 0.35) col = mix(col, vec3(0.89, 0.82, 0.62), 0.9);
+		if (abs(wl - rf_sea_level) < 0.5 && beach_m < 25.0 + 30.0 * v2 && slope < 0.35) {
+			vec2 shore = rf_hw(r + normalize(n.xz + vec2(1e-6, 0.0)) * (beach_m * 1.5 + px), rf_mpp);
+			if (shore.y > shore.x) col = mix(col, vec3(0.89, 0.82, 0.62), 0.9);
+		}
 
 		// snow by the temperature now; steep faces shed it
-		float tn = temperature_now(T) + rf_snow_shift + (n1 - 0.5) * 3.0;
+		float tn = temperature_now(T) + rf_snow_shift + (v2 - 0.5) * 3.0;
 		float snow = step(tn, -1.0) * (1.0 - step(1.25, slope));
-		if (snow > 0.5) col = mix(vec3(0.93, 0.95, 0.99), vec3(0.83, 0.87, 0.95), step(0.6, vnoise(p / (10.0 * rf_level_scale), 81u)));
+		if (snow > 0.5) col = mix(vec3(0.93, 0.95, 0.99), vec3(0.83, 0.87, 0.95), step(0.6, grain(p, 10.0, 81u)));
 		else if (tn < 0.5 && tn > -1.0) col = mix(col, vec3(0.86, 0.88, 0.92), 0.45);
 
 		if (show_borders) {
@@ -267,7 +400,7 @@ void fragment() {
 		}
 
 		// towns glow faintly at night
-		EMISSION = vec3(1.0, 0.72, 0.38) * A.b * rf_night * 0.25 * step(0.55, vnoise(p / (3.0 * rf_level_scale), 91u));
+		EMISSION = vec3(1.0, 0.72, 0.38) * A.b * rf_night * 0.25 * step(0.55, grain(p, 3.0, 91u));
 	}
 #ifdef RF_PLANET
 	if (rf_vt_debug > 0) {

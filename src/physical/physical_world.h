@@ -188,8 +188,6 @@ private:
         float lit;
     };
     std::vector<std::vector<Rep>> building_levels_;
-    std::map<std::int64_t, std::vector<int>> building_bins_; // level-0 buildings by 64 m cell
-    std::map<std::int64_t, std::vector<std::array<float, 3>>> road_bins_;
     // per route: distance along it at each point, and its bounding box (for traffic)
     std::vector<std::vector<float>> route_cum_;
     std::vector<std::array<float, 4>> route_box_;

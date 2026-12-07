@@ -415,7 +415,7 @@ func _build_debug(box: VBoxContainer) -> void:
 		_debug_mix = _slider_row(box, "Layer opacity", 0.0, 1.0, 0.05, 0.85, func(_v): _apply_debug())
 	_check(box, "Chunk outlines (colour = symbol level)", view.show_chunks, func(on): view.show_chunks = on)
 	_check(box, "Location borders", false, func(on): view.set_uniform("show_borders", on))
-	_check(box, "Objects (trees, buildings, props)", view.show_objects, func(on): view.show_objects = on)
+	_check(box, "Objects (buildings, props)", view.show_objects, func(on): view.show_objects = on)
 	if not planet:
 		_check(box, "Traffic", view.show_traffic, func(on): view.show_traffic = on)
 	box.add_child(HSeparator.new())
@@ -454,10 +454,9 @@ func _build_assets(box: VBoxContainer) -> void:
 	ground.material_override = gm
 	ground.name = "Ground"
 	_asset_viewport.add_child(ground)
-	for i in 3:
-		var mmi := MultiMeshInstance3D.new()
-		_asset_viewport.add_child(mmi)
-		_asset_nodes.append(mmi)
+	var mmi := MultiMeshInstance3D.new()
+	_asset_viewport.add_child(mmi)
+	_asset_nodes.append(mmi)
 	var container := SubViewportContainer.new()
 	container.stretch = true
 	container.stretch_shrink = 3
@@ -971,33 +970,29 @@ func _show_asset() -> void:
 		return
 	var a: int = sel[0]
 	var info: Dictionary = view.world.archetype_info(a)
-	var meshes: Array = [_detail_mesh(a, info.family), view.archetype_mesh(a, false), view.archetype_mesh(a, true)]
-	var sample: PackedFloat32Array = view.world.archetype_sample(a)
+	var mesh := _asset_mesh(a, info.family)
 	var fp: float = info.footprint
-	var tris: Array = []
-	for i in 3:
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_custom_data = true
-		mm.mesh = meshes[i]
-		mm.instance_count = 1
-		mm.buffer = sample
-		var node: MultiMeshInstance3D = _asset_nodes[i]
-		node.multimesh = mm
-		node.position = Vector3((i - 1) * fp * 1.5, 0, 0)
-		node.rotation_degrees.y = _asset_yaw
-		tris.append(meshes[i].get_faces().size() / 3 if meshes[i].get_surface_count() > 0 else 0)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = mesh
+	mm.instance_count = 1
+	mm.buffer = view.world.archetype_sample(a)
+	var node: MultiMeshInstance3D = _asset_nodes[0]
+	node.multimesh = mm
+	node.rotation_degrees.y = _asset_yaw
+	var tris: int = mesh.get_faces().size() / 3 if mesh.get_surface_count() > 0 else 0
 	var cam: Camera3D = _asset_viewport.get_node("Camera")
 	cam.size = fp * 2.0
 	var pitch := deg_to_rad(52.0)
 	cam.position = Vector3(0, sin(pitch), cos(pitch)) * fp * 20.0 + Vector3(0, fp * 0.4, 0)
 	cam.look_at(Vector3(0, fp * 0.4, 0))
 	cam.far = fp * 60.0
-	_asset_info.text = "%s · %s · footprint %.1f m · shadow %s\ntriangles: %d near (detail 1), %d near (detail 0), %d far" % [
-		info.name, ["foliage", "building", "prop", "smoke"][clampi(info.family, 0, 3)], fp, "yes" if info.casts_shadow else "no", tris[0], tris[1], tris[2]]
+	_asset_info.text = "%s · %s · footprint %.1f m · shadow %s · %d triangles" % [
+		info.name, ["building", "smoke", "prop"][clampi(info.family, 0, 2)], fp, "yes" if info.casts_shadow else "no", tris]
 
-func _detail_mesh(a: int, family: int) -> ArrayMesh:
-	var arrays: Array = view.world.archetype_arrays(a, _asset_seed, 1.0)
+func _asset_mesh(a: int, family: int) -> ArrayMesh:
+	var arrays: Array = view.world.archetype_arrays(a, _asset_seed)
 	var mesh := ArrayMesh.new()
 	if not arrays.is_empty():
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)

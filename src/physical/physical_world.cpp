@@ -68,10 +68,10 @@ void PhysicalWorld::define_params() {
     add("riparian", "Vegetation", "Green river banks", "dry", "lush", 0, 1.5f, 0.05f, STAGE_ECOLOGY, &C.riparian);
     add("forest_cover", "Vegetation", "Natural forest", "open country", "dense wildwood", 0, 2, 0.05f, STAGE_ECOLOGY, &C.forest_cover);
     ScatterParams& S = scatter_params_;
-    add("tree_spacing", "Vegetation", "Tree spacing (m)", "packed", "sparse", 4, 20, 0.5f, STAGE_OBJECTS, &S.tree_spacing);
-    add("tree_size", "Vegetation", "Tree size", "small", "huge", 0.4f, 2.5f, 0.05f, STAGE_OBJECTS, &S.tree_size);
-    add("lone_trees", "Vegetation", "Lone trees in open country", "none", "parkland", 0, 0.25f, 0.005f, STAGE_OBJECTS, &S.lone_trees);
-    add("shrubs", "Vegetation", "Undergrowth and scrub", "none", "thick maquis", 0, 1, 0.05f, STAGE_OBJECTS, &S.shrubs);
+    add("tree_spacing", "Vegetation", "Tree spacing (m)", "packed", "sparse", 4, 20, 0.5f, STAGE_NONE, &S.tree_spacing);
+    add("tree_size", "Vegetation", "Tree size", "small", "huge", 0.4f, 2.5f, 0.05f, STAGE_NONE, &S.tree_size);
+    add("lone_trees", "Vegetation", "Lone trees in open country", "none", "parkland", 0, 0.25f, 0.005f, STAGE_NONE, &S.lone_trees);
+    add("shrubs", "Vegetation", "Undergrowth and scrub", "none", "thick maquis", 0, 1, 0.05f, STAGE_NONE, &S.shrubs);
     add("rocks", "Terrain", "Boulders on rocky ground", "none", "scree", 0, 1, 0.05f, STAGE_OBJECTS, &S.rocks);
 
     HumanParams& H = human_params_;
@@ -79,9 +79,9 @@ void PhysicalWorld::define_params() {
     add("pasture_per_person", "Agriculture", "Grazing per person (ha)", "none", "herding", 0, 2, 0.05f, STAGE_LAND_USE, &H.pasture_per_person);
     add("terracing", "Agriculture", "Terracing", "flat land only", "terraced mountainsides", 0, 1, 0.05f, STAGE_LOCATIONS, &H.terracing);
     add("access_scale", "Agriculture", "Fields reach from villages (h)", "close by", "far out", 0.5f, 8, 0.1f, STAGE_LAND_USE, &H.access_scale);
-    add("field_size", "Agriculture", "Field size", "strips", "estates", 0.3f, 3, 0.05f, STAGE_OBJECTS, &H.field_size);
-    add("hedgerows", "Agriculture", "Trees along field edges", "open fields", "bocage", 0, 1, 0.05f, STAGE_OBJECTS, &H.hedgerows);
-    add("orchard_spacing", "Agriculture", "Orchard row spacing (m)", "dense", "wide", 4, 16, 0.5f, STAGE_OBJECTS, &S.orchard_spacing);
+    add("field_size", "Agriculture", "Field size", "strips", "estates", 0.3f, 3, 0.05f, STAGE_NONE, &H.field_size);
+    add("hedgerows", "Agriculture", "Trees along field edges", "open fields", "bocage", 0, 1, 0.05f, STAGE_NONE, &H.hedgerows);
+    add("orchard_spacing", "Agriculture", "Orchard row spacing (m)", "dense", "wide", 4, 16, 0.5f, STAGE_NONE, &S.orchard_spacing);
     add("sheep", "Agriculture", "Flocks on pasture", "none", "everywhere", 0, 1, 0.05f, STAGE_OBJECTS, &S.sheep);
 
     add("location_km2", "Settlement", "Location size (km2)", "small", "large", 60, 2000, 10, STAGE_LOCATIONS, &H.location_km2);
@@ -90,7 +90,7 @@ void PhysicalWorld::define_params() {
     add("house_spacing", "Settlement", "House plot (m)", "tight", "roomy", 8, 30, 0.5f, STAGE_LAYOUTS, &H.house_spacing);
     add("people_per_house", "Settlement", "People per house", "few", "crowded", 2, 16, 0.5f, STAGE_LAYOUTS, &H.people_per_house);
     add("street_wander", "Settlement", "Street layout", "straight", "winding lanes", 0, 1, 0.05f, STAGE_LAYOUTS, &H.street_wander);
-    add("garden_trees", "Settlement", "Trees among houses", "none", "leafy", 0, 1, 0.05f, STAGE_OBJECTS, &H.garden_trees);
+    add("garden_trees", "Settlement", "Trees among houses", "none", "leafy", 0, 1, 0.05f, STAGE_NONE, &H.garden_trees);
     add("building_scale", "Settlement", "Building size", "small", "large", 0.5f, 2.5f, 0.05f, STAGE_OBJECTS, &S.building_scale);
     add("smoke", "Settlement", "Chimney smoke", "none", "smoggy", 0, 2, 0.05f, STAGE_OBJECTS, &S.smoke);
 
@@ -440,18 +440,6 @@ void PhysicalWorld::prepare_objects() {
             building_levels_[static_cast<std::size_t>(k)].push_back({ b.x, b.z, b.angle, b.width, b.depth, b.kind, b.hash, b.settlement, b.lit });
         }
     }
-    building_bins_.clear();
-    for (std::size_t i = 0; i < B.size(); ++i) building_bins_[bin_key(static_cast<int>(std::floor(B[i].x / 64.f)), static_cast<int>(std::floor(B[i].z / 64.f)))].push_back(static_cast<int>(i));
-    road_bins_.clear();
-    for (const Route& r : network_.routes) {
-        if (r.kind == ROUTE_SEA) continue;
-        const float half = r.kind == ROUTE_HIGHWAY ? 7.f : (r.kind == ROUTE_RAIL ? 4.f : (r.kind == ROUTE_ROAD ? 4.f : 2.5f));
-        for (std::size_t i = 0; i < r.x.size(); ++i) road_bins_[bin_key(static_cast<int>(std::floor(r.x[i] / 64.f)), static_cast<int>(std::floor(r.z[i] / 64.f)))].push_back({ r.x[i], r.z[i], half });
-    }
-    for (const River& rv : terrain_.rivers) {
-        if (!rv.visible) continue;
-        for (std::size_t i = 0; i < rv.x.size(); ++i) road_bins_[bin_key(static_cast<int>(std::floor(rv.x[i] / 64.f)), static_cast<int>(std::floor(rv.z[i] / 64.f)))].push_back({ rv.x[i], rv.z[i], rv.width[i] * 0.5f + 1.f });
-    }
 }
 
 struct PhysicalWorld::Ground final : ScatterGround {
@@ -459,7 +447,6 @@ struct PhysicalWorld::Ground final : ScatterGround {
     float s;
     explicit Ground(const PhysicalWorld& world) : w(world), s(world.terrain_.spacing) {}
 
-    float base(const Grid<float>& g, double x, double z) const { return g.bilinear(static_cast<float>(x) / s - 0.5f, static_cast<float>(z) / s - 0.5f); }
     std::size_t cell(double x, double z) const {
         const Grid<float>& g = w.terrain_.source;
         const int ix = std::clamp(static_cast<int>(static_cast<float>(x) / s), 0, g.w - 1);
@@ -468,7 +455,7 @@ struct PhysicalWorld::Ground final : ScatterGround {
     }
     bool inside(double x, double z) const override { return x >= 0.0 && z >= 0.0 && x < w.terrain_.width_m() && z < w.terrain_.depth_m(); }
     GroundSample sample(double x, double z) const override {
-        // the land-use and ecology grids share the base grid, so one set of weights serves all eight
+        // the land-use and ecology grids share the base grid, so one set of weights serves them all
         const Human& H = w.human_;
         const Ecology& E = w.ecology_;
         const float u = static_cast<float>(x) / s - 0.5f, v = static_cast<float>(z) / s - 0.5f;
@@ -483,38 +470,10 @@ struct PhysicalWorld::Ground final : ScatterGround {
             const float a = g[i00], b = g[i10], c = g[i01], d = g[i11];
             return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
         };
-        return { bil(H.forest), bil(H.urban), bil(H.cultivated), bil(H.pasture), bil(E.temperature), bil(E.aridity), bil(E.wetness), bil(E.rock) };
+        return { bil(H.pasture), bil(E.temperature), bil(E.aridity), bil(E.rock) };
     }
-    float cultivated(double x, double z) const override { return base(w.human_.cultivated, x, z); }
     float height(double x, double z) const override { return w.terrain_.height_at(static_cast<float>(x), static_cast<float>(z)); }
     bool water(double x, double z) const override { return height(x, z) < w.terrain_.water_level[cell(x, z)] + 0.3f; }
-    bool occupied(double xd, double zd, float r) const override {
-        const float x = static_cast<float>(xd), z = static_cast<float>(zd);
-        const int bx = static_cast<int>(std::floor(x / 64.f)), bz = static_cast<int>(std::floor(z / 64.f));
-        for (int dz = -1; dz <= 1; ++dz) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                const std::int64_t k = bin_key(bx + dx, bz + dz);
-                auto it = w.building_bins_.find(k);
-                if (it != w.building_bins_.end()) {
-                    for (int i : it->second) {
-                        const Building& b = w.human_.buildings[static_cast<std::size_t>(i)];
-                        const float rr = 0.55f * std::max(b.width, b.depth) * w.scatter_params_.building_scale + r;
-                        if ((b.x - x) * (b.x - x) + (b.z - z) * (b.z - z) < rr * rr) return true;
-                    }
-                }
-                auto rt = w.road_bins_.find(k);
-                if (rt != w.road_bins_.end()) {
-                    for (const auto& q : rt->second) {
-                        const float rr = q[2] + r;
-                        if ((q[0] - x) * (q[0] - x) + (q[1] - z) * (q[1] - z) < rr * rr) return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-    std::uint8_t field_angle(double x, double z) const override { return w.human_.field_angle[cell(x, z)]; }
-    std::uint8_t crop(double x, double z) const override { return w.human_.crop[cell(x, z)]; }
 };
 
 std::vector<std::vector<float>> PhysicalWorld::build_chunk(int level, int cx, int cz, int* instance_count) const {
@@ -532,13 +491,10 @@ std::vector<std::vector<float>> PhysicalWorld::build_chunk(int level, int cx, in
     const Ground g(*this);
     ScatterContext sc;
     sc.level = level;
-    sc.x0 = sc.detail_x0 = x0;
-    sc.z0 = sc.detail_z0 = z0;
+    sc.x0 = x0;
+    sc.z0 = z0;
     sc.size = C;
     sc.p = scatter_params_;
-    sc.garden_trees = human_params_.garden_trees;
-    sc.field_size = human_params_.field_size;
-    sc.hedgerows = human_params_.hedgerows;
     sc.era = state_.era;
     sc.mediterranean = climate_params_.summer_drought > 0.45f;
     scatter_nature(sc, g, out, count);
@@ -644,9 +600,7 @@ std::vector<std::tuple<int, int, PhysicalWorld::Ribbon>> PhysicalWorld::tile_rib
 std::vector<float> PhysicalWorld::sample_instance(int archetype) const {
     std::vector<float> buf;
     const float s = archetype_info(archetype).footprint;
-    if (archetype < A_BUILDING_FIRST) {
-        push_instance(buf, 0.f, 0.f, 0.f, 0.f, s, s, s, archetype, 0.5f, 1.f, species_colour(archetype), temp_code(15.f));
-    } else if (archetype < A_BUILDING_FIRST + B_COUNT) {
+    if (archetype < A_BUILDING_FIRST + B_COUNT) {
         push_instance(buf, 0.f, 0.f, 0.f, 0.f, s, s * 0.8f, s * 0.8f, archetype - A_BUILDING_FIRST, 0.5f, 1.f, hex(0xb5523b), 0.f, hex(0xd9ccb2), temp_code(15.f));
     } else {
         push_instance(buf, 0.f, 0.f, 0.f, 0.f, s, s, s, 0, 0.5f, 1.f, hex(0x8a8a86), 0.f, hex(0xd9ccb2), 0.f);
@@ -897,18 +851,6 @@ std::vector<std::pair<std::string, std::string>> PhysicalWorld::inspect(float x,
     else if (E.aridity[i] < 0.35f) why = "open scrub: too dry for forest";
     else why = "open country";
     out.emplace_back("why", why);
-    const auto w = species_weights(E.temperature[i], E.aridity[i], E.wetness[i], E.rock[i]);
-    std::vector<std::pair<float, int>> sp;
-    for (int k = 0; k < SP_COUNT; ++k) sp.emplace_back(w[static_cast<std::size_t>(k)], k);
-    std::sort(sp.rbegin(), sp.rend());
-    std::string trees;
-    float total = 0.f;
-    for (const auto& p : sp) total += p.first;
-    for (int k = 0; k < 3 && total > 0.f; ++k) {
-        if (k) trees += ", ";
-        trees += archetype_info(sp[static_cast<std::size_t>(k)].second).name + fmt(" %.0f%%", 100.0 * sp[static_cast<std::size_t>(k)].first / total);
-    }
-    out.emplace_back("tree species here", trees);
     static const char* crops[CROP_COUNT] = { "grain", "barley", "vineyard", "olive grove", "orchard", "gardens", "rice", "cotton", "hay meadow", "maize", "sugar cane", "tea" };
     out.emplace_back("crops", std::string(crops[H.crop[i] & 15]) + " / " + crops[H.crop[i] >> 4]);
     float best = 1e30f;

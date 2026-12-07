@@ -61,7 +61,7 @@ public:
     Array labels(double x0, double z0, double x1, double z1, float min_population, int max_count) const;
     int archetype_count() const;
     Dictionary archetype_info(int archetype) const;
-    Array archetype_arrays(int archetype, int seed, float detail) const;
+    Array archetype_arrays(int archetype, int seed) const;
 
     // the mock simulation
     int location_count() const;

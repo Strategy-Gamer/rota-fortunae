@@ -41,12 +41,7 @@ constexpr std::uint64_t FNV_BASIS = 14695981039346656037ULL;
 
 // Stream salts: one per kind of decision, so two decisions at one place never share a draw.
 enum Salt : std::uint32_t {
-    SALT_TREE = 0x1001,
-    SALT_TREE_SPECIES = 0x1002,
-    SALT_SHRUB = 0x1003,
     SALT_ROCK = 0x1004,
-    SALT_PARCEL = 0x2001,
-    SALT_FIELD_ORCHARD = 0x2002,
     SALT_PLOT = 0x3001,
     SALT_STREET = 0x3002,
     SALT_BUILDING = 0x3003,
