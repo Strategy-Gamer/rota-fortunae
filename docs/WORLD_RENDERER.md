@@ -116,7 +116,9 @@ it back must restore the original.
 **Rendering.**
 - 3D is drawn into a low-resolution viewport and upscaled with nearest filtering. The
   orthographic camera snaps to that viewport's texels, so panning doesn't shimmer.
-- Lighting is toon-banded in `light()`, with a one-sided outline pass.
+- Lighting is toon-banded in `light()`, with a one-sided outline pass. The bands light every slope
+  that faces the sun like the plain, so the ground also carries a banded hillshade in its colour,
+  from the same exaggerated relief, or mountains would show only as rock and snow.
 - Terrain is one camera-following grid displaced in its vertex shader; water is drawn in the
   same shader. Rivers, roads and rails are ribbons draped on the drawn ground, each with a
   minimum width in pixels while it matters at the current zoom.

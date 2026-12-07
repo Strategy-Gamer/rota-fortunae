@@ -392,6 +392,8 @@ void fragment() {
 		float snow = step(tn, -1.0) * (1.0 - step(1.25, slope));
 		if (snow > 0.5) col = mix(vec3(0.93, 0.95, 0.99), vec3(0.83, 0.87, 0.95), step(0.6, grain(p, 10.0, 81u)));
 		else if (tn < 0.5 && tn > -1.0) col = mix(col, vec3(0.86, 0.88, 0.92), 0.45);
+		// hillshade: the toon light leaves every slope that faces the sun as bright as the plain
+		col *= relief_light(n);
 
 		if (show_borders) {
 			float here = rf_layer_c(r).b;
