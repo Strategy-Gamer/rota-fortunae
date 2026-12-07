@@ -111,7 +111,7 @@ double Planet::wrap_x(double x) const {
 }
 
 std::size_t Planet::macro_bytes() const {
-    std::size_t b = geo_.pixel_location.size() * sizeof(map::LocationID) + dem_.size() * sizeof(float);
+    std::size_t b = geo_.pixel_location.size() * sizeof(map::LocationID) + dem_.size() * sizeof(float) + (bound_dem_.size() + bound_amp_.size()) * sizeof(float);
     b += sdf_.size() + wl_index_.size() + amp_.size() + tsea_.size() + moist_.size();
     b += rivers_.size() * sizeof(RiverNode) + river_at_.size() * 16 + edges_.size() * sizeof(TrunkEdge);
     return b;
@@ -203,6 +203,7 @@ bool Planet::load(const std::uint8_t* rgb, int width, int height, const std::str
     timings_.climate = ms_since(t0);
     t0 = Clock::now();
     build_drainage();
+    build_bounds();
     timings_.drainage = ms_since(t0);
     t0 = Clock::now();
     state_.assign(L, WorldState::Location{});
@@ -629,6 +630,43 @@ void Planet::mock_state() {
         s.industry = 0.f;
         s.wealth = 0.25f + 0.4f * unit(rehash(h, 4));
     }
+}
+
+void Planet::build_bounds() {
+    bound_w_ = (W_ + BOUND_BLOCK - 1) / BOUND_BLOCK;
+    bound_h_ = (H_ + BOUND_BLOCK - 1) / BOUND_BLOCK;
+    bound_dem_.assign(static_cast<std::size_t>(bound_w_) * bound_h_, 0.f);
+    bound_amp_.assign(bound_dem_.size(), 0.f);
+    for (int y = 0; y < H_; ++y) {
+        for (int x = 0; x < W_; ++x) {
+            const std::size_t c = static_cast<std::size_t>(y / BOUND_BLOCK) * bound_w_ + static_cast<std::size_t>(x / BOUND_BLOCK);
+            bound_dem_[c] = std::max(bound_dem_[c], dem_[pix(x, y)]);
+            bound_amp_[c] = std::max(bound_amp_[c], static_cast<float>(amp_[pix(x, y)]) * 8.f);
+        }
+    }
+}
+
+float Planet::height_bound(double x0, double z0, double x1, double z1) const {
+    const double cell = BOUND_BLOCK * PIXEL_M;
+    // a cell's ground reaches into its neighbours by the bilinear macro height, so take one more around
+    const int j0 = std::clamp(static_cast<int>(std::floor(z0 / cell)) - 1, 0, bound_h_ - 1);
+    const int j1 = std::clamp(static_cast<int>(std::floor(z1 / cell)) + 1, 0, bound_h_ - 1);
+    int i0 = static_cast<int>(std::floor(x0 / cell)) - 1, i1 = static_cast<int>(std::floor(x1 / cell)) + 1;
+    if (i1 - i0 >= bound_w_) {
+        i0 = 0;
+        i1 = bound_w_ - 1;
+    }
+    float dem = 0.f, amp = 0.f;
+    for (int j = j0; j <= j1; ++j) {
+        for (int i = i0; i <= i1; ++i) {
+            const std::size_t c = static_cast<std::size_t>(j) * bound_w_ + static_cast<std::size_t>(((i % bound_w_) + bound_w_) % bound_w_);
+            dem = std::max(dem, bound_dem_[c]);
+            amp = std::max(amp, bound_amp_[c]);
+        }
+    }
+    // terrain_detail adds at most this many amplitudes
+    constexpr float DETAIL_REACH = 1.6f;
+    return dem + DETAIL_REACH * amp * params().detail;
 }
 
 std::uint32_t Planet::find_location(const std::string& name) const {

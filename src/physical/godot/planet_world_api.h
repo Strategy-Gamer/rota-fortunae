@@ -40,6 +40,10 @@ public:
     int pages_z(int level) const;
     double height_at(double x, double z) const;
     double water_at(double x, double z) const;
+    Vector2 drawn_ground(double x, double z, int level);  // height and water surface as drawn at a page level
+    // [x, y, z] where a ray from (ox, oy, oz) first meets the drawn ground, or empty
+    PackedFloat64Array ray_ground(double ox, double oy, double oz, const Vector3& dir, float exag, int level, double step, float top);
+    float height_bound(double x0, double z0, double x1, double z1) const;
 
     // generation
     Array page_images(int level, int px, int pz);  // [height+water RGF, A, B, C RGBA8], PAGE_SIDE square

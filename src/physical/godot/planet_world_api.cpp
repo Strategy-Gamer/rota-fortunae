@@ -111,6 +111,27 @@ int PlanetWorld::pages_z(int level) const { return planet_->pages_z(level); }
 double PlanetWorld::height_at(double x, double z) const { return planet_->height_at(x, z); }
 double PlanetWorld::water_at(double x, double z) const { return planet_->water_at(x, z); }
 
+Vector2 PlanetWorld::drawn_ground(double x, double z, int level) {
+    ERR_FAIL_COND_V(!planet_->loaded(), Vector2());
+    const auto [h, wl] = planet_->drawn_ground(x, z, level);
+    return Vector2(h, wl);
+}
+
+PackedFloat64Array PlanetWorld::ray_ground(double ox, double oy, double oz, const Vector3& dir, float exag, int level, double step, float top) {
+    PackedFloat64Array out;
+    ERR_FAIL_COND_V(!planet_->loaded(), out);
+    ERR_FAIL_COND_V(step <= 0.0, out);
+    std::array<double, 3> hit{};
+    if (planet_->ray_ground({ ox, oy, oz }, { dir.x, dir.y, dir.z }, exag, level, step, top, hit))
+        for (const double v : hit) out.push_back(v);
+    return out;
+}
+
+float PlanetWorld::height_bound(double x0, double z0, double x1, double z1) const {
+    ERR_FAIL_COND_V(!planet_->loaded(), 0.f);
+    return planet_->height_bound(x0, z0, x1, z1);
+}
+
 Array PlanetWorld::page_images(int level, int px, int pz) {
     ERR_FAIL_COND_V(!planet_->loaded(), Array());
     ERR_FAIL_INDEX_V(level, pl::PAGE_LEVELS, Array());
@@ -320,6 +341,9 @@ void PlanetWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("pages_z", "level"), &PlanetWorld::pages_z);
     ClassDB::bind_method(D_METHOD("height_at", "x", "z"), &PlanetWorld::height_at);
     ClassDB::bind_method(D_METHOD("water_at", "x", "z"), &PlanetWorld::water_at);
+    ClassDB::bind_method(D_METHOD("drawn_ground", "x", "z", "level"), &PlanetWorld::drawn_ground);
+    ClassDB::bind_method(D_METHOD("ray_ground", "ox", "oy", "oz", "dir", "exag", "level", "step", "top"), &PlanetWorld::ray_ground);
+    ClassDB::bind_method(D_METHOD("height_bound", "x0", "z0", "x1", "z1"), &PlanetWorld::height_bound);
     ClassDB::bind_method(D_METHOD("page_images", "level", "px", "pz"), &PlanetWorld::page_images);
     ClassDB::bind_method(D_METHOD("max_level"), &PlanetWorld::max_level);
     ClassDB::bind_method(D_METHOD("chunk_size", "level"), &PlanetWorld::chunk_size);

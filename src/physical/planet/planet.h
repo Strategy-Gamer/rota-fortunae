@@ -175,6 +175,13 @@ public:
     std::vector<std::pair<std::string, std::string>> inspect(double x, double z);
     float height_at(double x, double z) const;  // full detail
     float water_at(double x, double z) const;
+    // The ground as drawn at a page level (height, water surface), read from its pages.
+    std::pair<float, float> drawn_ground(double x, double z, int level);
+    // Where a ray first meets the ground drawn at a page level, the ray's y and the ground's scaled
+    // by exag; the march starts where the ray drops below top. False if it misses.
+    bool ray_ground(const std::array<double, 3>& o, const std::array<double, 3>& d, float exag, int level, double step, float top,
+        std::array<double, 3>& hit);
+    float height_bound(double x0, double z0, double x1, double z1) const; // no ground in the rectangle rises above this
     void invalidate(const std::array<double, 4>& rect);   // drops cached pages in the rectangle
 
     // Diagnostics.
@@ -228,6 +235,9 @@ private:
     std::vector<std::vector<int>> loc_edges_;
     std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> seat_bins_;  // 16-pixel bins -> locations seated there
     std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> bound_bins_; // 16-pixel bins -> land locations whose bounds reach them
+    static constexpr int BOUND_BLOCK = 16;  // pixels per side of a height-bound cell
+    std::vector<float> bound_dem_, bound_amp_;  // per cell: highest map elevation, largest relief amplitude
+    int bound_w_ = 0, bound_h_ = 0;
     LoadTimings timings_;
 
     // --- mutable state ---
@@ -269,6 +279,7 @@ private:
     };
     mutable std::mutex page_mutex_;
     Lru<std::shared_ptr<const PageData>> pages_;
+    std::uint64_t invalidations_ = 0;  // under page_mutex_; a page made across one is not cached
     mutable std::mutex layout_mutex_;
     Lru<std::shared_ptr<const CachedLayout>> layouts_;
     Lru<std::shared_ptr<const Town>> towns_;
@@ -291,6 +302,7 @@ private:
     void build_climate();
     void build_drainage();
     void build_places();
+    void build_bounds();
     void mock_state();
 
     // --- pure functions of position (fine.cpp) ---

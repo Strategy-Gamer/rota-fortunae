@@ -303,21 +303,24 @@ float Planet::farm_suitability(float slope, float T, float ai, float rock, std::
 std::shared_ptr<const PageData> Planet::page(int level, int px, int pz) {
     px = ((px % pages_x(level)) + pages_x(level)) % pages_x(level);
     const std::uint64_t key = (static_cast<std::uint64_t>(level) << 48) | (static_cast<std::uint64_t>(static_cast<std::uint32_t>(px)) << 24) | static_cast<std::uint32_t>(pz);
+    std::uint64_t epoch = 0;
     {
         std::lock_guard lock(page_mutex_);
         if (const auto* hit = pages_.get(key)) {
             stats_.page_hits.fetch_add(1);
             return *hit;
         }
+        epoch = invalidations_;
     }
     std::shared_ptr<const PageData> made = generate_page(level, px, pz);
     std::lock_guard lock(page_mutex_);
-    pages_.put(key, made, page_cache_capacity);
+    if (invalidations_ == epoch) pages_.put(key, made, page_cache_capacity);
     return made;
 }
 
 void Planet::invalidate(const std::array<double, 4>& r) {
     std::lock_guard lock(page_mutex_);
+    ++invalidations_;
     std::vector<std::uint64_t> drop;
     for (const auto& kv : pages_.order) {
         const PageData& pd = *kv.second;
