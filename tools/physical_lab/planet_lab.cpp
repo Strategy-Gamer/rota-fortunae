@@ -302,7 +302,7 @@ int main(int argc, char** argv) {
             const auto done = after.find(it);
             if ((done != after.end() ? done->second.bytes : c.bytes) != fresh.bytes) ++mismatched;
         }
-        std::printf("\nchange: %s population x%g covers %.0f km2 in %zu rectangles, and roads that change class %.0f km2 more (found in %.1f ms)\n", P.location(l).name.c_str(),
+        std::printf("\nchange: %s population x%g covers %.0f km2 in %zu rectangles, and neighbours whose roads change class %.0f km2 more (found in %.1f ms)\n", P.location(l).name.c_str(),
             factor, union_km2(reach.land), reach.land.size(), union_km2(all) - union_km2(reach.land), set_ms);
         std::printf("  localized: regenerated %zu of %zu items in %.0f ms, %zu changed; %.0f ms on unchanged items\n", dirty, resident.size(), ms, changed, waste);
         std::printf("  whole set: regenerated %zu items in %.0f ms, %zu changed; %.0f ms on unchanged items\n", resident.size(), ms_all, changed_all, waste_all);
