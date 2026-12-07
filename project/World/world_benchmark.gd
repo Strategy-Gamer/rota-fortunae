@@ -121,6 +121,17 @@ func _measure(view: WorldView, tree: SceneTree, setting: String, name: String, p
 
 ## What a result depends on: hardware, driver, engine, build, window, world and its parameters.
 static func environment_info(view: WorldView) -> Dictionary:
+	var info := machine_info()
+	info.merge({
+		"window": view.get_viewport_rect().size,
+		"world": view.meta.get("name", ""),
+		"seed": view.world.get_seed(),
+		"params": view.world.get_params().map(func(p): return [p.key, p.value]),
+	})
+	return info
+
+## The machine, engine and build a result was measured on.
+static func machine_info() -> Dictionary:
 	var repo := ProjectSettings.globalize_path("res://")
 	var commit := []
 	OS.execute("git", ["-C", repo, "rev-parse", "--short", "HEAD"], commit)
@@ -137,9 +148,5 @@ static func environment_info(view: WorldView) -> Dictionary:
 		"debug_build": OS.is_debug_build(),
 		"commit": ((commit[0] as String).strip_edges() if not commit.is_empty() else "")
 			+ ("+uncommitted" if not changes.is_empty() and (changes[0] as String).strip_edges() != "" else ""),
-		"window": view.get_viewport_rect().size,
-		"world": view.meta.get("name", ""),
-		"seed": view.world.get_seed(),
-		"params": view.world.get_params().map(func(p): return [p.key, p.value]),
 		"time": Time.get_datetime_string_from_system(),
 	}
