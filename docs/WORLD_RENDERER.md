@@ -43,7 +43,7 @@ The data needs credits; see [`tools/world_import/ATTRIBUTION.md`](../tools/world
 | **Region shots** | `<godot> --path project -s res://World/Tools/world_shots.gd -- out=<dir> [region=olympus \| procedural=7 climate=arid] [views=a,b] [set=key:value,...]` | Repeatable screenshots of a region's named views or `name@lon/lat/mpp[/yaw/pitch]`; prints the content hash |
 | **Region benchmark** | `<godot> --path project -s res://World/Tools/world_bench.gd -- out=<dir> [region=… \| procedural=…] [settings=low,medium,high,native] [views=…]` | Frame times, GPU time, primitives and draw calls per setting and view, still and panning |
 | **Lab** | `py tools/physical_lab/lab.py <region \| procedural:SEED> <out_dir> [key=value ...]` | The region backend without Godot, built with g++ `-Wall -Wextra`: stage timings, content hash, a PNG per layer |
-| **Planet lab** | `py tools/physical_lab/lab.py planet <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR]` | The planet backend without Godot: what each view along a path generates and what it costs. `change` scales the last view's location's people and checks localized regeneration against a full one (§4.6) |
+| **Planet lab** | `py tools/physical_lab/lab.py planet <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR] [consistency=NAME,... box=M]` | The planet backend without Godot: what each view along a path generates and what it costs. `change` scales the last view's location's people and checks localized regeneration against a full one (§4.6). `consistency` prints every page level's mean land use and slope around each place (§4.2) |
 
 Shots and benchmarks need a window. Under `--headless` nothing renders and they never settle.
 
@@ -168,6 +168,13 @@ the expensive part and depends only on geography and parameters. It is cached se
 survives every state and era change. **Land use** (fields, pasture, forest, towns) is computed on
 top from the location's state and the settlements near the page, and is what a state change
 remakes.
+
+A coarse page draws what its finer pages average to, so an area keeps its colour as the view
+zooms. Its texels are wider than what shapes the fine land use, so they average over it instead
+of sampling it at their centres: the relief octaves too fine for the page (which steepen the
+ground, and so thin fields and thicken woods), villages smaller than the texels (by their expected
+nearness and built-up share), and seats across the texel. `lab.py planet ... consistency=NAMES`
+prints every level's mean land use around each place.
 
 ### 4.3 Objects and ribbons
 

@@ -29,6 +29,11 @@ constexpr float RIVER_STEP = 40.f;      // metres between river curve samples
 constexpr float CATCHMENT = 1.4f;       // how far a settlement's fields reach, in multiples of its built-up and farmland radii
 constexpr double CLASS_WANDER = 2500.0;  // metres a vegetation or terrain class border strays from the map's
 constexpr double PLACE_WINDOW = 6000.0;  // settlements this far past a page's edge still shape its ground
+constexpr int VILLAGE_LEVELS = 6;         // pages finer than this place every village; coarser ones expect them
+constexpr int COARSE_SAMPLES = 6;         // samples a coarse texel averages its seats, villages and slopes over
+constexpr float VILLAGE_BUILT = 1.919f;   // a village's built-up area per radius squared (its smoothstep edge integrated)
+constexpr float OCTAVE_SLOPE = 1.9e-4f;   // rms slope one octave of relief detail adds per metre of relief (measured with the planet lab)
+constexpr float MISSING_SLOPE[3] = { 0.6039f, 1.1774f, 1.8930f }; // Rayleigh quantiles at 1/6, 1/2 and 5/6
 
 // Gradient noise on a lattice of the given spacing that wraps east-west with the world, sampled in
 // double precision so it stays exact on the far side of the planet.
@@ -479,8 +484,12 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
     std::vector<Place> places;
     const double reach = PLACE_WINDOW + 2.0 * t;
     const double x0 = ox - reach, z0 = oz - reach, x1 = ox + G * t + reach, z1 = oz + G * t + reach;
-    if (level <= 5) villages_in(x0, z0, x1, z1, p, places);
+    if (level < VILLAGE_LEVELS) villages_in(x0, z0, x1, z1, p, places);
     seats_in(x0, z0, x1, z1, places);
+    std::vector<float> catchment(places.size()); // how far each place's fields reach
+    for (std::size_t k = 0; k < places.size(); ++k)
+        catchment[k] = CATCHMENT * (places[k].radius + std::sqrt(std::max(places[k].population, 30.f) * p.human.hectares_per_person * 1e4f / (PI * 0.45f)));
+    std::vector<std::size_t> close;
 
     out->hw.resize(static_cast<std::size_t>(PAGE_TEXELS) * 2);
     out->a.resize(static_cast<std::size_t>(PAGE_TEXELS) * 4);
@@ -530,8 +539,23 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
             if (wetland > 0.f) wet = std::max(wet, wetland * (0.55f + 0.35f * noise::fbm(dx / 900.f, dz / 900.f, 2, 77)));
             const float ai = bil(moist_) / 100.f * (0.9f + 0.2f * noise::fbm(dx / 30000.f, dz / 30000.f, 2, 91)) + 0.6f * wet;
             const float alpine = 1.f - smoothstep(-2.5f, 1.5f, T);
-            float rock = std::max(smoothstep(0.6f, 1.2f, slope), alpine * smoothstep(0.15f, 0.55f, slope));
-            rock = saturate(rock + 0.15f * noise::fbm(dx / 700.f, dz / 700.f, 3, 92) * smoothstep(0.3f, 0.6f, slope));
+            const float rock_noise = 0.15f * noise::fbm(dx / 700.f, dz / 700.f, 3, 92);
+            auto rock_at = [&](float sl) {
+                return saturate(std::max(smoothstep(0.6f, 1.2f, sl), alpine * smoothstep(0.15f, 0.55f, sl)) + rock_noise * smoothstep(0.3f, 0.6f, sl));
+            };
+            // the page's slope lacks the relief octaves finer than its texels, which steepen the ground
+            // underneath; land use averages over the slopes they would add
+            const int missing = std::min(level, DETAIL_OCTAVES);
+            const float A = amplitude(xw, z);
+            const float spread_r = OCTAVE_SLOPE * A * p.detail * std::sqrt(0.5f * static_cast<float>(missing));
+            const int n_slopes = missing > 0 ? 3 : 1;
+            float slopes[3] = { slope, slope, slope };
+            for (int k = 0; k < n_slopes && missing > 0; ++k) slopes[k] = std::sqrt(slope * slope + spread_r * spread_r * MISSING_SLOPE[k] * MISSING_SLOPE[k]);
+            float rocks[3] = {}, rock = 0.f;
+            for (int k = 0; k < n_slopes; ++k) {
+                rocks[k] = rock_at(slopes[k]);
+                rock += rocks[k] / static_cast<float>(n_slopes);
+            }
             const bool water = wl > h;
 
             // land use: the owner's people, spread by how good the ground is and how near a village
@@ -539,31 +563,86 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
             if (!water && geo_.is_land(owner)) {
                 const WorldState::Location& s = state_[owner];
                 const LocationGeo& lg = locs_[owner];
-                float near = 0.f;
-                for (const Place& pl : places) {
-                    double ddx = x - pl.x;
+                const float rural = s.population * (1.f - urban_share(s)) / std::max(lg.land_km2, 1.f);
+                const float need = rural * p.human.hectares_per_person * 0.01f * (1.25f - 0.5f * s.agriculture);
+                const float wild = saturate(0.72f + 0.6f * noise::fbm(dx / 2200.f, dz / 2200.f, 4, 93)) * forest_c;
+                // what the ground allows at each slope: fields, grazing and woods
+                float suit[3], psuit[3], wood[3];
+                for (int k = 0; k < n_slopes; ++k) {
+                    const float sl = slopes[k], rk = rocks[k];
+                    suit[k] = need / lg.suit_mean * farm_suitability(sl, T, ai, rk, farm_c);
+                    psuit[k] = rural * p.human.pasture_per_person * 0.01f * 2.5f * (1.f - smoothstep(0.35f, 0.6f, sl)) * smoothstep(0.08f, 0.3f, ai) * (1.f - rk);
+                    const float f = smoothstep(0.3f, 0.95f, ai) * smoothstep(-1.f, 2.f, T) * (1.f - smoothstep(0.9f, 1.5f, sl)) * (1.f - 0.8f * rk) * wild;
+                    wood[k] = saturate(f * p.forest_cover + 0.25f * wet * smoothstep(4.f, 9.f, T));
+                }
+                // one sample of the land use, on slope k with a village this near
+                auto use = [&](int k, float near, float urb) {
+                    const float spread = 0.3f + 1.2f * near;
+                    const float c = saturate(suit[k] * spread) * (1.f - urb);
+                    const float pa = saturate(psuit[k] * spread) * (1.f - c) * (1.f - urb);
+                    const float keep = std::max(lerp(1.f, s.forestry, saturate(near * 0.9f + rural / 150.f)), 0.12f * rocks[k]);
+                    cult += c;
+                    past += pa;
+                    forest += wood[k] * (1.f - c) * (1.f - 0.75f * pa) * (1.f - urb) * keep;
+                    urban += urb;
+                };
+                // a place's reach at a point: its fields and its built-up ground; returns the distance
+                auto from_place = [&](std::size_t k, double sx, double sz, float& near, float& urb) {
+                    const Place& pl = places[k];
+                    double ddx = sx - pl.x;
                     if (ddx > width_m() * 0.5) ddx -= width_m();
                     if (ddx < -width_m() * 0.5) ddx += width_m();
-                    const float d = static_cast<float>(std::hypot(ddx, z - pl.z));
-                    const float farm_r = std::sqrt(std::max(pl.population, 30.f) * p.human.hectares_per_person * 1e4f / (PI * 0.45f));
-                    const float rc = CATCHMENT * (pl.radius + farm_r);
-                    if (d < rc * 2.f) near = std::max(near, std::exp(-(d * d) / (rc * rc)));
-                    urban = std::max(urban, smoothstep(pl.radius, pl.radius * 0.55f, d));
-                    access_m = std::min(access_m, d - pl.radius * 0.5f);
+                    const double ddz = sz - pl.z;
+                    const float d = static_cast<float>(std::sqrt(ddx * ddx + ddz * ddz));
+                    const float rc = catchment[k];
+                    if (d < rc * 2.f) {
+                        near = std::max(near, std::exp(-(d * d) / (rc * rc)));
+                        urb = std::max(urb, smoothstep(pl.radius, pl.radius * 0.55f, d));
+                    }
+                    return d;
+                };
+                int samples = 0;
+                if (level < VILLAGE_LEVELS) {
+                    float near = 0.f, urb = 0.f;
+                    for (std::size_t k = 0; k < places.size(); ++k) access_m = std::min(access_m, from_place(k, x, z, near, urb) - places[k].radius * 0.5f);
+                    for (int k = 0; k < n_slopes; ++k) use(k, near, urb);
+                    samples = n_slopes;
+                } else {
+                    // villages finer than the texels: their nearness spreads as max(near) over Poisson
+                    // sites does, P(near <= y) = y^(density * pi * reach^2), and their built-up ground
+                    // by its expected share; seats are sampled across the texel
+                    float lambda = 0.f, a = 0.f, urban_v = 0.f;
+                    if (lg.has_seat) {
+                        const double cell = width_m() / village_columns(p) * p.human.village_spacing;
+                        const float expected = rural * static_cast<float>(cell * 1e-6) * farm_suitability(A / 1500.f, T, bil(moist_) / 100.f, 0.f, farm_classes(lg)) / lg.suit_mean; // site_suitability from what the texel knows
+                        lambda = saturate(expected / p.human.people_per_village) / static_cast<float>(cell);
+                        const float pop = std::max(expected, p.human.people_per_village);
+                        const float r = settlement_radius(pop, p.human, era_now);
+                        const float rc = CATCHMENT * (r + std::sqrt(std::max(pop, 30.f) * p.human.hectares_per_person * 1e4f / (PI * 0.45f)));
+                        a = lambda * PI * rc * rc;
+                        urban_v = std::min(1.f, lambda * VILLAGE_BUILT * r * r);
+                        if (lambda > 0.f) access_m = std::min(access_m, 0.5f / std::sqrt(lambda));
+                    }
+                    close.clear();
+                    for (std::size_t k = 0; k < places.size(); ++k) {
+                        float n0 = 0.f, u0 = 0.f;
+                        const float d = from_place(k, x, z, n0, u0);
+                        access_m = std::min(access_m, d - places[k].radius * 0.5f);
+                        if (d < 2.f * catchment[k] + static_cast<float>(t)) close.push_back(k);
+                    }
+                    const float inv_a = a > 1e-4f ? 1.f / a : 0.f;
+                    for (int i = 0; i < COARSE_SAMPLES; ++i) {
+                        const double sx = x + ((i % 3 + 0.5) / 3.0 - 0.5) * t, sz = z + ((i / 3 + 0.5) / 2.0 - 0.5) * t;
+                        float near = inv_a > 0.f ? std::exp(std::log((i + 0.5f) / COARSE_SAMPLES) * inv_a) : 0.f, urb = 0.f;
+                        for (const std::size_t k : close) from_place(k, sx, sz, near, urb);
+                        use(i % n_slopes, near, 1.f - (1.f - urb) * (1.f - urban_v));
+                    }
+                    samples = COARSE_SAMPLES;
                 }
-                const float rural = s.population * (1.f - urban_share(s)) / std::max(lg.land_km2, 1.f);
-                const float suit = farm_suitability(slope, T, ai, rock, farm_c);
-                const float need = rural * p.human.hectares_per_person * 0.01f * (1.25f - 0.5f * s.agriculture);
-                const float spread = level <= 5 ? 0.3f + 1.2f * near : 1.f;
-                cult = saturate(need / lg.suit_mean * suit * spread) * (1.f - urban);
-                const float psuit = (1.f - smoothstep(0.35f, 0.6f, slope)) * smoothstep(0.08f, 0.3f, ai) * (1.f - rock);
-                past = saturate(rural * p.human.pasture_per_person * 0.01f * 2.5f * psuit * spread) * (1.f - cult) * (1.f - urban);
-                float f = smoothstep(0.3f, 0.95f, ai) * smoothstep(-1.f, 2.f, T) * (1.f - smoothstep(0.9f, 1.5f, slope)) * (1.f - 0.8f * rock);
-                f *= saturate(0.72f + 0.6f * noise::fbm(dx / 2200.f, dz / 2200.f, 4, 93)) * forest_c;
-                f = saturate(f * p.forest_cover + 0.25f * wet * smoothstep(4.f, 9.f, T));
-                const float pressure = saturate((level <= 5 ? near : 0.5f) * 0.9f + rural / 150.f);
-                const float keep = std::max(lerp(1.f, s.forestry, pressure), 0.12f * rock);
-                forest = f * (1.f - cult) * (1.f - 0.75f * past) * (1.f - urban) * keep;
+                cult /= static_cast<float>(samples);
+                past /= static_cast<float>(samples);
+                forest /= static_cast<float>(samples);
+                urban /= static_cast<float>(samples);
             }
             const std::size_t o4 = o * 4;
             out->a[o4] = q8(cult);
