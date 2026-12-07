@@ -16,8 +16,8 @@ namespace rota::physical {
 
 struct HumanParams {
     float location_km2 = 420.f;        // size of a mock location (the sim's unit of land)
-    float village_spacing = 2600.f;    // metres between village sites
-    float people_per_village = 320.f;  // rural people per village before another is founded
+    float village_spacing = 3600.f;    // metres between village sites
+    float people_per_village = 640.f;  // rural people per village before another is founded
     float hectares_per_person = 0.9f;  // cultivated land (with fallow) each person needs at medium agriculture
     float pasture_per_person = 0.35f;  // hectares of grazing per person
     float terracing = 0.6f;            // how steep farmers will terrace (0 flat land only)
