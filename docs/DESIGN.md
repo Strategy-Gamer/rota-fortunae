@@ -550,7 +550,8 @@ domestic factions with exclusive local support, exhaustion waves, minimal conces
 coalition civil wars (§10).
 
 **Next, in order.** Each step has to show on the map by itself, and each retune is checked with
-the harness, crises on and off, including its long fractures:
+the harness, crises on and off, including its long fractures. How war, subjects and holding
+territory work, and the finer build order for both steps, is in [`WARFARE.md`](WARFARE.md):
 1. **Breakaways:** when a civil-war crisis runs out, rebels holding low-control land secede as a new
    country instead of handing it back: the occupier becomes the owner (§9), with a capital of its
    own. This is the first border change the sim makes by itself. Decide first:
@@ -562,10 +563,10 @@ the harness, crises on and off, including its long fractures:
      capital decide what is far enough to go.
 2. **Conquest:** a war between countries is the same occupation and fronts with a foreign enemy;
    `is_front` and the war's strength sums are the places that today assume both sides share an
-   owner. It needs a **starting AI** for who declares war on whom and when, which deserves its own
-   design session: tie it to the cycle (expansion in prosperity, predation on fracturing
-   neighbours) rather than to a separate strategy layer. Overextension ("too expensive to hold
-   together") is balanced here, not before. Then **shallow AI** (a few automated reactions, such
+   owner. It needs a **starting AI** for who declares war on whom and when, tied to the cycle
+   (expansion in prosperity, opportunism against fracturing neighbours) through the war case in
+   [`WARFARE.md`](WARFARE.md) §5, rather than a separate strategy layer. Overextension ("too
+   expensive to hold together") is balanced here, not before. Then **shallow AI** (a few automated reactions, such
    as raising taxes under fiscal stress) and 2–3 player commands. Pacing is tuned so a cycle reads
    in minutes.
 

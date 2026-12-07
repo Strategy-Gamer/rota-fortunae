@@ -138,8 +138,10 @@ For sim behavior, diagnose with traces before you change a rule.
 
 - `docs/DESIGN.md` is authoritative for architecture, constraints, and current implementation
   decisions. `docs/SECULAR_CYCLES.md` is authoritative for how secular cycles, factions, and
-  rebellions are meant to behave (target shapes, causal rules, and verification regimes). Before
-  adding a paragraph, ask what the dev would get wrong without it.
+  rebellions are meant to behave (target shapes, causal rules, and verification regimes).
+  `docs/WARFARE.md` is authoritative for war, subjects, and holding territory, including how
+  civil-war fronts are fought. Before adding a paragraph, ask what the dev would get wrong without
+  it.
 - Don't list fields, methods or constants, narrate control flow, or keep file catalogs. Those
   drift, and the code already records them. Link to the source instead.
 - When a decision changes, rewrite the affected text. Don't append a second account.
