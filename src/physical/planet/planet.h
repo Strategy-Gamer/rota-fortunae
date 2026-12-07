@@ -183,10 +183,13 @@ public:
     std::vector<std::pair<std::string, std::string>> inspect(double x, double z);
     float height_at(double x, double z) const;  // full detail
     float water_at(double x, double z) const;
-    // The ground as drawn at a page level (height, water surface), read from its pages.
+    // The finest page level from level up whose page under (x, z) is already made: what the view
+    // draws there while finer pages stream in. Asking never makes a page.
+    int made_level(double x, double z, int level);
+    // The ground as drawn at a page level (height, water surface), read from the pages already made.
     std::pair<float, float> drawn_ground(double x, double z, int level);
-    // Where a ray first meets the ground drawn at a page level, the ray's y and the ground's scaled
-    // by exag; the march starts where the ray drops below top. False if it misses.
+    // Where a ray first meets that ground, the ray's y and the ground's scaled by exag; the march
+    // starts where the ray drops below top. False if it misses.
     bool ray_ground(const std::array<double, 3>& o, const std::array<double, 3>& d, float exag, int level, double step, float top,
         std::array<double, 3>& hit);
     float height_bound(double x0, double z0, double x1, double z1) const; // no ground in the rectangle rises above this

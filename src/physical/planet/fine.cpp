@@ -349,6 +349,18 @@ std::shared_ptr<const PageData> Planet::page(int level, int px, int pz) {
     return made;
 }
 
+int Planet::made_level(double x, double z, int level) {
+    std::lock_guard lock(page_mutex_);
+    for (int l = std::clamp(level, 0, PAGE_LEVELS - 1); l < PAGE_LEVELS - 1; ++l) {
+        const double ps = page_size(l);
+        const int px = ((static_cast<int>(std::floor(x / ps)) % pages_x(l)) + pages_x(l)) % pages_x(l);
+        const int pz = std::clamp(static_cast<int>(std::floor(z / ps)), 0, pages_z(l) - 1);
+        const std::uint64_t key = (static_cast<std::uint64_t>(l) << 48) | (static_cast<std::uint64_t>(static_cast<std::uint32_t>(px)) << 24) | static_cast<std::uint32_t>(pz);
+        if (pages_.get(key)) return l;
+    }
+    return PAGE_LEVELS - 1;
+}
+
 // A page reads the places in its window, and a place stands on its location's pixels give or take a border's wander.
 double Planet::page_reach(int level) const { return BORDER_WANDER + PLACE_WINDOW + 2.0 * texel_size(level); }
 

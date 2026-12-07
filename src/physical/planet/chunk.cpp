@@ -450,18 +450,22 @@ std::vector<Label> Planet::labels(double x0, double z0, double x1, double z1, fl
 }
 
 std::pair<float, float> Planet::drawn_ground(double x, double z, int level) {
-    PageGround g(*this, std::clamp(level, 0, PAGE_LEVELS - 1));
+    PageGround g(*this, made_level(x, z, level));  // labels and picking run on the main thread
     return { g.height(x, z), g.water_level(x, z) };
 }
 
 bool Planet::ray_ground(const std::array<double, 3>& o, const std::array<double, 3>& d, float exag, int level, double step, float top,
     std::array<double, 3>& hit) {
     if (d[1] >= 0.0) return false;
-    PageGround g(*this, std::clamp(level, 0, PAGE_LEVELS - 1));
+    const int first = std::clamp(level, 0, PAGE_LEVELS - 1);
+    std::vector<PageGround> grounds;
+    grounds.reserve(static_cast<std::size_t>(PAGE_LEVELS - first));
+    for (int l = first; l < PAGE_LEVELS; ++l) grounds.emplace_back(*this, l);
     auto at = [&](double t) { return o[1] + d[1] * t; };
     auto below = [&](double t) {
         const double x = o[0] + d[0] * t, z = o[2] + d[2] * t;
-        if (!g.inside(x, z)) return false;
+        if (!grounds[0].inside(x, z)) return false;
+        const PageGround& g = grounds[static_cast<std::size_t>(made_level(x, z, first) - first)];
         return at(t) <= std::max(g.height(x, z), g.water_level(x, z)) * exag;
     };
     // nothing rises above top, and no water surface or depression the view draws sinks this low
