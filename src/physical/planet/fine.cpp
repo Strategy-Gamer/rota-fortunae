@@ -255,7 +255,11 @@ void Planet::ground(double x, double z, double min_wl, const Params& p, float& h
     const float A = amplitude(x, z);
     const float hl = m + terrain_detail(x, z, A, min_wl, p);
     const float ramp = 1500.f / (1.f + A / 150.f);
-    h = lerp(wl0 + 0.4f + std::min(c, 3000.f) * 0.002f, std::max(hl, wl0 + 0.6f), smoothstep(0.f, ramp, c));
+    // a shore stands above its water, but only near it: wl0 is the nearest water's level out to
+    // several pixels, and inland ground may lie below a high lake there
+    const float rim = 1.f - smoothstep(ramp, 3.f * ramp, c);
+    const float land = hl + std::max(0.f, wl0 + 0.6f - hl) * rim;
+    h = lerp(wl0 + 0.4f + std::min(c, 3000.f) * 0.002f, land, smoothstep(0.f, ramp, c));
     wl = std::min(wl0, h - 0.05f);
     const RiverHit r = river_near(x, z, min_wl, p);
     if (river) *river = r;
