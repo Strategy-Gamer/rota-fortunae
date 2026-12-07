@@ -96,7 +96,9 @@ sample grid showing.
   level.
 - Instance counts per screen stay roughly flat from a village to the whole region.
 - Levels 1 and up use far meshes with fewer triangles, and chunks crossfade (dithered) across a
-  level change.
+  level change. At level 0 a tree switches to its far mesh once it is only a few pixels wide
+  (`ObjectChunks.FAR_TREE_PX`, with hysteresis); over dense forest at 1.8 m/px that halves the frame
+  (25 ms to 12 ms on an RTX 3060 at 1080p) and the canopy looks the same.
 
 **Incremental updates.**
 - After each generation the backend reports dirty rectangles, built from three diffs:

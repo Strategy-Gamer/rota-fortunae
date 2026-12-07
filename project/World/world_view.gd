@@ -203,13 +203,20 @@ func build_archetypes(seed := 1, detail := 0.0) -> void:
 	_archetype_meshes.clear()
 	_archetype_far.clear()
 	var shadows: Array = []
+	var footprints: Array = []
+	var swappable: Array = []
 	for a in world.archetype_count():
 		var info: Dictionary = world.archetype_info(a)
-		_archetype_meshes.append(_archetype_mesh(a, seed, detail, info.family))
-		_archetype_far.append(_archetype_mesh(a, seed, -1.0, info.family))
+		var near := _archetype_mesh(a, seed, detail, info.family)
+		var far := _archetype_mesh(a, seed, -1.0, info.family)
+		_archetype_meshes.append(near)
+		_archetype_far.append(far)
 		shadows.append(info.casts_shadow)
+		footprints.append(info.footprint)
+		swappable.append(info.family == 0 and near.get_surface_count() > 0
+			and far.surface_get_array_len(0) < near.surface_get_array_len(0))
 	chunks.setup(world, _viewport.find_world_3d().scenario, _archetype_meshes.map(func(m): return m.get_rid()),
-		_archetype_far.map(func(m): return m.get_rid()), shadows)
+		_archetype_far.map(func(m): return m.get_rid()), shadows, footprints, swappable)
 
 func _archetype_mesh(a: int, seed: int, detail: float, family: int) -> ArrayMesh:
 	var arrays: Array = world.archetype_arrays(a, seed, detail)
@@ -490,7 +497,7 @@ func _process(delta: float) -> void:
 				RenderingServer.instance_set_visible(t[1], on)
 
 	if show_objects:
-		chunks.set_view(_level, _view_rect)
+		chunks.set_view(_level, _view_rect, mpp)
 		chunks.update(delta)
 	elif chunks.chunk_count() > 0:
 		chunks.clear()

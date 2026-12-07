@@ -6,19 +6,23 @@ extends RefCounted
 ## between symbol levels with a dither, and rebuilt only where the backend reports a change.
 
 const FADE_SECONDS := 0.3
+const FAR_TREE_PX := 8.0        # level-0 foliage narrower than this on screen draws with its far mesh
+const FAR_TREE_HYSTERESIS := 1.2
 
 var world: PhysicalWorld
 var scenario: RID
 var meshes: Array = []          # RID per archetype, symbol level 0
 var meshes_far: Array = []      # RID per archetype, coarser levels
 var casts_shadow: Array = []    # bool per archetype
+var footprints: Array = []      # metres per archetype
+var swappable: Array = []       # bool per archetype: its far mesh is lighter, so level 0 may use it
 var max_chunks := 360
 var max_builds_in_flight := 6
 var apply_budget_ms := 4.0
 var level := 0
 var paused := false             # true while the backend regenerates
 
-# key -> chunk dictionary: level, cx, cz, items [[multimesh, instance]], fade, ready, stale, used, count
+# key -> chunk dictionary: level, cx, cz, items (see _make_item), fade, ready, stale, used, count
 var _chunks := {}
 var _pending := {}              # key -> WorkerThreadPool task id
 var _results: Array = []
@@ -26,6 +30,9 @@ var _mutex := Mutex.new()
 var _needed := {}
 var _prev_level := -1
 var _frame := 0
+var _far0: Array = []           # bool per archetype: level-0 chunks currently use the far mesh
+var _swap_pending := false
+var swaps := 0
 var build_ms_total := 0.0
 var builds := 0
 var instances_visible := 0
@@ -35,17 +42,29 @@ var settled := false            # every needed chunk built and every fade at res
 static func key_of(lvl: int, cx: int, cz: int) -> int:
 	return (lvl << 48) | ((cx + 32768) << 24) | (cz + 32768)
 
-func setup(w: PhysicalWorld, scen: RID, archetype_meshes: Array, far_meshes: Array, shadows: Array) -> void:
+func setup(w: PhysicalWorld, scen: RID, archetype_meshes: Array, far_meshes: Array, shadows: Array,
+		archetype_footprints: Array, archetype_swappable: Array) -> void:
 	world = w
 	scenario = scen
 	meshes = archetype_meshes
 	meshes_far = far_meshes
 	casts_shadow = shadows
+	footprints = archetype_footprints
+	swappable = archetype_swappable
+	_far0.resize(meshes.size())
+	_far0.fill(false)
 
-func set_view(lvl: int, rect: Rect2) -> void:
+func set_view(lvl: int, rect: Rect2, mpp: float) -> void:
 	if lvl != level:
 		_prev_level = level
 		level = lvl
+	for a in _far0.size():
+		if swappable[a]:
+			var limit := FAR_TREE_PX * (FAR_TREE_HYSTERESIS if _far0[a] else 1.0)
+			var far: bool = footprints[a] / mpp < limit
+			if far != _far0[a]:
+				_far0[a] = far
+				_swap_pending = true
 	var size: float = world.chunk_size(level)
 	var margin := size * 0.5
 	var x0 := floori((rect.position.x - margin) / size)
@@ -64,6 +83,8 @@ func set_view(lvl: int, rect: Rect2) -> void:
 func update(delta: float) -> void:
 	_frame += 1
 	_apply_results()
+	if _swap_pending:
+		_swap_meshes()
 	if not paused:
 		_request_builds()
 	_update_fades(delta)
@@ -118,26 +139,51 @@ func _apply_results() -> void:
 		var v: Vector3i = data.v
 		var c := {"level": v.x, "cx": v.y, "cz": v.z, "items": [], "fade": fade, "ready": true,
 			"stale": false, "used": _frame, "count": data.count, "shown": -1.0}
-		var size: float = world.chunk_size(v.x)
-		var aabb := AABB(Vector3(v.y * size, -2000.0, v.z * size), Vector3(size, 40000.0, size))
 		var buffers: Dictionary = data.buffers
 		for a in buffers:
 			var buf: PackedFloat32Array = buffers[a]
-			var n := buf.size() / 16
-			if n == 0:
-				continue
-			var mm := RenderingServer.multimesh_create()
-			RenderingServer.multimesh_set_mesh(mm, meshes[a] if v.x == 0 else meshes_far[a])
-			RenderingServer.multimesh_allocate_data(mm, n, RenderingServer.MULTIMESH_TRANSFORM_3D, false, true)
-			RenderingServer.multimesh_set_buffer(mm, buf)
-			var inst := RenderingServer.instance_create2(mm, scenario)
-			RenderingServer.instance_set_custom_aabb(inst, aabb)
-			RenderingServer.instance_geometry_set_cast_shadows_setting(inst,
-				RenderingServer.SHADOW_CASTING_SETTING_ON if casts_shadow[a] else RenderingServer.SHADOW_CASTING_SETTING_OFF)
-			c.items.append([mm, inst])
+			if buf.size() > 0:
+				c.items.append(_make_item(c, a, buf, v.x == 0 and _far0[a]))
 		_chunks[key] = c
 		if (Time.get_ticks_usec() - start) / 1000.0 > apply_budget_ms:
 			break
+
+# An item is [multimesh, instance, archetype, buffer, far]. The buffer is kept for level-0 foliage so
+# a mesh swap can rebuild the multimesh: multimesh_set_mesh reads the buffer back from the GPU.
+func _make_item(c: Dictionary, a: int, buf: PackedFloat32Array, far: bool) -> Array:
+	var size: float = world.chunk_size(c.level)
+	var mm := RenderingServer.multimesh_create()
+	RenderingServer.multimesh_set_mesh(mm, meshes_far[a] if far or c.level > 0 else meshes[a])
+	RenderingServer.multimesh_allocate_data(mm, buf.size() / 16, RenderingServer.MULTIMESH_TRANSFORM_3D, false, true)
+	RenderingServer.multimesh_set_buffer(mm, buf)
+	var inst := RenderingServer.instance_create2(mm, scenario)
+	RenderingServer.instance_set_custom_aabb(inst, AABB(Vector3(c.cx * size, -2000.0, c.cz * size), Vector3(size, 40000.0, size)))
+	RenderingServer.instance_geometry_set_cast_shadows_setting(inst,
+		RenderingServer.SHADOW_CASTING_SETTING_ON if casts_shadow[a] else RenderingServer.SHADOW_CASTING_SETTING_OFF)
+	var keep: bool = c.level == 0 and swappable[a]
+	return [mm, inst, a, buf if keep else PackedFloat32Array(), far]
+
+## Moves level-0 foliage onto the mesh its on-screen size calls for, within the apply budget.
+func _swap_meshes() -> void:
+	var start := Time.get_ticks_usec()
+	for key in _chunks:
+		var c: Dictionary = _chunks[key]
+		if c.level != 0:
+			continue
+		for i in c.items.size():
+			var it: Array = c.items[i]
+			var a: int = it[2]
+			if not swappable[a] or it[4] == _far0[a]:
+				continue
+			var item := _make_item(c, a, it[3], _far0[a])
+			RenderingServer.free_rid(it[1])
+			RenderingServer.free_rid(it[0])
+			c.items[i] = item
+			c.shown = -1.0
+			swaps += 1
+			if (Time.get_ticks_usec() - start) / 1000.0 > apply_budget_ms:
+				return
+	_swap_pending = false
 
 func _coverage_ready() -> bool:
 	for key in _needed:
@@ -151,7 +197,7 @@ func _update_fades(delta: float) -> void:
 	var step := delta / FADE_SECONDS
 	instances_visible = 0
 	chunks_visible = 0
-	settled = covered and _pending.is_empty()
+	settled = covered and _pending.is_empty() and not _swap_pending
 	for key in _chunks:
 		var c: Dictionary = _chunks[key]
 		var target := 0.0
