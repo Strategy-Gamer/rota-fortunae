@@ -21,7 +21,7 @@ constexpr float PI = 3.14159265f;
 using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
-constexpr float SYMBOL_POPULATION = 25.f; // people a settlement needs per 2^level to keep a symbol
+constexpr float SYMBOL_POPULATION = 12.f; // people a settlement needs per 2^level to keep a symbol
 constexpr int DIFF_TILE = 16;            // base cells per side of a change-tracking tile
 constexpr int ROUTE_STREET_KIND = 5;     // ribbon kinds 5..7: town streets by level; ribbon.gdshader matches
 

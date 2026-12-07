@@ -16,7 +16,7 @@ const STUDIOS := ["Terrain", "Vegetation", "Agriculture", "Settlement", "Infrast
 const STAGES := ["terrain", "ecology", "locations", "settlements", "network", "layouts", "land use", "objects", "nothing (render only)"]
 const LOCATION_FIELDS := ["agriculture", "forestry", "infrastructure", "industry", "wealth"]
 # [button, metres per pixel]; 0 fits the map
-const ZOOMS := [["Whole map", 0.0], ["Continent", 2500.0], ["Country", 400.0], ["Valley", 40.0], ["Village", 6.0], ["Street", 1.5]]
+const ZOOMS := [["Whole map", 0.0], ["Continent", 8000.0], ["Country", 2500.0], ["Valley", 400.0], ["Village", 40.0], ["Street", 6.0], ["Doorstep", 1.5]]
 
 # What a simulation outcome would do to the mock state: ["*", k] multiplies, ["=", v] sets.
 const SCENARIOS := [

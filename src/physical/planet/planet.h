@@ -41,10 +41,10 @@ constexpr int RIBBON_BANDS = 5;           // ribbon tiles come in sizes a factor
 
 inline double texel_size(int level) { return TEXEL0_M * static_cast<double>(1 << level); }
 inline double page_size(int level) { return texel_size(level) * PAGE_DATA; }
-inline double chunk_size(int symbol_level) { return 512.0 * static_cast<double>(1 << symbol_level); }
+inline double chunk_size(int symbol_level) { return 1024.0 * static_cast<double>(1 << symbol_level); }
 inline double ribbon_tile_size(int band) { return 4096.0 * static_cast<double>(1 << (2 * band)); }
 // Chunks sample the page level the view shows at their zoom, so objects sit on the drawn ground.
-inline int page_level_for_symbol(int k) { return k < 2 ? 0 : k - 2; }
+inline int page_level_for_symbol(int k) { return k < 1 ? 0 : k - 1; }
 
 enum Koppen : std::uint8_t { K_OCEAN, K_TROPICAL_WET, K_SAVANNA, K_DESERT, K_STEPPE, K_MEDITERRANEAN, K_HUMID_SUBTROPICAL, K_OCEANIC, K_CONTINENTAL, K_SUBARCTIC, K_POLAR, K_COUNT };
 enum Climate : std::uint8_t { CL_NONE, CL_TROPICAL, CL_ARID, CL_TEMPERATE, CL_CONTINENTAL, CL_POLAR };

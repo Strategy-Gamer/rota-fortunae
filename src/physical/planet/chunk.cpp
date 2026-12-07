@@ -19,7 +19,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
-constexpr float SYMBOL_POPULATION = 25.f;  // people a place needs per 2^level to keep its buildings
+constexpr float SYMBOL_POPULATION = 12.f;  // people a place needs per 2^level to keep its buildings
 constexpr double TOWN_REACH = 6000.0;      // the farthest a town's buildings stand from its centre
 constexpr double ROUTE_MARGIN = 400.0;     // roads this near a chunk may bridge water in it
 constexpr int ROUTE_STREET_KIND = 5;       // ribbon kinds 5..7: town streets by level; ribbon.gdshader matches

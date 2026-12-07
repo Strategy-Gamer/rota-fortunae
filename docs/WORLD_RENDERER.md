@@ -94,7 +94,9 @@ it back must restore the original.
   town's layout bit-identical.
 
 **Symbol levels bound detail by the screen, not the world.**
-- Level *k* = round(log2(metres per pixel / 1.5)). Level-*k* chunks are 512·2^k m across.
+- Level *k* = round(log2(metres per pixel / 3)). Level-*k* chunks are 1024·2^k m across. A
+  building is a few pixels at every level: at 6 m/px a town shows its streets of houses, at 40 m/px
+  a town is many roofs and a village one or two, and at 400 m/px towns keep a symbol.
 - At level *k* an object stands for 2^k of its kind: buildings merge into representatives. A
   settlement keeps a symbol only while it's large enough for the level.
 - Instance counts per screen stay roughly flat from a village to a continent, and chunks
@@ -137,6 +139,8 @@ These live in two places and must change together:
 - Ground-layer packing ↔ `terrain.gdshader` and `rf_ground.gdshaderinc` (the planet's pages).
 - The planet's page geometry, origin tile and detail period ↔ `rf_ground.gdshaderinc` and
   `planet_view.gd`.
+- Which page level a symbol level draws on: `page_level_for_symbol` in `planet.h` ↔ `PAGE_BASE_MPP`
+  and `SYMBOL_BASE_MPP` in the views.
 
 ---
 

@@ -12,7 +12,7 @@ signal view_changed
 
 const MIN_MPP := 0.25
 const MAX_MPP := 600.0
-const SYMBOL_BASE_MPP := 1.5   # metres per pixel at which level-0 objects are drawn at their size
+const SYMBOL_BASE_MPP := 3.0   # metres per pixel at which level-0 objects are drawn at their size
 const GRID_N := 384            # terrain grid quads per side
 # Ribbons seen only close up, cut into tiles that are culled one by one and hidden when zoomed out:
 # what -> [tile metres, highest symbol level drawn]. ribbon.gdshader hides them above these levels.

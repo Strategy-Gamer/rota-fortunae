@@ -105,7 +105,7 @@ public:
 
     // Object chunks: symbol level k places objects 2^k times larger and sparser.
     static constexpr int MAX_LEVEL = 9;
-    float chunk_size(int level) const { return 512.f * static_cast<float>(1 << level); }
+    float chunk_size(int level) const { return 1024.f * static_cast<float>(1 << level); }
     // Instance buffers per archetype in Godot's MultiMesh layout (see push_instance).
     std::vector<std::vector<float>> build_chunk(int level, int cx, int cz, int* instance_count) const;
 

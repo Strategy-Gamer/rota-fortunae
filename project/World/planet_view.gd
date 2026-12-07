@@ -9,6 +9,7 @@ extends WorldView
 
 const PLANET_MAX_MPP := 20000.0
 const OBJECTS_MAX_MPP := 700.0  # beyond this the coarsest symbols would be smaller than a location
+const PAGE_BASE_MPP := 6.0      # metres per pixel at which the finest pages are drawn; planet.h page_level_for_symbol matches
 const ORIGIN_TILE := 16384.0    # mirrors rf_ground.gdshaderinc
 const DETAIL_PERIOD := 1048576.0
 const REBASE_PX := 32768.0      # the origin follows the view once its centre is this many pixels away
@@ -160,7 +161,7 @@ func _process(delta: float) -> void:
 	_update_camera()
 	_update_light()
 	_level = symbol_level()
-	vt_level = clampi(roundi(_log2(maxf(mpp, 1e-3) / SYMBOL_BASE_MPP)) - 2, 0, world.page_levels() - 1)
+	vt_level = clampi(roundi(_log2(maxf(mpp, 1e-3) / PAGE_BASE_MPP)), 0, world.page_levels() - 1)
 	var x0 := origin_x + _view_rect.position.x
 	var z0 := origin_z + _view_rect.position.y
 	var x1 := origin_x + _view_rect.end.x
