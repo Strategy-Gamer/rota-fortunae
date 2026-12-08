@@ -45,7 +45,7 @@ var rebases := 0
 var show_dirty := false
 var last_change := {}
 var phase_ms := {}              # main-thread milliseconds of this frame's phases
-var _label_items := {}          # location -> {name, size, width, x, y, z, lift, population, alpha, alive}
+var _label_items := {}          # location -> {name, em, size, width, x, y, z, lift, population, alpha, alive}
 var _label_order: Array = []    # locations, largest first
 var _labels_age := INF
 var _labels_level := -1
@@ -218,7 +218,7 @@ func _process(delta: float) -> void:
 	phase_ms.ribbons = (Time.get_ticks_usec() - tp) / 1000.0
 	tp = Time.get_ticks_usec()
 	_labels_age += delta
-	if _labels_age >= LABEL_SECONDS or _labels_level != _level:
+	if pages.base_ready() and (_labels_age >= LABEL_SECONDS or _labels_level != _level):  # before, their ground is made on this thread
 		_refresh_labels(x0, z0, x1, z1)
 	_labels.queue_redraw()
 	phase_ms.labels = (Time.get_ticks_usec() - tp) / 1000.0
@@ -340,10 +340,12 @@ func _refresh_labels(x0: float, z0: float, x1: float, z1: float) -> void:
 	for l in world.labels(x0 - mx, z0 - mz, x1 + mx, z1 + mz, _level, vt_level, mpp, LABEL_MAX):
 		var fs: int = LABEL_SIZES[mini(l.rank, LABEL_SIZES.size() - 1)]
 		var e: Dictionary = _label_items.get(l.location, {})
-		if e.is_empty() or e.size != fs or e.name != l.name:
-			e = {"name": l.name, "size": fs, "width": font.get_string_size(l.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x,
-				"alpha": e.get("alpha", 0.0)}
+		if e.is_empty() or e.name != l.name:
+			var ref: int = LABEL_SIZES[-1]  # a name's width scales with the font size, so it is measured once
+			e = {"name": l.name, "em": font.get_string_size(l.name, HORIZONTAL_ALIGNMENT_LEFT, -1, ref).x / ref, "alpha": e.get("alpha", 0.0)}
 			_label_items[l.location] = e
+		e.size = fs
+		e.width = e.em * fs
 		e.x = l.x
 		e.y = l.y
 		e.z = l.z
