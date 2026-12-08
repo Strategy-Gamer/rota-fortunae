@@ -392,7 +392,7 @@ void Planet::routes_in(double x0, double z0, double x1, double z1, std::vector<R
         for (const std::uint32_t l : locs) {
             for (const int e : loc_edges_[l]) {
                 const bool from_b = edges_[static_cast<std::size_t>(e)].b == l;
-                const int last = last_symbol_level(edge_townspeople_locked(e));
+                const int last = last_symbol_level(edge_townspeople_locked(e), p.town_people);
                 want.push_back({ e, from_b, edge_kind_locked(e, era_now), last });
                 if (edge_rail_locked(e, era_now, p)) want.push_back({ e, from_b, ROUTE_RAIL, last });
             }

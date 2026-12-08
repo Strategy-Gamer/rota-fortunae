@@ -26,8 +26,7 @@ constexpr double REF_MPP = 96.0;           // the symbol scale of the closest ga
 constexpr double UNIT_PX = 8.0;            // pixels between neighbouring buildings at REF_MPP
 constexpr double SHRINK = 0.25;            // that spacing on screen falls as (mpp / REF_MPP)^-SHRINK
 constexpr double CELL_M = 11.0;            // the life-size plot a building's dims() fill, drawn one unit wide
-constexpr float SHOW_PEOPLE = 1000.f;      // townspeople a seat needs to be drawn at REF_MPP
-constexpr float SHOW_GROWTH = 1.1f;        // and how much more, as a power of the zoom, further out
+constexpr float SHOW_GROWTH = 1.1f;        // how many more townspeople a seat needs further out, as a power of the zoom
 constexpr int MAX_BUILDINGS = 120;
 constexpr float CASTLE_PEOPLE = 30000.f;   // towns this large have a castle, and walls before WALL_ERA
 constexpr float CATHEDRALS_PEOPLE = 100000.f;
@@ -113,8 +112,8 @@ float buildings_at(float people, int k) {
     return base * static_cast<float>(std::pow(zoom_out(k), -2.0 * SHRINK));
 }
 
-bool shown_at(float people, int k) {
-    return people >= SHOW_PEOPLE * static_cast<float>(std::pow(zoom_out(k), SHOW_GROWTH)) && buildings_at(people, k) >= 1.f;
+bool shown_at(float people, int k, float town_people) {
+    return people >= town_people * static_cast<float>(std::pow(zoom_out(k), SHOW_GROWTH)) && buildings_at(people, k) >= 1.f;
 }
 
 // The largest settlement's radius at level k, in level units, walls included.
@@ -256,9 +255,9 @@ std::vector<Slot> settlement_layout(const Place& pl, int k, float era, Dry dry) 
 
 } // namespace
 
-int last_symbol_level(float townspeople) {
+int last_symbol_level(float townspeople, float town_people) {
     for (int k = MAX_SYMBOL_LEVEL; k >= 0; --k)
-        if (shown_at(townspeople, k)) return k;
+        if (shown_at(townspeople, k, town_people)) return k;
     return -1;
 }
 
@@ -296,7 +295,7 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
     std::vector<Place> places;
     seats_in(x0 - reach, z0 - reach, x1 + reach, z1 + reach, places);
     for (const Place& pl : places) {
-        if (!shown_at(pl.population, k)) continue;
+        if (!shown_at(pl.population, k, p.town_people)) continue;
         // a place against the sea grows from its shore, along the coast and inland, not over the water
         double ax = pl.x, az = pl.z;
         {
@@ -430,10 +429,11 @@ std::vector<Label> Planet::labels(double x0, double z0, double x1, double z1, in
     seats_in(x0, z0, x1, z1, seats);
     std::vector<Label> out;
     const double unit_px = UNIT_PX * std::pow(std::max(mpp / REF_MPP, 1.0), -SHRINK);
+    const float town_people = params().town_people;
     for (const Place& s : seats) {
-        if (!shown_at(s.population, k)) continue;
+        if (!shown_at(s.population, k, town_people)) continue;
         int last = k;
-        while (last < 2 * MAX_SYMBOL_LEVEL && shown_at(s.population, last + 1)) ++last;  // past the last level too, to rank the largest
+        while (last < 2 * MAX_SYMBOL_LEVEL && shown_at(s.population, last + 1, town_people)) ++last;  // past the last level too, to rank the largest
         const double r = std::sqrt(buildings_at(s.population, k) / PI_F) + 0.5;
         out.push_back({ locs_[s.location].name, s.x, s.z, 0.f, s.population, s.location, last - k, static_cast<float>(r * unit_px) });
     }

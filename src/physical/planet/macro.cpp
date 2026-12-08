@@ -778,7 +778,7 @@ Planet::StateReach Planet::set_state(std::uint32_t id, const WorldState::Locatio
     {
         std::unique_lock lock(state_mutex_);
         const std::vector<int>& edges = loc_edges_[id];
-        auto road = [&](int e) { return std::make_tuple(edge_kind_locked(e, era_now), edge_rail_locked(e, era_now, p), last_symbol_level(edge_townspeople_locked(e))); };
+        auto road = [&](int e) { return std::make_tuple(edge_kind_locked(e, era_now), edge_rail_locked(e, era_now, p), last_symbol_level(edge_townspeople_locked(e), p.town_people)); };
         std::vector<std::tuple<int, bool, int>> before;
         for (const int e : edges) before.push_back(road(e));
         state_[id] = s;
