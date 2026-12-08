@@ -98,8 +98,8 @@ it back must restore the original.
 **The ground keeps its look as the view zooms.**
 - Each land use covers the share of the ground its layer gives it, in patches of a noise fixed in
   the world and uniform over 0..1, so the same places are wooded or farmed at every zoom. Fields
-  and woods take the two ends of one noise, so they keep apart in masses; sorted after other uses
-  on a noise of their own, woods were the band between them and ringed every meadow. An
+  and woods take the two ends of one noise, so they keep apart in masses; sorted among the other
+  uses, woods would be the band between pasture and open ground and ring every meadow. An
   octave of the noise fades out smoothly as it shrinks towards a pixel, instead of aliasing, and
   each octave is warped by a noise of its own size so patch edges stay organic. The noise comes
   from a texture of random bytes, which costs far less than hashing per pixel.
