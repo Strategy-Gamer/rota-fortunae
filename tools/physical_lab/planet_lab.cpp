@@ -34,7 +34,8 @@ static std::string read_file(const std::string& path) {
 
 // What a view needs, chosen as PlanetView chooses it (project/World/planet_view.gd).
 constexpr double VIEW_W = 1600.0, VIEW_H = 900.0, PITCH_STRETCH = 1.3;
-constexpr double SYMBOL_BASE_MPP = 1.5, MAX_OBJECT_MPP = 600.0;
+constexpr double SYMBOL_BASE_MPP = 1.5;
+constexpr int ROADS_MAX_BAND = 3, ROADS_MAX_LEVEL = 8; // planet_ribbons.gd
 
 struct View {
     std::string name;
@@ -70,18 +71,13 @@ static std::vector<Item> working_set(const Planet& P, const View& v) {
         const int n = P.pages_x(l);
         cover(page_size(l), l == L ? 1 : 0, [&](int i, int j) { items.push_back({ 0, l, ((i % n) + n) % n, j, 0 }); });
     }
-    if (v.mpp <= MAX_OBJECT_MPP) {
-        const int k = symbol_level(v.mpp);
-        const int n = P.chunks_x(k);
-        cover(chunk_size(k), 0, [&](int i, int j) { items.push_back({ 1, k, ((i % n) + n) % n, j, 0 }); });
-    }
-    const int band = ribbon_band(VIEW_W * v.mpp);
     const int k = symbol_level(v.mpp);
-    for (int what = 0; what <= 4; ++what) {
-        if ((what == 1 || what == 2) && band > 2) continue;
-        if (what == 3 && k > 1) continue;
-        if (what == 4 && k > 3) continue;
-        const int b = what >= 3 ? 0 : band;
+    const int nk = P.chunks_x(k);
+    cover(chunk_size(k), 0, [&](int i, int j) { items.push_back({ 1, k, ((i % nk) + nk) % nk, j, 0 }); });
+    const int band = ribbon_band(VIEW_W * v.mpp);
+    for (int what = 0; what <= 2; ++what) {
+        if (what > 0 && k > ROADS_MAX_LEVEL) continue;
+        const int b = what > 0 ? std::min(band, ROADS_MAX_BAND) : band;
         const int n = static_cast<int>(P.width_m() / ribbon_tile_size(b) + 0.5);
         cover(ribbon_tile_size(b), 0, [&](int i, int j) { items.push_back({ 2, what, b, ((i % n) + n) % n, j }); });
     }
@@ -270,9 +266,8 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    // a journey: the whole world, down to a valley town, across the world to another, and back
-    std::string path = kv.count("path") ? kv["path"]
-                                        : "world@20000,Tirol@600,Tirol@120,Tirol@24,Tirol@6,Tirol@1.5,Tirol@0.5,Yunnan@120,Yunnan@6,Yunnan@1.5,Tirol@6,Tirol@1.5";
+    // a journey: the whole world, down to a province, across the world to another, and back
+    std::string path = kv.count("path") ? kv["path"] : "world@20000,Tirol@2500,Tirol@400,Tirol@100,Yunnan@400,Yunnan@100,Tirol@400,Tirol@100";
     std::vector<View> views;
     {
         std::stringstream ss(path);
@@ -296,8 +291,8 @@ int main(int argc, char** argv) {
     }
 
     std::map<Item, Content> resident; // what the renderer would hold after each view
-    std::printf("\n%-14s %5s %3s %3s | %6s %8s | %6s %8s | %6s %8s | %8s %7s %7s\n", "view", "mpp", "L", "k", "pages", "ms", "chunks", "ms", "ribbon", "ms", "inst MB",
-        "page$", "town$");
+    std::printf("\n%-14s %5s %3s %3s | %6s %8s | %6s %8s | %6s %8s | %8s %7s\n", "view", "mpp", "L", "k", "pages", "ms", "chunks", "ms", "ribbon", "ms", "inst MB",
+        "page$");
     for (const View& v : views) {
         const auto set = working_set(P, v);
         double ms[3] = {}, made[3] = {};
@@ -318,8 +313,8 @@ int main(int argc, char** argv) {
         for (const auto& [it, c] : next)
             if (it.kind == 1) inst_bytes += c.bytes.size();
         resident.swap(next);
-        std::printf("%-14s %5.1f %3d %3d | %6.0f %8.1f | %6.0f %8.1f | %6.0f %8.1f | %8.1f %7zu %7zu\n", v.name.c_str(), v.mpp, vt_level(v.mpp), symbol_level(v.mpp), made[0], ms[0],
-            made[1], ms[1], made[2], ms[2], inst_bytes / 1048576.0, P.page_cache_count(), P.layout_cache_count());
+        std::printf("%-14s %5.1f %3d %3d | %6.0f %8.1f | %6.0f %8.1f | %6.0f %8.1f | %8.1f %7zu\n", v.name.c_str(), v.mpp, vt_level(v.mpp), symbol_level(v.mpp), made[0], ms[0],
+            made[1], ms[1], made[2], ms[2], inst_bytes / 1048576.0, P.page_cache_count());
         std::fflush(stdout);
     }
     auto& S = P.stats();
@@ -327,9 +322,7 @@ int main(int argc, char** argv) {
         static_cast<unsigned long long>(S.pages_generated.load()), S.page_ms_x1000.load() / 1000.0 / std::max<std::uint64_t>(1, S.pages_generated.load()),
         static_cast<unsigned long long>(S.chunks_built.load()), S.chunk_ms_x1000.load() / 1000.0 / std::max<std::uint64_t>(1, S.chunks_built.load()),
         static_cast<unsigned long long>(S.ribbons_built.load()), S.ribbon_ms_x1000.load() / 1000.0 / std::max<std::uint64_t>(1, S.ribbons_built.load()));
-    std::printf("towns laid out %llu (%.1f ms avg, %llu reused), routes refined %llu (%.1f ms avg, %llu reused), river curves %llu\n",
-        static_cast<unsigned long long>(S.layouts_grown.load()), S.layout_ms_x1000.load() / 1000.0 / std::max<std::uint64_t>(1, S.layouts_grown.load()),
-        static_cast<unsigned long long>(S.layout_hits.load()), static_cast<unsigned long long>(S.routes_refined.load()),
+    std::printf("routes refined %llu (%.1f ms avg, %llu reused), river curves %llu\n", static_cast<unsigned long long>(S.routes_refined.load()),
         S.route_ms_x1000.load() / 1000.0 / std::max<std::uint64_t>(1, S.routes_refined.load()), static_cast<unsigned long long>(S.route_hits.load()),
         static_cast<unsigned long long>(S.river_polylines.load()));
 
