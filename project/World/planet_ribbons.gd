@@ -6,7 +6,8 @@ extends RefCounted
 ## on worker threads, kept least-recently-used, and drawn relative to the floating origin. While a new
 ## band fills in, the old one stays on screen.
 
-const ROADS_MAX_BAND := 3        # roads and railways vanish from views wider than this band suits
+const ROADS_MAX_BAND := 3        # the coarsest tiles roads and railways are built in
+const ROADS_MAX_LEVEL := 8       # symbol levels that draw them; the ribbon shader thins them out before
 const TRACKS_MAX_LEVEL := 3      # symbol levels that draw tracks between villages
 const STREETS_MAX_LEVEL := 1     # and town streets
 const MATERIAL_OF := [0, 1, 2, 1, 1]  # backend kind -> ribbon shader `what`: streets and tracks draw as roads
@@ -28,6 +29,7 @@ var _results: Array = []
 var _mutex := Mutex.new()
 var _needed := {}                # key -> [what, band, tx, tz]
 var _band := -1
+var _bands := {}                 # what -> the band of its tiles the view wants
 var _frame := 0
 
 # diagnostics
@@ -45,25 +47,27 @@ func band_for(view_width: float) -> int:
 func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 	_frame += 1
 	_band = band_for(x1 - x0)
-	var whats := [0]
-	if _band <= ROADS_MAX_BAND:
-		whats.append_array([1, 2])
+	_bands = {0: _band}
+	if level <= ROADS_MAX_LEVEL:
+		_bands[1] = mini(_band, ROADS_MAX_BAND)
+		_bands[2] = _bands[1]
 	if level <= TRACKS_MAX_LEVEL:
-		whats.append(4)
+		_bands[4] = _band
 	if level <= STREETS_MAX_LEVEL:
-		whats.append(3)
-	var size: float = planet.ribbon_tile_size(_band)
-	var margin := size * 0.25
-	var i0 := floori((x0 - margin) / size)
-	var i1 := floori((x1 + margin) / size)
-	var j0 := maxi(floori((z0 - margin) / size), 0)
-	var j1 := mini(floori((z1 + margin) / size), ceili(planet.depth_m() / size) - 1)
-	i1 = mini(i1, i0 + ceili(planet.width_m() / size) - 1)
+		_bands[3] = _band
 	_needed.clear()
-	for what in whats:
+	for what in _bands:
+		var band: int = _bands[what]
+		var size: float = planet.ribbon_tile_size(band)
+		var margin := size * 0.25
+		var i0 := floori((x0 - margin) / size)
+		var i1 := floori((x1 + margin) / size)
+		var j0 := maxi(floori((z0 - margin) / size), 0)
+		var j1 := mini(floori((z1 + margin) / size), ceili(planet.depth_m() / size) - 1)
+		i1 = mini(i1, i0 + ceili(planet.width_m() / size) - 1)
 		for j in range(j0, j1 + 1):
 			for i in range(i0, i1 + 1):
-				_needed[key_of(what, _band, i, j)] = [what, _band, i, j]
+				_needed[key_of(what, band, i, j)] = [what, band, i, j]
 	_apply_results()
 	for key in _needed:
 		if _pending.size() >= max_in_flight:
@@ -133,7 +137,7 @@ func _update_visibility() -> void:
 	tiles_visible = 0
 	for key in _tiles:
 		var t: Dictionary = _tiles[key]
-		var show: bool = _needed.has(key) or (complete.has(t.what) and not complete[t.what] and t.band != _band)
+		var show: bool = _needed.has(key) or (complete.has(t.what) and not complete[t.what] and t.band != _bands[t.what])
 		if show:
 			t.used = _frame
 		if show != t.shown:

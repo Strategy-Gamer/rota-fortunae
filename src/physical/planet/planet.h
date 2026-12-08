@@ -46,6 +46,9 @@ inline double chunk_size(int symbol_level) { return 1024.0 * static_cast<double>
 inline double ribbon_tile_size(int band) { return 4096.0 * static_cast<double>(1 << (2 * band)); }
 // Chunks sample the page level the view shows at their zoom, so objects sit on the drawn ground.
 inline int page_level_for_symbol(int k) { return std::clamp(k - 1, 0, PAGE_LEVELS - 1); }
+// The coarsest symbol level a settlement of this many townspeople is drawn at, or -1. A road is drawn
+// while both settlements it joins are.
+int last_symbol_level(float townspeople);
 
 enum Koppen : std::uint8_t { K_OCEAN, K_TROPICAL_WET, K_SAVANNA, K_DESERT, K_STEPPE, K_MEDITERRANEAN, K_HUMID_SUBTROPICAL, K_OCEANIC, K_CONTINENTAL, K_SUBARCTIC, K_POLAR, K_COUNT };
 enum Climate : std::uint8_t { CL_NONE, CL_TROPICAL, CL_ARID, CL_TEMPERATE, CL_CONTINENTAL, CL_POLAR };
@@ -365,6 +368,7 @@ private:
     void villages_in(double x0, double z0, double x1, double z1, const Params& p, std::vector<Place>& out) const;
     void seats_in(double x0, double z0, double x1, double z1, std::vector<Place>& out) const;
     void locations_in(double x0, double z0, double x1, double z1, std::vector<std::uint32_t>& out) const;
+    float edge_townspeople_locked(int edge) const;  // of the smaller of the two seats the edge joins
     int edge_kind_locked(int edge, float era) const;
     bool edge_rail_locked(int edge, float era, const Params& p) const;
     std::shared_ptr<const Route> trunk_half(int edge, bool from_b, int kind);
@@ -372,6 +376,7 @@ private:
     struct RouteRef {
         std::shared_ptr<const Route> route;
         double shift = 0.0;   // add to x to bring the route next to the query
+        int last_level = MAX_SYMBOL_LEVEL; // a trunk route's: see last_symbol_level
     };
     void routes_in(double x0, double z0, double x1, double z1, bool links, std::vector<RouteRef>& out);
     std::shared_ptr<const Town> town(const Place& pl);

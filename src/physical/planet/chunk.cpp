@@ -259,6 +259,12 @@ std::vector<Slot> settlement_layout(const Place& pl, int k, float era, Dry dry) 
 
 } // namespace
 
+int last_symbol_level(float townspeople) {
+    for (int k = MAX_SYMBOL_LEVEL; k >= 0; --k)
+        if (shown_at(townspeople, k)) return k;
+    return -1;
+}
+
 // Settlements whose buildings can reach a point lie within this of it, at level k.
 double Planet::settlement_reach(int k) const { return 2.0 * radius_units(k) * unit_m(k); }
 
@@ -427,12 +433,13 @@ Ribbon Planet::ribbon_tile(int what, int band, int tx, int tz) {
             const Route& r = *rr.route;
             if (what != (r.kind == ROUTE_RAIL ? 2 : (r.kind == ROUTE_TRACK ? 4 : 1))) continue;
             const float width = r.kind == ROUTE_HIGHWAY ? 12.f : (r.kind == ROUTE_ROAD ? 6.f : (r.kind == ROUTE_RAIL ? 5.f : 3.5f));
+            const float importance = r.kind == ROUTE_TRACK ? r.importance : static_cast<float>(rr.last_level);
             const std::size_t n = r.x.size();
             for (std::size_t i = 0; i < n; i += stride) {
                 const std::size_t j = std::min(i + stride, n - 1);
                 const double ax = r.x[i] + rr.shift, az = r.z[i];
                 if (!in_tile(ax, az) || j == i) {
-                    flush(width, r.kind, r.importance, false);
+                    flush(width, r.kind, importance, false);
                     continue;
                 }
                 if (xs.empty()) {
@@ -442,7 +449,7 @@ Ribbon Planet::ribbon_tile(int what, int band, int tx, int tz) {
                 xs.push_back(static_cast<float>(r.x[j] + rr.shift - x0));
                 zs.push_back(static_cast<float>(r.z[j] - z0));
             }
-            flush(width, r.kind, r.importance, false);
+            flush(width, r.kind, importance, false);
         }
     }
     stats_.ribbons_built.fetch_add(1);

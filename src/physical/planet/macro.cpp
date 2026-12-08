@@ -10,6 +10,7 @@
 #include <cmath>
 #include <queue>
 #include <sstream>
+#include <tuple>
 
 namespace rota::physical::planet {
 
@@ -756,16 +757,18 @@ Planet::StateReach Planet::set_state(std::uint32_t id, const WorldState::Locatio
     if (id >= state_.size()) return {};
     const Params p = params();
     const float era_now = era();
-    // a road's class and railway hang on both its ends, so a change can redraw a neighbour's half and seat
+    // a road's class, railway and the zooms it is drawn at hang on both its ends, so a change can redraw a
+    // neighbour's half and seat
     std::vector<std::uint32_t> neighbours;
     {
         std::unique_lock lock(state_mutex_);
         const std::vector<int>& edges = loc_edges_[id];
-        std::vector<std::pair<int, bool>> before;
-        for (const int e : edges) before.emplace_back(edge_kind_locked(e, era_now), edge_rail_locked(e, era_now, p));
+        auto road = [&](int e) { return std::make_tuple(edge_kind_locked(e, era_now), edge_rail_locked(e, era_now, p), last_symbol_level(edge_townspeople_locked(e))); };
+        std::vector<std::tuple<int, bool, int>> before;
+        for (const int e : edges) before.push_back(road(e));
         state_[id] = s;
         for (std::size_t i = 0; i < edges.size(); ++i) {
-            if (std::make_pair(edge_kind_locked(edges[i], era_now), edge_rail_locked(edges[i], era_now, p)) == before[i]) continue;
+            if (road(edges[i]) == before[i]) continue;
             const TrunkEdge& e = edges_[static_cast<std::size_t>(edges[i])];
             neighbours.push_back(e.a == id ? e.b : e.a);
         }

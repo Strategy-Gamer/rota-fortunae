@@ -31,11 +31,20 @@ void vertex() {
 	} else if (what == 1) {
 		if (kind > 4.5) min_px = lvl < (kind > 6.5 ? 0.5 : 1.5) ? 1.0 : 0.0; // town streets (5 main .. 7 lane)
 		else if (kind < 0.5) min_px = lvl < 3.5 ? 1.0 : 0.0;
+#ifdef RF_PLANET
+		// importance is the last symbol level both towns a road joins are drawn at: it goes with them, and
+		// the roads between greater towns are wider
+		else min_px = importance < lvl ? 0.0 : min((importance > 10.5 ? 3.0 : (importance > 8.5 ? 2.0 : 1.0)) + (kind > 1.5 ? 1.0 : 0.0), 1.0 + importance - lvl);
+#else
 		else if (kind < 1.5) min_px = lvl < 2.5 ? 2.0 : (lvl < 4.5 ? 3.0 : (lvl < 8.5 ? 2.0 : 0.0));
 		else min_px = lvl < 2.5 ? 3.0 : (lvl < 6.5 ? 4.0 : 3.0);
+#endif
 		if (min_px == 0.0) width = 0.0;
 	} else {
 		min_px = lvl < 7.5 ? 2.0 : 1.0;
+#ifdef RF_PLANET
+		if (importance < lvl) width = 0.0;
+#endif
 	}
 	float core = width > 0.0 ? max(width * 0.5, min_px * 0.5 * rf_mpp) : 0.0;
 	// roads close up get a dark pixel each side so they read against fields of the same hue

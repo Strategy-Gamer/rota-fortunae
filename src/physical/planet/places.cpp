@@ -242,16 +242,17 @@ void Planet::locations_in(double x0, double z0, double x1, double z1, std::vecto
     out.erase(std::unique(out.begin() + static_cast<std::ptrdiff_t>(first), out.end()), out.end());
 }
 
-int Planet::edge_kind_locked(int edge, float era) const {
+float Planet::edge_townspeople_locked(int edge) const {
     const TrunkEdge& e = edges_[static_cast<std::size_t>(edge)];
-    const float m = std::min(state_[e.a].population * urban_share(state_[e.a]), state_[e.b].population * urban_share(state_[e.b]));
-    return era >= 3.5f && m >= 20000.f ? ROUTE_HIGHWAY : ROUTE_ROAD;
+    return std::min(state_[e.a].population * urban_share(state_[e.a]), state_[e.b].population * urban_share(state_[e.b]));
+}
+
+int Planet::edge_kind_locked(int edge, float era) const {
+    return era >= 3.5f && edge_townspeople_locked(edge) >= 20000.f ? ROUTE_HIGHWAY : ROUTE_ROAD;
 }
 
 bool Planet::edge_rail_locked(int edge, float era, const Params& p) const {
-    const TrunkEdge& e = edges_[static_cast<std::size_t>(edge)];
-    const float m = std::min(state_[e.a].population * urban_share(state_[e.a]), state_[e.b].population * urban_share(state_[e.b]));
-    return era >= p.rail_era && m >= p.rail_min_population;
+    return era >= p.rail_era && edge_townspeople_locked(edge) >= p.rail_min_population;
 }
 
 std::shared_ptr<const Route> Planet::trunk_half(int edge, bool from_b, int kind) {
@@ -506,11 +507,11 @@ double Planet::link_reach(const Params& p) const { return LINK_GATHER * p.human.
 void Planet::routes_in(double x0, double z0, double x1, double z1, bool links, std::vector<RouteRef>& out) {
     const Params p = params();
     const float era_now = era();
-    auto keep = [&](const std::shared_ptr<const Route>& r) {
+    auto keep = [&](const std::shared_ptr<const Route>& r, int last_level) {
         if (r->x.empty()) return;
         const double shift = near_x(r->box[0], x0) - r->box[0];
         if (r->box[0] + shift > x1 || r->box[2] + shift < x0 || r->box[1] > z1 || r->box[3] < z0) return;
-        out.push_back({ r, shift });
+        out.push_back({ r, shift, last_level });
     };
     std::vector<std::uint32_t> locs;
     locations_in(x0, z0, x1, z1, locs);
@@ -518,6 +519,7 @@ void Planet::routes_in(double x0, double z0, double x1, double z1, bool links, s
         int edge;
         bool from_b;
         int kind;
+        int last_level;
     };
     std::vector<Want> want;
     {
@@ -525,17 +527,18 @@ void Planet::routes_in(double x0, double z0, double x1, double z1, bool links, s
         for (const std::uint32_t l : locs) {
             for (const int e : loc_edges_[l]) {
                 const bool from_b = edges_[static_cast<std::size_t>(e)].b == l;
-                want.push_back({ e, from_b, edge_kind_locked(e, era_now) });
-                if (edge_rail_locked(e, era_now, p)) want.push_back({ e, from_b, ROUTE_RAIL });
+                const int last = last_symbol_level(edge_townspeople_locked(e));
+                want.push_back({ e, from_b, edge_kind_locked(e, era_now), last });
+                if (edge_rail_locked(e, era_now, p)) want.push_back({ e, from_b, ROUTE_RAIL, last });
             }
         }
     }
-    for (const Want& w : want) keep(trunk_half(w.edge, w.from_b, w.kind));
+    for (const Want& w : want) keep(trunk_half(w.edge, w.from_b, w.kind), w.last_level);
     if (links) {
         const double reach = link_reach(p);
         std::vector<Place> villages;
         villages_in(x0 - reach, z0 - reach, x1 + reach, z1 + reach, p, villages);
-        for (const Place& v : villages) keep(village_link(v, p));
+        for (const Place& v : villages) keep(village_link(v, p), MAX_SYMBOL_LEVEL);
     }
 }
 
