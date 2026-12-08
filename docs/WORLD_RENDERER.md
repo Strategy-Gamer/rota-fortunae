@@ -166,7 +166,7 @@ history up to `f4ebe29`.
 Built once at load from the sim map, `height.png` and `locations.csv`, and kept resident: macro
 elevation and relief, distance to the coast, a climate field, drainage (a river network routed
 over the whole map), one seat per land location, and one trunk road per pair of neighbouring
-seats. It takes about 15 s and 450 MB. This is the only part whose memory grows with the map.
+seats. It takes about 20 s and 500 MB. This is the only part whose memory grows with the map.
 
 Location borders follow the sim's pixels, roughened by noise so the pixel staircase never shows,
 and a location's vegetation and topography blend into its neighbours' near the border. Each
@@ -196,6 +196,19 @@ texels.
 order drained breadth-first, so rivers ran down straight eight-way rays for hundreds of
 kilometres. Ties go in the order of a smooth noise instead, so rivers wander across plains;
 filled heights and lake levels are unchanged.
+
+Real rivers are drawn into `height.png` as lines (Natural Earth's centre lines, until the sim has a
+river map of its own), and the flood runs along a line at the level it reached it, whatever the
+line's height. A river then keeps to its real course through gorges narrower than a pixel, such as
+the Danube's Iron Gates, instead of spilling over the lowest pass. A line passing below a lake
+doesn't flow up into it.
+
+**Distributaries.** Where one river has two outlets the flood splits it into halves that meet at a
+divide, each running to its own mouth. If one half runs back into a river with far more water, it
+is turned round to leave that river and run on to its own mouth. A line whose upper end touches
+another river becomes a branch of it if it runs to lower water. A river shares its water evenly
+with its branches, and a branch's line starts at the river it leaves. This gives the Nile its
+Rosetta and Damietta branches, and gives deltas to the Rhine, the Ganges, the Niger and others.
 
 ### 4.2 Ground pages
 
@@ -584,9 +597,16 @@ them against how a cycle should look:
   mostly on the session's first zoom out; one in two later runs of the zoom scenarios, at 18.5 ms.
   Rare single frames spend their time outside the view's code; first-use pipeline compilation and
   buffer uploads are the suspects. Not investigated further.
-- **Rivers can drain uphill into lakes.** Lakes seed the drainage flood at their surface level, so
+- **Ground can drain uphill into lakes.** Lakes seed the drainage flood at their surface level, so
   lower ground near a lake can drain into it (Lake Balaton gathers rivers from the plain below
-  it).
+  it). River lines don't, but where the sim's lake covers a river's course the river ends in it:
+  the upper Yarlung Tsangpo runs into Yamdrok Lake.
+- **Lake levels are the median height under the sim's lake.** That's too high for narrow or
+  displaced lakes (Como, Maggiore and Garda stand hundreds of metres up the mountains, the Sea of
+  Galilee above sea level) and too low where the elevation data has the lake floor (the Great
+  Lakes).
+- **Rivers run across ice sheets.** Runoff counts on permanent ice, so meltwater streams are
+  drawn across Greenland's ice.
 - **A settlement symbol can stand on a road or a narrow river**: it skips only water the pages
   hold.
 - **Seams.** Procedural ground detail repeats every 2^20 m (float precision in the shaders), and

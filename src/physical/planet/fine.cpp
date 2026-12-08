@@ -217,31 +217,43 @@ std::shared_ptr<const Planet::RiverLine> Planet::river_line(int node) const {
         p0z = p1z - (p2z - p1z);
     }
     auto line = std::make_shared<RiverLine>();
-    const float len = static_cast<float>(std::hypot(p2x - p1x, p2z - p1z));
-    const int n = std::max(2, static_cast<int>(std::ceil(len / RIVER_STEP)) + 1);
     const float amp = std::min(0.12f * static_cast<float>(PIXEL_M), 10.f * a.width + 120.f);
     const auto rel = [&](double v, double o) { return static_cast<float>(v - o); };
+    // one Catmull-Rom span from q1 to q2 (offsets from the node), skipping its first point when it
+    // continues the previous span
+    auto span = [&](float q0x, float q0z, float q1x, float q1z, float q2x, float q2z, float q3x, float q3z, float la, float lb, float wa, float wb, bool first) {
+        const float len = std::hypot(q2x - q1x, q2z - q1z);
+        const int n = std::max(2, static_cast<int>(std::ceil(len / RIVER_STEP)) + 1);
+        for (int i = first ? 0 : 1; i < n; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(n - 1);
+            const float cx = catmull(q0x, q1x, q2x, q3x, t), cz = catmull(q0z, q1z, q2z, q3z, t);
+            const float e = 0.01f;
+            const float tx = catmull(q0x, q1x, q2x, q3x, std::min(t + e, 1.f)) - catmull(q0x, q1x, q2x, q3x, std::max(t - e, 0.f));
+            const float tz = catmull(q0z, q1z, q2z, q3z, std::min(t + e, 1.f)) - catmull(q0z, q1z, q2z, q3z, std::max(t - e, 0.f));
+            const float tl = std::max(1e-4f, std::hypot(tx, tz));
+            const double wx = p1x + cx, wz = p1z + cz;
+            float m = 0.7f * lattice(wx, wz, 2048.0, w, SALT_WANDER, 0.0, 0.0) + 0.3f * lattice(wx, wz, 512.0, w, SALT_WANDER + 1, 0.0, 0.0);
+            // the meander fades into each node, so tributaries and the next segment meet the curve exactly
+            m *= amp * smoothstep(0.f, 0.15f, t) * smoothstep(0.f, 0.15f, 1.f - t);
+            line->dx.push_back(cx - tz / tl * m);
+            line->dz.push_back(cz + tx / tl * m);
+            line->level.push_back(lerp(la, lb, t));
+            line->width.push_back(lerp(wa, wb, t));
+        }
+    };
     const float q0x = rel(p0x, p1x), q0z = rel(p0z, p1z), q2x = rel(p2x, p1x), q2z = rel(p2z, p1z), q3x = rel(p3x, p1x), q3z = rel(p3z, p1z);
-    line->dx.resize(static_cast<std::size_t>(n));
-    line->dz.resize(static_cast<std::size_t>(n));
-    line->level.resize(static_cast<std::size_t>(n));
-    line->width.resize(static_cast<std::size_t>(n));
-    for (int i = 0; i < n; ++i) {
-        const float t = static_cast<float>(i) / static_cast<float>(n - 1);
-        const float cx = catmull(q0x, 0.f, q2x, q3x, t), cz = catmull(q0z, 0.f, q2z, q3z, t);
-        const float e = 0.01f;
-        const float tx = catmull(q0x, 0.f, q2x, q3x, std::min(t + e, 1.f)) - catmull(q0x, 0.f, q2x, q3x, std::max(t - e, 0.f));
-        const float tz = catmull(q0z, 0.f, q2z, q3z, std::min(t + e, 1.f)) - catmull(q0z, 0.f, q2z, q3z, std::max(t - e, 0.f));
-        const float tl = std::max(1e-4f, std::hypot(tx, tz));
-        const double wx = p1x + cx, wz = p1z + cz;
-        float m = 0.7f * lattice(wx, wz, 2048.0, w, SALT_WANDER, 0.0, 0.0) + 0.3f * lattice(wx, wz, 512.0, w, SALT_WANDER + 1, 0.0, 0.0);
-        // the meander fades into each node, so tributaries and the next segment meet the curve exactly
-        m *= amp * smoothstep(0.f, 0.15f, t) * smoothstep(0.f, 0.15f, 1.f - t);
-        line->dx[static_cast<std::size_t>(i)] = cx - tz / tl * m;
-        line->dz[static_cast<std::size_t>(i)] = cz + tx / tl * m;
-        line->level[static_cast<std::size_t>(i)] = lerp(l1, l2, t);
-        line->width[static_cast<std::size_t>(i)] = lerp(w1, w2, t);
+    if (a.split >= 0) {
+        // a distributary's line starts at the river it leaves
+        const RiverNode& s = rivers_[static_cast<std::size_t>(a.split)];
+        const float sx = rel(unwrap(s.x), p1x), sz = rel(s.z, p1z);
+        float bx = 2.f * sx, bz = 2.f * sz; // before the split: the leaving river's own upstream, or straight on
+        if (s.up >= 0) {
+            bx = rel(unwrap(rivers_[static_cast<std::size_t>(s.up)].x), p1x);
+            bz = rel(rivers_[static_cast<std::size_t>(s.up)].z, p1z);
+        }
+        span(bx, bz, sx, sz, 0.f, 0.f, q2x, q2z, s.level, l1, w1, w1, true);
     }
+    span(q0x, q0z, 0.f, 0.f, q2x, q2z, q3x, q3z, l1, l2, w1, w2, a.split < 0);
     const auto [xa, xb] = std::minmax_element(line->dx.begin(), line->dx.end());
     const auto [za, zb] = std::minmax_element(line->dz.begin(), line->dz.end());
     line->x0 = *xa;

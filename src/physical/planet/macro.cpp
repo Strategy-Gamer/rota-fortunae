@@ -12,6 +12,7 @@
 #include <sstream>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace rota::physical::planet {
 
@@ -27,6 +28,8 @@ constexpr int DX8[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
 constexpr int DY8[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 constexpr float PI = 3.14159265f;
 constexpr int FLAT_WANDER_PX = 8;   // map pixels between the noise lattice points that steer rivers across flats
+constexpr float BRANCH_SOURCE = 4.f; // a branch leaves a river carrying at least this many times its own water
+constexpr float BRANCH_RISE = 25.f;  // metres a branch's upstream end may stand above the river it leaves
 
 std::vector<std::string> split(const std::string& line, char sep) {
     std::vector<std::string> out;
@@ -206,9 +209,11 @@ bool Planet::load(const std::uint8_t* rgb, int width, int height, const std::str
     t0 = Clock::now();
     const std::size_t n = static_cast<std::size_t>(W_) * H_;
     dem_.resize(n);
+    std::vector<std::uint8_t> lines(n);
     for (std::size_t i = 0; i < n; ++i) {
         const float v = static_cast<float>(height_rgb[i * 3] * 256 + height_rgb[i * 3 + 1]);
         dem_[i] = v / height_scale - height_offset;
+        lines[i] = height_rgb[i * 3 + 2];
     }
     timings_.height = ms_since(t0);
 
@@ -219,7 +224,7 @@ bool Planet::load(const std::uint8_t* rgb, int width, int height, const std::str
     build_climate();
     timings_.climate = ms_since(t0);
     t0 = Clock::now();
-    build_drainage();
+    build_drainage(lines);
     build_landform();
     build_bounds();
     timings_.drainage = ms_since(t0);
@@ -559,14 +564,15 @@ void Planet::build_landform() {
     }
 }
 
-void Planet::build_drainage() {
+void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
     const std::size_t n = static_cast<std::size_t>(W_) * H_;
     auto is_water = [&](std::size_t i) { return geo_.kind[geo_.pixel_location[i]] == map::LocationKind::Sea; };
-    // priority flood from the shores: every land pixel drains to the pixel that flooded it
+    auto on_line = [&](std::size_t i) { return lines[i] != 0 && !is_water(i); };
+    // priority flood from the shores: every land pixel drains to the pixel that flooded it. A real
+    // river's line floods at the level it is reached at, whatever its height, so it drains its valley
+    // even through a gorge narrower than a pixel
     std::vector<float> filled(n, 0.f);
     std::vector<int> down(n, -2);   // -2 unvisited, -1 water
-    std::vector<std::uint32_t> order;
-    order.reserve(n);
     struct Item {
         float h;
         float tie;
@@ -602,7 +608,9 @@ void Planet::build_drainage() {
                 if (ny < 0 || ny >= H_) continue;
                 const std::size_t j = pix(wrap_px(x + DX8[k]), ny);
                 if (down[j] != -2) continue;
-                filled[j] = std::max(dem_[j], water_levels_[wl_index_[i]]);
+                const float level = water_levels_[wl_index_[i]];
+                if (on_line(j) && dem_[j] < level) continue; // a river passing below a lake doesn't flow up into it
+                filled[j] = on_line(j) ? level : std::max(dem_[j], level);
                 open.push({ filled[j], tie(j), seq++, static_cast<std::uint32_t>(j) });
                 down[j] = -1000 - (k + 4) % 8; // drains into the water this way
             }
@@ -611,7 +619,6 @@ void Planet::build_drainage() {
     while (!open.empty()) {
         const Item it = open.top();
         open.pop();
-        order.push_back(it.i);
         const int x = static_cast<int>(it.i % static_cast<std::uint32_t>(W_)), y = static_cast<int>(it.i / static_cast<std::uint32_t>(W_));
         for (int k = 0; k < 8; ++k) {
             const int ny = y + DY8[k];
@@ -619,24 +626,192 @@ void Planet::build_drainage() {
             const std::size_t j = pix(wrap_px(x + DX8[k]), ny);
             if (down[j] != -2) continue;
             down[j] = static_cast<int>(it.i);
-            filled[j] = std::max(dem_[j], filled[it.i]);
+            filled[j] = on_line(j) ? filled[it.i] : std::max(dem_[j], filled[it.i]);
             open.push({ filled[j], tie(j), seq++, static_cast<std::uint32_t>(j) });
         }
     }
-    // drainage area weighted by runoff, so deserts add nothing to the rivers that cross them
+
+    // distributaries. Where a line reaches water at both ends, or leaves another line and runs to water,
+    // the flood drained it in two parts, meeting at a divide between two neighbouring line pixels that
+    // reach different mouths. A branch leaves the river it touches there, if its mouth is lower
+    std::unordered_map<std::uint32_t, std::uint32_t> split_of; // branch head pixel -> the pixel it leaves
+    auto mouth_of = [&](std::size_t i) {
+        while (down[i] >= 0) i = static_cast<std::size_t>(down[i]);
+        return i;
+    };
+    auto mouth_level = [&](std::size_t i) {
+        const std::size_t m = mouth_of(i);
+        const int k = -1000 - down[m];
+        const int x = static_cast<int>(m % static_cast<std::size_t>(W_)), y = static_cast<int>(m / static_cast<std::size_t>(W_));
+        return water_levels_[wl_index_[pix(wrap_px(x + DX8[k]), y + DY8[k])]];
+    };
+    auto reaches = [&](std::size_t from, std::size_t to) {
+        for (int s = 0; s < 8 && down[from] >= 0; ++s)
+            if ((from = static_cast<std::size_t>(down[from])) == to) return true;
+        return false;
+    };
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> branches;
+    // whether water from `from` reaches `to`, down rivers and the branches already made; a branch that
+    // led back to the river it leaves would flow in a circle
+    auto downstream = [&](std::size_t from, std::size_t to) {
+        std::vector<std::size_t> todo{ from };
+        std::unordered_set<std::size_t> seen;
+        while (!todo.empty()) {
+            std::size_t i = todo.back();
+            todo.pop_back();
+            for (;;) {
+                if (i == to) return true;
+                if (!seen.insert(i).second) break;
+                if (const auto br = branches.find(static_cast<std::uint32_t>(i)); br != branches.end())
+                    for (const std::uint32_t h : br->second) todo.push_back(h);
+                if (down[i] < 0) break;
+                i = static_cast<std::size_t>(down[i]);
+            }
+        }
+        return false;
+    };
+    auto add_branch = [&](std::size_t head, std::size_t from) {
+        split_of[static_cast<std::uint32_t>(head)] = static_cast<std::uint32_t>(from);
+        branches[static_cast<std::uint32_t>(from)].push_back(static_cast<std::uint32_t>(head));
+    };
+    auto line_end = [&](std::size_t i) {
+        const int x = static_cast<int>(i % static_cast<std::size_t>(W_)), y = static_cast<int>(i / static_cast<std::size_t>(W_));
+        int same = 0;
+        for (int k = 0; k < 8; ++k)
+            if (y + DY8[k] >= 0 && y + DY8[k] < H_ && lines[pix(wrap_px(x + DX8[k]), y + DY8[k])] == lines[i]) ++same;
+        return same <= 1;
+    };
+    // upstream first: every pixel after all that flows into it, a branch after the pixel it leaves
+    std::vector<std::uint32_t> order;
+    auto sort_upstream_first = [&]() {
+        branches.clear();
+        for (const auto& [head, from] : split_of) branches[from].push_back(head);
+        for (auto& [from, heads] : branches) std::sort(heads.begin(), heads.end());
+        std::vector<std::uint8_t> inflows(n, 0);
+        for (std::size_t i = 0; i < n; ++i)
+            if (down[i] >= 0) ++inflows[static_cast<std::size_t>(down[i])];
+        for (const auto& [head, from] : split_of) ++inflows[head];
+        order.clear();
+        order.reserve(n);
+        for (std::size_t i = 0; i < n; ++i)
+            if ((down[i] >= 0 || down[i] <= -1000) && inflows[i] == 0) order.push_back(static_cast<std::uint32_t>(i));
+        auto release = [&](std::size_t j) {
+            if (--inflows[j] == 0) order.push_back(static_cast<std::uint32_t>(j));
+        };
+        for (std::size_t k = 0; k < order.size(); ++k) {
+            const std::uint32_t i = order[k];
+            if (down[i] >= 0) release(static_cast<std::size_t>(down[i]));
+            if (const auto br = branches.find(i); br != branches.end())
+                for (const std::uint32_t h : br->second) release(h);
+        }
+    };
+    // drainage area weighted by runoff, so deserts add nothing to the rivers that cross them; a river
+    // shares its water evenly with the branches that leave it
     const float px_km2 = static_cast<float>(PIXEL_M * PIXEL_M * 1e-6);
-    std::vector<float> acc(n, 0.f);
-    for (auto r = order.rbegin(); r != order.rend(); ++r) {
-        const std::uint32_t i = *r;
-        acc[i] += px_km2 * smoothstep(0.12f, 0.8f, static_cast<float>(moist_[i]) / 100.f);
-        if (down[i] >= 0) acc[static_cast<std::size_t>(down[i])] += acc[i];
+    std::vector<float> acc(n);
+    auto accumulate = [&]() {
+        std::fill(acc.begin(), acc.end(), 0.f);
+        for (const std::uint32_t i : order) {
+            acc[i] += px_km2 * smoothstep(0.12f, 0.8f, static_cast<float>(moist_[i]) / 100.f);
+            const auto br = branches.find(i);
+            const float share = br == branches.end() ? acc[i] : acc[i] / static_cast<float>(br->second.size() + 1);
+            if (down[i] >= 0) acc[static_cast<std::size_t>(down[i])] += share;
+            if (br != branches.end())
+                for (const std::uint32_t h : br->second) acc[h] += share;
+        }
+    };
+    sort_upstream_first();
+    accumulate();
+    // where the part of a line draining from i stops being its own: the pixel it runs into another
+    // line at, or where a river joins it with far more water than it carries, and the pixel before
+    // (the branch head); none if it reaches water or leaves the lines first
+    auto leaves = [&](std::size_t i, std::size_t& head) -> std::int64_t {
+        while (down[i] >= 0) {
+            const std::size_t d = static_cast<std::size_t>(down[i]);
+            const int x = static_cast<int>(d % static_cast<std::size_t>(W_)), y = static_cast<int>(d / static_cast<std::size_t>(W_));
+            float joining = 0.f;
+            for (int k = 0; k < 8; ++k) {
+                if (y + DY8[k] < 0 || y + DY8[k] >= H_) continue;
+                const std::size_t q = pix(wrap_px(x + DX8[k]), y + DY8[k]);
+                if (q != i && on_line(q) && down[q] == static_cast<int>(d)) joining += acc[q];
+            }
+            if (lines[d] != lines[i] || joining >= BRANCH_SOURCE * acc[i]) {
+                head = i;
+                return on_line(d) ? static_cast<std::int64_t>(d) : -1;
+            }
+            i = d;
+        }
+        return -1;
+    };
+    // every divide, once
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> divides;
+    static constexpr int FORWARD[4][2] = { { 1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 } };
+    for (int y = 0; y < H_; ++y) {
+        for (int x = 0; x < W_; ++x) {
+            const std::size_t a = pix(x, y);
+            if (!on_line(a) || down[a] < 0) continue;
+            for (const auto& f : FORWARD) {
+                if (y + f[1] >= H_) continue;
+                const std::size_t b = pix(wrap_px(x + f[0]), y + f[1]);
+                if (!on_line(b) || down[b] < 0 || reaches(a, b) || reaches(b, a) || mouth_of(a) == mouth_of(b)) continue;
+                divides.emplace_back(static_cast<std::uint32_t>(a), static_cast<std::uint32_t>(b));
+            }
+        }
     }
-    const float threshold = RIVER_KM2;
+    // within one line: the part that runs back into another river is turned round to run on to the
+    // line's own mouth, from the river it leaves (the higher, if both parts leave one)
+    for (const auto& [a, b] : divides) {
+        if (lines[a] != lines[b] || mouth_of(a) == mouth_of(b)) continue;
+        std::size_t ha = 0, hb = 0;
+        std::int64_t sa = leaves(a, ha), sb = leaves(b, hb);
+        if (sa >= 0 && mouth_level(b) >= dem_[static_cast<std::size_t>(sa)]) sa = -1;
+        if (sb >= 0 && mouth_level(a) >= dem_[static_cast<std::size_t>(sb)]) sb = -1;
+        if (sa < 0 && sb < 0) continue;
+        const bool turn_a = sb < 0 || (sa >= 0 && dem_[static_cast<std::size_t>(sa)] >= dem_[static_cast<std::size_t>(sb)]);
+        if (downstream(turn_a ? b : a, static_cast<std::size_t>(turn_a ? sa : sb))) continue;
+        std::size_t p = turn_a ? a : b;
+        int prev = static_cast<int>(turn_a ? b : a);
+        const std::size_t head = turn_a ? ha : hb;
+        for (;;) {
+            const int next = down[p];
+            down[p] = prev;
+            if (p == head) break;
+            prev = static_cast<int>(p);
+            p = static_cast<std::size_t>(next);
+        }
+        add_branch(head, static_cast<std::size_t>(turn_a ? sa : sb));
+    }
+
+    sort_upstream_first();
+    accumulate();
+    // between two lines: the upstream end of a line running on its own to its mouth leaves the river
+    // it touches, if that carries the water and the end is no higher
+    auto own_way = [&](std::size_t i) {
+        while (down[i] >= 0 && lines[static_cast<std::size_t>(down[i])] == lines[i]) i = static_cast<std::size_t>(down[i]);
+        return down[i] < 0;
+    };
+    const std::size_t before = split_of.size();
+    for (const auto& [a, b] : divides) {
+        if (lines[a] == lines[b] || mouth_of(a) == mouth_of(b)) continue;
+        for (const auto [h, s] : { std::pair{ a, b }, std::pair{ b, a } }) {
+            if (split_of.count(h) || !line_end(h) || !own_way(h) || acc[s] < BRANCH_SOURCE * acc[h]) continue;
+            if (dem_[h] > dem_[s] + BRANCH_RISE || mouth_level(h) >= dem_[s] || downstream(h, s)) continue;
+            add_branch(h, s);
+            break;
+        }
+    }
+    if (split_of.size() != before) {
+        sort_upstream_first();
+        accumulate();
+    }
+    // a river runs on to its mouth even where sharing its water leaves it below the threshold
+    std::vector<std::uint8_t> drawn(n, 0);
     rivers_.clear();
     river_at_.clear();
-    for (auto r = order.rbegin(); r != order.rend(); ++r) {
-        const std::uint32_t i = *r;
-        if (acc[i] < threshold) continue;
+    for (const std::uint32_t i : order) {
+        if (acc[i] >= RIVER_KM2) drawn[i] = 1;
+        if (!drawn[i]) continue;
+        if (down[i] >= 0) drawn[static_cast<std::size_t>(down[i])] = 1;
         RiverNode nd;
         const int x = static_cast<int>(i % static_cast<std::uint32_t>(W_)), y = static_cast<int>(i / static_cast<std::uint32_t>(W_));
         const std::uint32_t h = hash2(x, y, SALT_TERRAIN + 7);
@@ -648,20 +823,30 @@ void Planet::build_drainage() {
         river_at_[i] = static_cast<int>(rivers_.size());
         rivers_.push_back(nd);
     }
-    // links, mouths and levels: in `order` reversed every node comes after its tributaries, so levels only fall
-    for (auto r = order.rbegin(); r != order.rend(); ++r) {
-        const auto self = river_at_.find(*r);
+    // links, mouths and levels: every node comes after its tributaries and the river it leaves, so levels only fall
+    for (const std::uint32_t i : order) {
+        const auto self = river_at_.find(i);
         if (self == river_at_.end()) continue;
         RiverNode& nd = rivers_[static_cast<std::size_t>(self->second)];
-        const int d = down[*r];
-        const int x = static_cast<int>(*r % static_cast<std::uint32_t>(W_)), y = static_cast<int>(*r / static_cast<std::uint32_t>(W_));
+        const int d = down[i];
+        const int x = static_cast<int>(i % static_cast<std::uint32_t>(W_)), y = static_cast<int>(i / static_cast<std::uint32_t>(W_));
         nd.level = std::min(nd.level, macro_height(nd.x, nd.z) - 1.f);
+        if (const auto br = branches.find(i); br != branches.end()) {
+            for (const std::uint32_t h : br->second) {
+                const auto head = river_at_.find(h);
+                if (head == river_at_.end()) continue;
+                RiverNode& b = rivers_[static_cast<std::size_t>(head->second)];
+                b.split = self->second;
+                b.up = self->second;
+                b.level = std::min(b.level, nd.level);
+            }
+        }
         if (d >= 0) {
             const auto dn = river_at_.find(static_cast<std::uint32_t>(d));
             nd.down = dn->second;
             RiverNode& next = rivers_[static_cast<std::size_t>(nd.down)];
             next.level = std::min(next.level, nd.level);
-            if (next.up < 0 || rivers_[static_cast<std::size_t>(next.up)].km2 < nd.km2) next.up = self->second;
+            if (next.split < 0 && (next.up < 0 || rivers_[static_cast<std::size_t>(next.up)].km2 < nd.km2)) next.up = self->second;
         } else {
             const int k = -1000 - d;
             const int mx = wrap_px(x + DX8[k]), my = y + DY8[k];

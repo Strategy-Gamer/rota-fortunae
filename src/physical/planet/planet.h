@@ -253,6 +253,7 @@ private:
         float km2 = 0.f;
         int down = -1;                      // next node, or -1 where it meets water
         int up = -1;                        // main tributary, for the curve's tangent
+        int split = -1;                     // the node a distributary leaves, where its line starts
         double mouth_x = 0.0, mouth_z = 0.0;
         float mouth_level = 0.f;
     };
@@ -341,7 +342,7 @@ private:
     void build_coast();
     void build_climate();
     void build_landform();
-    void build_drainage();
+    void build_drainage(const std::vector<std::uint8_t>& lines);
     void build_places();
     void build_bounds();
     void mock_state();
