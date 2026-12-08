@@ -321,6 +321,10 @@ void fragment() {
 		col = mix(col, abyss, smoothstep(70.0, 700.0, depth));
 		// banded depth, like a chart
 		col *= 0.96 + 0.04 * step(0.5, fract(log2(depth + 1.0) * 1.5));
+#ifdef RF_PLANET
+		// the map's water is calm: only a line of surf, wherever the next pixel over is land
+		if (max(max(hl, hr), max(hu, hd)) > wl) col = mix(col, vec3(0.93, 0.96, 0.95), 0.85);
+#else
 		// surf: within a pixel or two of the waterline, breathing with the waves
 		float wave = sin(TIME * 1.3 + p.x * 0.013 + p.y * 0.017) * 0.5 + 0.5;
 		float shore_px = depth / max(slope, 1e-3) / px;
@@ -331,6 +335,7 @@ void fragment() {
 			float ripple = vnoise(vec2(p.x * 0.02 + TIME * 0.4, p.y * 0.05), 31u);
 			col *= 0.97 + 0.06 * step(0.62, ripple);
 		}
+#endif
 		n = vec3(0.0, 1.0, 0.0);
 	} else {
 		// three independent land noises: one takes the fields, one sorts the other land uses, one places
