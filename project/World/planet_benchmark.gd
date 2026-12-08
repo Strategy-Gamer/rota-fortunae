@@ -1,37 +1,39 @@
 class_name PlanetBenchmark
 extends RefCounted
 
-## Repeatable streaming benchmark for a PlanetView: scripted camera paths at a steady screen speed,
-## with vsync off, timing every frame and counting the generation work each leg causes. After each
-## leg it waits until the view is complete and reports how long that took. The "change" scenario
-## changes one location's mock state and compares what that rebuilds with regenerating everything.
-## Writes CSV and JSON. Used by the Studio and by Tools/planet_bench.gd.
+## Repeatable navigation benchmark for a PlanetView over the gameplay zoom range. Camera paths move
+## at a steady speed in screen pixels (or zoom octaves) per second of real time, as a player would,
+## with vsync off; every frame is timed. Each leg reports the frame-time distribution, GPU time, the
+## view's main-thread phases, how long new ground took to show at full detail, how much generation was
+## wasted, and memory. After each leg it waits until the view is complete and reports how long that
+## took. Writes CSV and JSON. Used by the Studio and by Tools/planet_bench.gd.
 
 signal progress(text: String)
 
 const SCENARIOS := {
-	"dive": "the whole map down to a street in Tirol",
-	"climb": "a street in Tirol up to the whole map",
-	"travel": "Tirol to Yunnan: out to a continent, across, and down to a village",
-	"repeat": "Tirol and Yunnan and back, three times",
-	"pan_fast": "rapid panning at village zoom",
-	"pan_far": "a long fast pan at valley zoom",
+	"europe": "rapid traversal of Europe, at 400 and at 100 m/px",
+	"continents": "out to continent zoom, Europe to India, Japan and across the Pacific to America, back in",
+	"zoom": "the closest gameplay view out to the whole map and back, three times",
+	"unseen": "a long pan over ground never visited before, at the closest zoom",
+	"revisit": "the same pan over Europe back and forth, three times",
+	"terrain": "forest, coast, mountains, farmland, sea and desert, from Sweden to the Sahara",
+	"change": "a slow pan while one location after another changes its people",
 	"dateline": "panning across the date line at Fiji",
-	"change": "one location's state changes, against regenerating everything, at three zooms",
 }
-const COLUMNS := ["scenario", "leg", "frames", "mean_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms", "hitches", "settle_ms",
-	"pages_built", "page_ms", "page_uploads", "upload_ms", "upload_ms_max", "chunks_built", "chunk_ms", "ribbons_built",
-	"ribbon_ms", "backend_pages", "backend_page_ms", "towns", "town_ms", "routes", "route_ms",
-	"pages_resident_max", "vt_mb", "page_cache_mb", "ground_cache_mb", "macro_mb", "godot_static_mb", "vram_mb"]
+const COLUMNS := ["scenario", "leg", "frames", "seconds", "mean_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms", "late", "hitches",
+	"gpu_mean_ms", "gpu_p95_ms", "gpu_max_ms", "script_mean_ms", "script_max_ms", "pages_max_ms", "chunks_max_ms", "ribbons_max_ms",
+	"labels_max_ms", "upload_ms_max", "coverage", "full_frames", "latency_mean_ms", "latency_p95_ms", "latency_max_ms", "settle_ms",
+	"pages_built", "page_ms", "pages_wasted", "chunks_built", "chunk_ms", "ribbons_built", "ribbon_ms", "pending_max",
+	"towns", "town_ms", "routes", "route_ms", "pages_resident_max", "vt_mb", "page_cache_mb", "ground_cache_mb", "macro_mb",
+	"godot_static_mb", "vram_mb"]
+const LATE_MS := 16.7            # a frame that misses 60 Hz
 const HITCH_MS := 33.4           # two frames at 60 Hz
-const ZOOM_RATE := 1.04          # per frame while zooming
-const PAN_PX := 40.0             # screen pixels per frame on long moves
-const FAST_PAN_PX := 90.0
-const HOME := "Tirol"
-const AWAY := "Yunnan"
-const DATELINE := "Fiji"
+const PAN_PX_S := 1500.0         # screen pixels per second: scrolling across a region
+const FAST_PAN_PX_S := 3600.0    # a fast drag across a continent
+const ZOOM_OCT_S := 2.0          # zoom octaves per second: a quickly turned wheel
+const CLOSEST := 100.0
 
-var settle_timeout_ms := 60000
+var settle_timeout_ms := 30000
 
 var _view: PlanetView
 var _tree: SceneTree
@@ -49,14 +51,14 @@ func run(view: PlanetView, names: Array, out_dir: String) -> Dictionary:
 	for name: String in names:
 		progress.emit(name + ": " + SCENARIOS[name])
 		match name:
-			"dive": await _scenario_dive()
-			"climb": await _scenario_climb()
-			"travel": await _scenario_travel()
-			"repeat": await _scenario_repeat()
-			"pan_fast": await _scenario_pan_fast()
-			"pan_far": await _scenario_pan_far()
-			"dateline": await _scenario_dateline()
+			"europe": await _scenario_europe()
+			"continents": await _scenario_continents()
+			"zoom": await _scenario_zoom()
+			"unseen": await _scenario_unseen()
+			"revisit": await _scenario_revisit()
+			"terrain": await _scenario_terrain()
 			"change": await _scenario_change()
+			"dateline": await _scenario_dateline()
 	DisplayServer.window_set_vsync_mode(vsync)
 	Engine.max_fps = max_fps
 	var info := environment_info(view)
@@ -76,87 +78,102 @@ func run(view: PlanetView, names: Array, out_dir: String) -> Dictionary:
 
 # ---------------------------------------------------------------- scenarios
 
-func _scenario_dive() -> void:
-	await _start_at(Vector2(_view.world.width_m(), _view.world.depth_m()) * 0.5, 0.0)
-	var home := _place(HOME)
-	await _leg("dive", "pan to " + HOME, func(): return _pan_to(home, PAN_PX))
-	await _leg("dive", "zoom in", func(): return _zoom_to(1.5))
+func _scenario_europe() -> void:
+	await _start_at(_place("Lisboa"), 400.0)
+	await _leg("europe", "Lisboa to Moskva @400", _pan(_place("Moskva"), FAST_PAN_PX_S))
+	await _start_at(_place("Wien"), CLOSEST)
+	await _leg("europe", "Wien to Roma @100", _pan(_place("Roma"), FAST_PAN_PX_S))
 
-func _scenario_climb() -> void:
-	await _start_at(_place(HOME), 1.5)
-	await _leg("climb", "zoom out", func(): return _zoom_to(_fit_mpp()))
+func _scenario_continents() -> void:
+	await _start_at(_place("London"), 1200.0)
+	await _leg("continents", "zoom out", _zoom(8000.0))
+	for to in ["Delhi", "Kyoto", "Kentucky"]:
+		await _leg("continents", "to " + to, _pan(_place(to), FAST_PAN_PX_S))
+	await _leg("continents", "zoom in", _zoom(400.0))
 
-func _scenario_travel() -> void:
-	await _start_at(_place(HOME), 6.0)
-	await _travel("travel", HOME, AWAY)
-
-func _scenario_repeat() -> void:
-	await _start_at(_place(HOME), 6.0)
+func _scenario_zoom() -> void:
+	await _start_at(_place("Wien"), CLOSEST)
 	for i in 3:
-		await _travel("repeat %d" % (i + 1), HOME, AWAY)
-		await _travel("repeat %d" % (i + 1), AWAY, HOME)
+		await _leg("zoom", "out %d" % (i + 1), _zoom(_fit_mpp()), false)
+		await _leg("zoom", "in %d" % (i + 1), _zoom(CLOSEST), i == 2)
 
-func _scenario_pan_fast() -> void:
-	await _start_at(_place(HOME), 6.0)
-	var p := _place(HOME)
-	await _leg("pan_fast", "east 600 frames", func(): return _pan_to(p + Vector2(FAST_PAN_PX * 6.0 * 600.0, 0.0), FAST_PAN_PX))
-	await _leg("pan_fast", "back west", func(): return _pan_to(p, FAST_PAN_PX))
+func _scenario_unseen() -> void:
+	var p := _place("Manaus")
+	await _start_at(p, CLOSEST)
+	await _leg("unseen", "Amazon east @100", _pan(p + Vector2(2.0e6, 0.0), FAST_PAN_PX_S))
 
-func _scenario_pan_far() -> void:
-	await _start_at(_place(HOME), 40.0)
-	var p := _place(HOME)
-	await _leg("pan_far", "east 600 frames", func(): return _pan_to(p + Vector2(FAST_PAN_PX * 40.0 * 600.0, 0.0), FAST_PAN_PX))
+func _scenario_revisit() -> void:
+	await _start_at(_place("Wien"), CLOSEST)
+	for i in 3:
+		await _leg("revisit", "to Roma %d" % (i + 1), _pan(_place("Roma"), FAST_PAN_PX_S))
+		await _leg("revisit", "to Wien %d" % (i + 1), _pan(_place("Wien"), FAST_PAN_PX_S))
+
+func _scenario_terrain() -> void:
+	var stops := ["Bergslagen", "Holland", "Tirol", "Lombardia", "Palermo", "Tunis"]
+	await _start_at(_place(stops[0]), 200.0)
+	for i in range(1, stops.size()):
+		await _leg("terrain", "to " + stops[i], _pan(_place(stops[i]), PAN_PX_S))
+	await _leg("terrain", "into the Sahara", _pan(_place("Tunis") + Vector2(0.0, 8.0e5), PAN_PX_S))
+
+## A slow pan over northern Italy while, twice a second, the people of a location in view triple or go back.
+func _scenario_change() -> void:
+	var names := ["Lombardia", "Venezia", "Romagna", "Tirol"]
+	var ids: Array = names.map(func(n): return _view.world.find_location(n))
+	var before: Array = ids.map(func(id): return _view.world.location_state(id))
+	await _start_at(_place("Lombardia"), 200.0)
+	var k := [0]
+	var change := func() -> void:
+		var i: int = k[0] % ids.size()
+		var s: Dictionary = (before[i] as Dictionary).duplicate()
+		if (k[0] / ids.size()) % 2 == 0:
+			s.population *= 3.0
+		_view.set_location_state(ids[i], s)
+		k[0] += 1
+	await _leg("change", "pan east, a change every 0.5 s", _pan(_place("Lombardia") + Vector2(3.0e5, 0.0), 150.0), true, change, 500)
+	for i in ids.size():
+		_view.set_location_state(ids[i], before[i])
+	await _settle()
 
 func _scenario_dateline() -> void:
-	var p := _place(DATELINE)
+	var p := _place("Fiji")
 	var w: float = _view.world.width_m()
 	# start west of the date line, whichever side of it the seat is drawn on
 	var edge := roundf(p.x / w) * w
-	await _start_at(Vector2(edge - 150000.0, p.y), 24.0)
-	await _leg("dateline", "east across", func(): return _pan_to(Vector2(edge + 150000.0, p.y), PAN_PX))
-	await _leg("dateline", "west across", func(): return _pan_to(Vector2(edge - 150000.0, p.y), PAN_PX))
-
-## At each zoom: change the home location's people, then put them back, then regenerate everything.
-func _scenario_change() -> void:
-	var id: int = _view.world.find_location(HOME)
-	var before: Dictionary = _view.world.location_state(id)
-	for mpp in [120.0, 24.0, 6.0]:
-		await _start_at(_place(HOME), mpp)
-		var more := before.duplicate()
-		more.population = before.population * 3.0
-		await _change("change @%s m/px" % _fmt(mpp), "people x3", func(): _view.set_location_state(id, more))
-		await _change("change @%s m/px" % _fmt(mpp), "people back", func(): _view.set_location_state(id, before))
-		await _change("change @%s m/px" % _fmt(mpp), "everything", func(): _view.regenerate_all())
+	await _start_at(Vector2(edge - 300000.0, p.y), 200.0)
+	await _leg("dateline", "east across", _pan(Vector2(edge + 300000.0, p.y), PAN_PX_S))
+	await _leg("dateline", "west across", _pan(Vector2(edge - 300000.0, p.y), PAN_PX_S))
 
 # ---------------------------------------------------------------- paths
 
-func _travel(scenario: String, from: String, to: String) -> void:
-	var b := _place(to)
-	await _leg(scenario, from + " zoom out", func(): return _zoom_to(2500.0))
-	await _leg(scenario, from + " to " + to, func(): return _pan_to(b, PAN_PX))
-	await _leg(scenario, to + " zoom in", func(): return _zoom_to(6.0))
+## A pan from wherever the view is when the leg starts to a world point, at a fixed zoom: a function
+## of seconds into the leg returning [world centre, mpp], or [] once it has arrived.
+func _pan(p: Vector2, px_per_s: float) -> Callable:
+	var state := {}
+	return func(t: float) -> Array:
+		if state.is_empty():
+			var from := _view.world_centre()
+			var w: float = _view.world.width_m()
+			var d := p - from
+			d.x -= roundf(d.x / w) * w
+			state.from = from
+			state.d = d
+			state.mpp = _view.mpp
+			state.dur = maxf(d.length() / (px_per_s / _view.pixel_scale * _view.mpp), 1e-3)
+		if t >= state.dur:
+			return []
+		return [state.from + state.d * (t / state.dur), state.mpp]
 
-## Frames of a pan from the view's centre to a world point, at a fixed zoom: [world centre, mpp] each.
-func _pan_to(p: Vector2, px_per_frame: float) -> Array:
-	var from := _view.world_centre()
-	var w: float = _view.world.width_m()
-	var d := p - from
-	d.x -= roundf(d.x / w) * w
-	var n := maxi(ceili(d.length() / (px_per_frame * _view.mpp)), 1)
-	var out: Array = []
-	for k in range(1, n + 1):
-		out.append([from + d * (float(k) / n), _view.mpp])
-	return out
-
-## Frames of a zoom about the view's centre, at a steady rate.
-func _zoom_to(mpp: float) -> Array:
-	var from := _view.mpp
-	var n := maxi(ceili(absf(log(mpp / from)) / log(ZOOM_RATE)), 1)
-	var c := _view.world_centre()
-	var out: Array = []
-	for k in range(1, n + 1):
-		out.append([c, from * pow(mpp / from, float(k) / n)])
-	return out
+## A zoom about the view's centre at a steady rate in octaves per second.
+func _zoom(mpp: float) -> Callable:
+	var state := {}
+	return func(t: float) -> Array:
+		if state.is_empty():
+			state.from = _view.mpp
+			state.c = _view.world_centre()
+			state.dur = maxf(absf(log(mpp / _view.mpp) / log(2.0)) / ZOOM_OCT_S, 1e-3)
+		if t >= state.dur:
+			return []
+		return [state.c, state.from * pow(mpp / state.from, t / state.dur)]
 
 # ---------------------------------------------------------------- measurement
 
@@ -164,16 +181,33 @@ func _start_at(p: Vector2, mpp: float) -> void:
 	_view.frame_world(p.x, p.y, mpp)
 	await _settle()
 
-## Drives the view along the frames path() returns, one per rendered frame, then waits for it to settle.
-func _leg(scenario: String, leg: String, path: Callable) -> void:
+## Drives the view along a path, one rendered frame at a time, then (when settle is true) waits for it to
+## settle. on_tick, if given, is called every tick_ms of the leg.
+func _leg(scenario: String, leg: String, path: Callable, settle := true, on_tick := Callable(), tick_ms := 0) -> void:
 	progress.emit("%s: %s" % [scenario, leg])
-	var frames: Array = path.call()
 	var c0 := _counters()
 	var times := PackedFloat64Array()
+	var gpu := PackedFloat64Array()
+	var script := PackedFloat64Array()
+	var phases := {"pages": 0.0, "chunks": 0.0, "ribbons": 0.0, "labels": 0.0}
 	var upload_max := 0.0
 	var resident_max := 0
-	var last := Time.get_ticks_usec()
-	for f in frames:
+	var pending_max := 0
+	var covered := 0.0
+	var full := 0
+	var lat0 := _view.pages.latencies.size()
+	var vp := _view._viewport.get_viewport_rid()
+	var start := Time.get_ticks_usec()
+	var last := start
+	var next_tick := tick_ms
+	while true:
+		var t := (Time.get_ticks_usec() - start) / 1e6
+		var f: Array = path.call(t)
+		if f.is_empty():
+			break
+		if on_tick.is_valid() and t * 1000.0 >= next_tick:
+			on_tick.call()
+			next_tick += tick_ms
 		var p: Vector2 = f[0]
 		_view.mpp = f[1]
 		_view.target = p - _origin()
@@ -182,35 +216,32 @@ func _leg(scenario: String, leg: String, path: Callable) -> void:
 		var now := Time.get_ticks_usec()
 		times.append((now - last) / 1000.0)
 		last = now
+		gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(vp))
+		script.append(_view.frame_ms)
+		for k in phases:
+			phases[k] = maxf(phases[k], _view.phase_ms.get(k, 0.0))
 		upload_max = maxf(upload_max, _view.pages.upload_ms - u0)
 		resident_max = maxi(resident_max, _view.pages.resident_count())
-	var settle_ms := await _settle()
-	_rows.append(_row(scenario, leg, times, settle_ms, c0, upload_max, resident_max))
-
-## Applies a change while the camera holds still and measures it until the view has redrawn it.
-func _change(scenario: String, leg: String, change: Callable) -> void:
-	progress.emit("%s: %s" % [scenario, leg])
-	var c0 := _counters()
-	change.call()
-	var t := Time.get_ticks_usec()
-	var times := PackedFloat64Array()
-	var upload_max := 0.0
-	var last := t
-	while true:
-		var u0: float = _view.pages.upload_ms
-		await _tree.process_frame
-		var now := Time.get_ticks_usec()
-		times.append((now - last) / 1000.0)
-		last = now
-		upload_max = maxf(upload_max, _view.pages.upload_ms - u0)
-		if not _view.changing():
-			break
-		if (now - t) / 1000.0 > settle_timeout_ms:
-			break
-	var row := _row(scenario, leg, times, (Time.get_ticks_usec() - t) / 1000.0, c0, upload_max, _view.pages.resident_count())
-	var lc: Dictionary = _view.last_change
-	row.merge({"map_share": lc.get("map_share", 0.0), "pages_reached": lc.get("pages_reached", 0),
-		"chunks_reached": lc.get("chunks_reached", 0), "ribbons_reached": lc.get("ribbons_reached", 0)})
+		pending_max = maxi(pending_max, _view.pages.pending_count() + _view.chunks.pending_count() + _view.ribbons.pending_count())
+		var need := maxi(_view.pages.needed_level, 1)
+		covered += 1.0 - float(_view.pages.missing) / need
+		if _view.pages.missing == 0:
+			full += 1
+	var seconds := (Time.get_ticks_usec() - start) / 1e6
+	var settle_ms := await _settle() if settle else 0.0
+	var lat := _view.pages.latencies.slice(lat0)
+	var row := _row(scenario, leg, times, settle_ms, c0, upload_max, resident_max)
+	var n := maxi(times.size(), 1)
+	row.merge({
+		"seconds": snappedf(seconds, 0.01),
+		"gpu_mean_ms": snappedf(_mean(gpu), 0.01), "gpu_p95_ms": _quantile(gpu, 0.95), "gpu_max_ms": _quantile(gpu, 1.0),
+		"script_mean_ms": snappedf(_mean(script), 0.01), "script_max_ms": _quantile(script, 1.0),
+		"pages_max_ms": snappedf(phases.pages, 0.01), "chunks_max_ms": snappedf(phases.chunks, 0.01),
+		"ribbons_max_ms": snappedf(phases.ribbons, 0.01), "labels_max_ms": snappedf(phases.labels, 0.01),
+		"coverage": snappedf(covered / n, 0.001), "full_frames": snappedf(float(full) / n, 0.001),
+		"latency_mean_ms": snappedf(_mean(lat), 1.0), "latency_p95_ms": _quantile(lat, 0.95), "latency_max_ms": _quantile(lat, 1.0),
+		"pending_max": pending_max,
+	})
 	_rows.append(row)
 
 ## Waits until the view has everything it wants on screen; returns how long that took.
@@ -225,38 +256,32 @@ func _settle() -> float:
 func _counters() -> Dictionary:
 	var b: Dictionary = _view.world.stats()
 	return {
-		"pages": _view.pages.generated, "page_ms": _view.pages.generate_ms,
+		"pages": _view.pages.generated, "page_ms": _view.pages.generate_ms, "wasted": _view.pages.wasted,
 		"uploads": _view.pages.uploads, "upload_ms": _view.pages.upload_ms,
 		"chunks": _view.chunks.builds, "chunk_ms": _view.chunks.build_ms_total,
 		"ribbons": _view.ribbons.builds, "ribbon_ms": _view.ribbons.build_ms,
-		"be_pages": b.pages_generated, "be_page_ms": b.page_ms, "towns": b.towns_laid_out, "town_ms": b.town_ms,
-		"routes": b.routes_refined, "route_ms": b.route_ms,
+		"towns": b.towns_laid_out, "town_ms": b.town_ms, "routes": b.routes_refined, "route_ms": b.route_ms,
 	}
 
 func _row(scenario: String, leg: String, times: PackedFloat64Array, settle_ms: float, c0: Dictionary, upload_max: float, resident_max: int) -> Dictionary:
 	var c1 := _counters()
-	var sorted := times.duplicate()
-	sorted.sort()
-	var n := maxi(times.size(), 1)
-	var total := 0.0
+	var late := 0
 	var hitches := 0
 	for t in times:
-		total += t
+		if t > LATE_MS:
+			late += 1
 		if t > HITCH_MS:
 			hitches += 1
-	var pick := func(q: float) -> float: return snappedf(sorted[mini(sorted.size() - 1, int(sorted.size() * q))], 0.01) if not sorted.is_empty() else 0.0
 	var st: Dictionary = _view.world.stats()
 	return {
 		"scenario": scenario, "leg": leg, "frames": times.size(),
-		"mean_ms": snappedf(total / n, 0.01), "p50_ms": pick.call(0.5), "p95_ms": pick.call(0.95), "p99_ms": pick.call(0.99),
-		"max_ms": snappedf(sorted[sorted.size() - 1], 0.01) if not sorted.is_empty() else 0.0, "hitches": hitches,
+		"mean_ms": snappedf(_mean(times), 0.01), "p50_ms": _quantile(times, 0.5), "p95_ms": _quantile(times, 0.95),
+		"p99_ms": _quantile(times, 0.99), "max_ms": _quantile(times, 1.0), "late": late, "hitches": hitches,
 		"settle_ms": snappedf(settle_ms, 1.0),
-		"pages_built": c1.pages - c0.pages, "page_ms": snappedf(c1.page_ms - c0.page_ms, 0.1),
-		"page_uploads": c1.uploads - c0.uploads, "upload_ms": snappedf(c1.upload_ms - c0.upload_ms, 0.1),
+		"pages_built": c1.pages - c0.pages, "page_ms": snappedf(c1.page_ms - c0.page_ms, 0.1), "pages_wasted": c1.wasted - c0.wasted,
 		"upload_ms_max": snappedf(upload_max, 0.01),
 		"chunks_built": c1.chunks - c0.chunks, "chunk_ms": snappedf(c1.chunk_ms - c0.chunk_ms, 0.1),
 		"ribbons_built": c1.ribbons - c0.ribbons, "ribbon_ms": snappedf(c1.ribbon_ms - c0.ribbon_ms, 0.1),
-		"backend_pages": c1.be_pages - c0.be_pages, "backend_page_ms": snappedf(c1.be_page_ms - c0.be_page_ms, 0.1),
 		"towns": c1.towns - c0.towns, "town_ms": snappedf(c1.town_ms - c0.town_ms, 0.1),
 		"routes": c1.routes - c0.routes, "route_ms": snappedf(c1.route_ms - c0.route_ms, 0.1),
 		"pages_resident_max": resident_max, "vt_mb": snappedf(_view.pages.vram_bytes() / 1048576.0, 0.1),
@@ -265,6 +290,20 @@ func _row(scenario: String, leg: String, times: PackedFloat64Array, settle_ms: f
 		"godot_static_mb": snappedf(OS.get_static_memory_usage() / 1048576.0, 0.1),
 		"vram_mb": snappedf(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0, 0.1),
 	}
+
+static func _mean(v: PackedFloat64Array) -> float:
+	var total := 0.0
+	for x in v:
+		total += x
+	return total / maxf(v.size(), 1)
+
+## The q-quantile of v (1.0 is its largest), rounded to hundredths; 0 if empty.
+static func _quantile(v: PackedFloat64Array, q: float) -> float:
+	if v.is_empty():
+		return 0.0
+	var s := v.duplicate()
+	s.sort()
+	return snappedf(s[mini(s.size() - 1, int(s.size() * q))], 0.01)
 
 # ---------------------------------------------------------------- helpers
 
@@ -280,10 +319,7 @@ func _origin() -> Vector2:
 	return Vector2(_view.origin_x, _view.origin_z)
 
 func _fit_mpp() -> float:
-	return _view.world.width_m() / maxf(_view.size.x / _view.pixel_scale, 1.0) * 1.02
-
-static func _fmt(v: float) -> String:
-	return str(snappedf(v, 0.1))
+	return minf(_view.world.width_m() / maxf(_view.size.x / _view.pixel_scale, 1.0) * 1.02, _view.max_mpp)
 
 ## What a result depends on: hardware, driver, engine, build, window and the planet's parameters.
 static func environment_info(view: PlanetView) -> Dictionary:

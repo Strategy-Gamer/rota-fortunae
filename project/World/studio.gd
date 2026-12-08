@@ -495,7 +495,7 @@ func _build_performance(box: VBoxContainer) -> void:
 		for s in PlanetBenchmark.SCENARIOS:
 			var c := CheckBox.new()
 			c.text = s
-			c.button_pressed = s in ["travel", "change"]
+			c.button_pressed = s in ["europe", "zoom"]
 			c.tooltip_text = PlanetBenchmark.SCENARIOS[s]
 			flow.add_child(c)
 			_bench_settings[s] = c

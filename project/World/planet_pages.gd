@@ -44,6 +44,7 @@ var _base: Array = []                # keys of the top level
 
 # diagnostics
 var needed := 0                 # pages the view wants
+var needed_level := 0           # of those, how many are at the view's own level
 var missing := 0                # of those at the view's own level, how many aren't resident
 var outdated := 0               # pages the view wants that are resident but stale
 var requests := 0
@@ -52,6 +53,10 @@ var generate_ms := 0.0
 var uploads := 0
 var upload_ms := 0.0
 var evictions := 0
+var wasted := 0                 # pages that arrived when the view no longer wanted them
+var latencies := PackedFloat64Array()  # ms from a view-level page first missing to it being drawn
+var _missing_since := {}        # key -> usec it was first wanted and missing at the view's level
+var _wanted := {}               # keys the view wants this frame
 
 static func key_of(level: int, px: int, pz: int) -> int:
 	return (level << 40) | (px << 20) | pz
@@ -124,7 +129,10 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 			stale_base.append(key)
 	var cx := (x0 + x1) * 0.5
 	var cz := (z0 + z1) * 0.5
+	var now := Time.get_ticks_usec()
+	_wanted.clear()
 	needed = 0
+	needed_level = 0
 	missing = 0
 	outdated = 0
 	for l in range(mini(level + COARSER_LEVELS, _top - 1), level - 1, -1):
@@ -141,6 +149,9 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 			for i in range(i0, i1 + 1):
 				var key := key_of(l, posmod(i, nx), j)
 				needed += 1
+				_wanted[key] = true
+				if l == level:
+					needed_level += 1
 				var layer: int = _layer_of.get(key, -1)
 				if layer >= 0:
 					_used[layer] = _frame
@@ -150,6 +161,8 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 					outdated += 1
 				elif l == level:
 					missing += 1
+					if not _missing_since.has(key):
+						_missing_since[key] = now
 				var dx := (i + 0.5) * size - cx
 				var dz := (j + 0.5) * size - cz
 				near.append([dx * dx + dz * dz, key])
@@ -159,6 +172,9 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 	if level + COARSER_LEVELS >= _top:
 		outdated += stale_base.size()  # the coarsest level is one the view draws
 	want.append_array(stale_base)
+	for key in _missing_since.keys():
+		if not _wanted.has(key):
+			_missing_since.erase(key)
 	_apply_results()
 	for key in want:
 		if _pending.size() >= max_in_flight:
@@ -218,6 +234,11 @@ func _apply_results() -> void:
 		uploads += 1
 		_stale.erase(key)
 		_point(key, layer)
+		if not _wanted.has(key) and (key >> 40) != _top:
+			wasted += 1
+		if _missing_since.has(key):
+			latencies.append((Time.get_ticks_usec() - _missing_since[key]) / 1000.0)
+			_missing_since.erase(key)
 
 ## A free layer, or the one least recently wanted outside the base and the current view; -1 if none.
 func _allocate() -> int:

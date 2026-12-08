@@ -37,6 +37,7 @@ var load_ms := 0.0
 var rebases := 0
 var show_dirty := false
 var last_change := {}
+var phase_ms := {}              # main-thread milliseconds of this frame's phases
 var _labels_cache: Array = []   # [name, render position, population], by population
 var _labels_age := INF
 var _dirty: Array = []          # [land, roads] rectangles of each recent change, oldest first
@@ -166,7 +167,9 @@ func _process(delta: float) -> void:
 	var z0 := origin_z + _view_rect.position.y
 	var x1 := origin_x + _view_rect.end.x
 	var z1 := origin_z + _view_rect.end.y
+	var tp := Time.get_ticks_usec()
 	pages.update(x0, z0, x1, z1, vt_level)
+	phase_ms.pages = (Time.get_ticks_usec() - tp) / 1000.0
 
 	set_uniform("rf_season", season)
 	set_uniform("rf_mpp", mpp)
@@ -186,16 +189,22 @@ func _process(delta: float) -> void:
 	_outline_mat.set_shader_parameter("threshold", 2.5 * float(1 << _level) + mpp * 2.0)
 	_outline.visible = outline_strength > 0.0
 
+	tp = Time.get_ticks_usec()
 	if show_objects and mpp <= OBJECTS_MAX_MPP:
 		chunks.set_view(_level, _view_rect)
 	else:
 		chunks.want_nothing()
 	chunks.update(delta)
+	phase_ms.chunks = (Time.get_ticks_usec() - tp) / 1000.0
+	tp = Time.get_ticks_usec()
 	ribbons.update(x0, z0, x1, z1, _level)
+	phase_ms.ribbons = (Time.get_ticks_usec() - tp) / 1000.0
+	tp = Time.get_ticks_usec()
 	_labels_age += delta
 	if _labels_age >= LABEL_SECONDS:
 		_refresh_labels(x0, z0, x1, z1)
 	_labels.queue_redraw()
+	phase_ms.labels = (Time.get_ticks_usec() - tp) / 1000.0
 	if not _change.is_empty() and settled():
 		_finish_change()
 	frame_ms = (Time.get_ticks_usec() - t0) / 1000.0
