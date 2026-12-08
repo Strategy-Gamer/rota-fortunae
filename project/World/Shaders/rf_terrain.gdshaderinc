@@ -30,8 +30,13 @@ const float BLOCK_M = 380.0;        // field blocks and strips at field size 1
 const float STRIP_M = 34.0;
 const float FIELD_PX = 2.5;         // the narrowest a strip of fields is drawn
 const float PATCH_M = 128.0;        // the land noise's finest octave; each next is four times wider
-const float FADE_PX = 3.0;          // an octave of it fades out between this many pixels per lattice step
-const float FULL_PX = 8.0;          // and this many
+#ifdef RF_PLANET
+const float FADE_PX = 1.5;          // an octave of it fades out between this many pixels per lattice step
+const float FULL_PX = 4.0;          // and this many: on the map, woods break up into masses only far out
+#else
+const float FADE_PX = 3.0;
+const float FULL_PX = 8.0;
+#endif
 const int NOISE_N = 256;
 const float NOISE_WRAP_M = 1048576.0; // the planet's rf_detail period, so the noise has no seam where it wraps
 const float LAND_W[4] = float[4](0.1408, 0.1971, 0.2759, 0.3863);
