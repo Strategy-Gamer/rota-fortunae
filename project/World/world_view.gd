@@ -86,8 +86,8 @@ var _max_height := 3000.0
 var _time := 0.0
 var _drag := false
 var _zoom_goal := 0.0          # the mpp an eased zoom heads for; 0 when none is under way
-var _zoom_anchor := Vector2()  # the screen point whose ground stays put while it does
-var _zoom_ground := Vector3.INF  # that ground, as a world position
+var _zoom_offset := Vector2()  # sea level under the cursor, from the view's centre, per m/px (the camera is orthographic)
+var _zoom_lift := Vector2()    # how far that sea level lies behind the ground under the cursor, per unit of exaggeration
 var _snap_offset := Vector2()
 var _level := 0
 var _view_rect := Rect2()
@@ -634,19 +634,18 @@ func _handle_keys(delta: float) -> void:
 	if move != Vector2():
 		pan_screen(move.normalized() * PAN_PX_S * delta / pixel_scale)
 
-## Moves an eased zoom on by one frame, keeping the ground under its anchor in place.
+## Moves an eased zoom on by one frame, keeping the point under the cursor in place; pans made meanwhile
+## carry that point along.
 func _ease_zoom(delta: float) -> void:
 	if _zoom_goal <= 0.0:
 		return
+	var was := mpp
+	var exag_was := exaggeration()
 	mpp *= pow(_zoom_goal / mpp, 1.0 - exp(-delta / ZOOM_EASE_S))
 	if absf(log(_zoom_goal / mpp)) < 0.002:
 		mpp = _zoom_goal
 		_zoom_goal = 0.0
-	_update_camera()
-	var now := screen_to_ground(_zoom_anchor)
-	if _zoom_ground != Vector3.INF and now != Vector3.INF:
-		var w := to_world(now)
-		target += Vector2(_zoom_ground.x - w.x, _zoom_ground.z - w.z)
+	target += _zoom_offset * (was - mpp) + _zoom_lift * (exaggeration() - exag_was)
 	view_changed.emit()
 
 ## Centres the view on a world point; an mpp of 0 fits the whole map.
@@ -671,9 +670,10 @@ func _gui_input(event: InputEvent) -> void:
 			var from := _zoom_goal if _zoom_goal > 0.0 else mpp
 			var step := 1.0 / ZOOM_STEP if mb.button_index == MOUSE_BUTTON_WHEEL_UP else ZOOM_STEP
 			_zoom_goal = clampf(from * pow(step, mb.factor if mb.factor > 0.0 else 1.0), min_mpp, max_mpp)
-			_zoom_anchor = mb.position
+			_zoom_offset = (_screen_to_sea(mb.position) - target) / mpp
 			var g := screen_to_ground(mb.position)
-			_zoom_ground = to_world(g) if g != Vector3.INF else Vector3.INF
+			var d := _camera.project_ray_normal(Vector2(_viewport.size) * 0.5)
+			_zoom_lift = Vector2(d.x, d.z) / -d.y * (g.y if g != Vector3.INF else 0.0)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_drag = mb.pressed
 		elif mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
@@ -696,6 +696,14 @@ func _gui_input(event: InputEvent) -> void:
 ## A render-space point as a world position.
 func to_world(p: Vector3) -> Vector3:
 	return p
+
+## Where the view ray through a screen position meets sea level, in render space.
+func _screen_to_sea(screen_pos: Vector2) -> Vector2:
+	var internal := (screen_pos - _display.position) / pixel_scale
+	var o := _camera.project_ray_origin(internal)
+	var d := _camera.project_ray_normal(internal)
+	var p := o - d * (o.y / d.y)
+	return Vector2(p.x, p.z)
 
 ## The ground point under a screen position, by marching the view ray over the heights.
 func screen_to_ground(screen_pos: Vector2) -> Vector3:
