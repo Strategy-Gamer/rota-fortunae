@@ -15,6 +15,12 @@ const DETAIL_PERIOD := 1048576.0
 const REBASE_PX := 32768.0      # the origin follows the view once its centre is this many pixels away
 const REBASE_MAX_M := 2.0e6     # or this many metres, well inside the terrain's culling box (WorldView)
 const LABEL_SECONDS := 0.25
+const LABEL_MARGIN := 0.25      # of the view's size each side, so labels are known before they scroll in
+const LABEL_MAX := 160
+const LABEL_SIZES := [12, 14, 16, 18]  # font size by how many levels further out a place stays drawn
+const LABEL_FADE_S := 0.2
+const LABEL_GAP_PX := 3.0
+const LABEL_CELL_PX := 96.0     # grid for the labels' overlap test
 const MAP_PATH := "res://MapData/provinces.png"
 const PLANET_DIR := "res://World/Planet"
 const HEIGHT_OFFSET := 12000.0  # tools/world_import/build_planet.py
@@ -38,8 +44,11 @@ var rebases := 0
 var show_dirty := false
 var last_change := {}
 var phase_ms := {}              # main-thread milliseconds of this frame's phases
-var _labels_cache: Array = []   # [name, render position, population], by population
+var _label_items := {}          # location -> {name, size, width, x, y, z, lift, population, alpha, alive}
+var _label_order: Array = []    # locations, largest first
 var _labels_age := INF
+var _labels_level := -1
+var _labels_drawn_us := 0
 var _dirty: Array = []          # [land, roads] rectangles of each recent change, oldest first
 var _change := {}               # the change followed until the view settles
 
@@ -204,7 +213,7 @@ func _process(delta: float) -> void:
 	phase_ms.ribbons = (Time.get_ticks_usec() - tp) / 1000.0
 	tp = Time.get_ticks_usec()
 	_labels_age += delta
-	if _labels_age >= LABEL_SECONDS:
+	if _labels_age >= LABEL_SECONDS or _labels_level != _level:
 		_refresh_labels(x0, z0, x1, z1)
 	_labels.queue_redraw()
 	phase_ms.labels = (Time.get_ticks_usec() - tp) / 1000.0
@@ -312,14 +321,32 @@ func screen_to_ground(screen_pos: Vector2) -> Vector3:
 func to_world(p: Vector3) -> Vector3:
 	return Vector3(origin_x + p.x, p.y, origin_z + p.z)
 
+## Labels go with the settlement symbols they name. Places that drop out fade before they go.
 func _refresh_labels(x0: float, z0: float, x1: float, z1: float) -> void:
 	_labels_age = 0.0
-	_labels_cache.clear()
+	_labels_level = _level
+	for id in _label_items:
+		_label_items[id].alive = false
 	if not show_labels:
 		return
-	for l in world.labels(x0, z0, x1, z1, 0.0, 64):
-		var g: Vector2 = world.drawn_ground(l.x, l.z, vt_level)
-		_labels_cache.append([l.name, Vector3(l.x - origin_x, maxf(g.x, g.y), l.z - origin_z), l.population])
+	var mx := (x1 - x0) * LABEL_MARGIN
+	var mz := (z1 - z0) * LABEL_MARGIN
+	var font := get_theme_default_font()
+	for l in world.labels(x0 - mx, z0 - mz, x1 + mx, z1 + mz, _level, vt_level, mpp, LABEL_MAX):
+		var fs: int = LABEL_SIZES[mini(l.rank, LABEL_SIZES.size() - 1)]
+		var e: Dictionary = _label_items.get(l.location, {})
+		if e.is_empty() or e.size != fs or e.name != l.name:
+			e = {"name": l.name, "size": fs, "width": font.get_string_size(l.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x,
+				"alpha": e.get("alpha", 0.0)}
+			_label_items[l.location] = e
+		e.x = l.x
+		e.y = l.y
+		e.z = l.z
+		e.lift = l.lift_px
+		e.population = l.population
+		e.alive = true
+	_label_order = _label_items.keys()
+	_label_order.sort_custom(func(a, b): return _label_items[a].population > _label_items[b].population or (_label_items[a].population == _label_items[b].population and a < b))
 
 func _draw_labels() -> void:
 	if show_chunks:
@@ -338,26 +365,48 @@ func _draw_labels() -> void:
 				_draw_world_rect(r, Color(1.0, 0.25, 0.2, a), 2.0)
 			for r: Rect2 in _dirty[i][1]:
 				_draw_world_rect(r, Color(1.0, 0.8, 0.2, a), 2.0)
-	if not show_labels:
-		return
+	var now := Time.get_ticks_usec()
+	var fade := clampf((now - _labels_drawn_us) / 1e6 / LABEL_FADE_S, 0.0, 1.0)
+	_labels_drawn_us = now
 	var font := get_theme_default_font()
 	var screen := Rect2(Vector2(), size)
-	var taken: Array[Rect2] = []
-	for l in _labels_cache:
-		var pop: float = l[2]
-		var p := ground_to_screen(l[1])
-		if not screen.has_point(p):
+	var taken := {}   # grid cell -> boxes placed over it
+	var gone: Array = []
+	# largest first, each above its symbol unless a larger one's label is there already
+	for id in _label_order:
+		var e: Dictionary = _label_items[id]
+		var p := ground_to_screen(Vector3(e.x - origin_x, e.y, e.z - origin_z))
+		var at := p + Vector2(-e.width * 0.5, -e.lift * pixel_scale - LABEL_GAP_PX)
+		var box := Rect2(at + Vector2(-4.0, -e.size), Vector2(e.width + 8.0, e.size + 6.0))
+		var placed: bool = e.alive and screen.intersects(box) and not _label_overlaps(taken, box)
+		if placed:
+			_label_take(taken, box)
+		e.alpha = move_toward(e.alpha, 1.0 if placed else 0.0, fade)
+		if e.alpha <= 0.0:
+			if not e.alive:
+				gone.append(id)
 			continue
-		var fs := 13 if pop < 5000 else (16 if pop < 20000 else 20)
-		var text: String = l[0]
-		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var box := Rect2(p + Vector2(-w * 0.5 - 4, -18 - fs), Vector2(w + 8, fs + 6))
-		if taken.any(func(t: Rect2): return t.intersects(box)):
-			continue
-		taken.append(box)
-		var at := p + Vector2(-w * 0.5, -18)
-		_labels.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 5, Color(0.12, 0.1, 0.08, 0.9))
-		_labels.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1.0, 0.97, 0.88))
+		_labels.draw_string_outline(font, at, e.name, HORIZONTAL_ALIGNMENT_LEFT, -1, e.size, 5, Color(0.12, 0.1, 0.08, 0.9 * e.alpha))
+		_labels.draw_string(font, at, e.name, HORIZONTAL_ALIGNMENT_LEFT, -1, e.size, Color(1.0, 0.97, 0.88, e.alpha))
+	for id in gone:
+		_label_items.erase(id)
+		_label_order.erase(id)
+
+func _label_overlaps(taken: Dictionary, box: Rect2) -> bool:
+	for j in range(floori(box.position.y / LABEL_CELL_PX), floori(box.end.y / LABEL_CELL_PX) + 1):
+		for i in range(floori(box.position.x / LABEL_CELL_PX), floori(box.end.x / LABEL_CELL_PX) + 1):
+			for t: Rect2 in taken.get(Vector2i(i, j), []):
+				if t.intersects(box):
+					return true
+	return false
+
+func _label_take(taken: Dictionary, box: Rect2) -> void:
+	for j in range(floori(box.position.y / LABEL_CELL_PX), floori(box.end.y / LABEL_CELL_PX) + 1):
+		for i in range(floori(box.position.x / LABEL_CELL_PX), floori(box.end.x / LABEL_CELL_PX) + 1):
+			var c := Vector2i(i, j)
+			if not taken.has(c):
+				taken[c] = []
+			taken[c].append(box)
 
 ## Outlines a world rectangle on the drawn ground, at whichever copy of it lies nearest the view.
 func _draw_world_rect(r: Rect2, colour: Color, width: float) -> void:

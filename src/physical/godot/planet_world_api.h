@@ -58,7 +58,7 @@ public:
     int ribbon_bands() const;
     double ribbon_tile_size(int band) const;
     Array ribbon_tile(int what, int band, int tx, int tz); // positions relative to the tile's corner
-    Array labels(double x0, double z0, double x1, double z1, float min_population, int max_count) const;
+    Array labels(double x0, double z0, double x1, double z1, int level, int page_level, double mpp, int max_count);
     int archetype_count() const;
     Dictionary archetype_info(int archetype) const;
     Array archetype_arrays(int archetype, int seed) const;

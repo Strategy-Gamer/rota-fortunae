@@ -425,14 +425,24 @@ Ribbon Planet::ribbon_tile(int what, int band, int tx, int tz) {
     return rb;
 }
 
-std::vector<Label> Planet::labels(double x0, double z0, double x1, double z1, float min_population, int max_count) const {
+std::vector<Label> Planet::labels(double x0, double z0, double x1, double z1, int k, int page_level, double mpp, int max_count) {
     std::vector<Place> seats;
     seats_in(x0, z0, x1, z1, seats);
     std::vector<Label> out;
-    for (const Place& s : seats)
-        if (s.population >= min_population) out.push_back({ locs_[s.location].name, s.x, s.z, s.population, s.location });
+    const double unit_px = UNIT_PX * std::pow(std::max(mpp / REF_MPP, 1.0), -SHRINK);
+    for (const Place& s : seats) {
+        if (!shown_at(s.population, k)) continue;
+        int last = k;
+        while (last < 2 * MAX_SYMBOL_LEVEL && shown_at(s.population, last + 1)) ++last;  // past the last level too, to rank the largest
+        const double r = std::sqrt(buildings_at(s.population, k) / PI_F) + 0.5;
+        out.push_back({ locs_[s.location].name, s.x, s.z, 0.f, s.population, s.location, last - k, static_cast<float>(r * unit_px) });
+    }
     std::sort(out.begin(), out.end(), [](const Label& a, const Label& b) { return a.population > b.population || (a.population == b.population && a.location < b.location); });
     if (static_cast<int>(out.size()) > max_count) out.resize(static_cast<std::size_t>(max_count));
+    for (Label& l : out) {
+        const auto [h, wl] = drawn_ground(l.x, l.z, page_level);
+        l.y = std::max(h, wl);
+    }
     return out;
 }
 

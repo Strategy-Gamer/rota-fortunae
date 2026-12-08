@@ -168,15 +168,21 @@ Array PlanetWorld::ribbon_tile(int what, int band, int tx, int tz) {
     return ribbon_to_arrays(planet_->ribbon_tile(what, band, tx, tz));
 }
 
-Array PlanetWorld::labels(double x0, double z0, double x1, double z1, float min_population, int max_count) const {
+Array PlanetWorld::labels(double x0, double z0, double x1, double z1, int level, int page_level, double mpp, int max_count) {
     Array out;
-    for (const pl::Label& l : planet_->labels(x0, z0, x1, z1, min_population, max_count)) {
+    ERR_FAIL_COND_V(!planet_->loaded(), out);
+    ERR_FAIL_INDEX_V(level, pl::MAX_SYMBOL_LEVEL + 1, out);
+    ERR_FAIL_INDEX_V(page_level, pl::PAGE_LEVELS, out);
+    for (const pl::Label& l : planet_->labels(x0, z0, x1, z1, level, page_level, mpp, max_count)) {
         Dictionary d;
         d["name"] = to_godot(l.name);
         d["x"] = l.x;
+        d["y"] = l.y;
         d["z"] = l.z;
         d["population"] = l.population;
         d["location"] = static_cast<int>(l.location);
+        d["rank"] = l.rank;
+        d["lift_px"] = l.lift_px;
         out.push_back(d);
     }
     return out;
@@ -368,7 +374,7 @@ void PlanetWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("ribbon_bands"), &PlanetWorld::ribbon_bands);
     ClassDB::bind_method(D_METHOD("ribbon_tile_size", "band"), &PlanetWorld::ribbon_tile_size);
     ClassDB::bind_method(D_METHOD("ribbon_tile", "what", "band", "tx", "tz"), &PlanetWorld::ribbon_tile);
-    ClassDB::bind_method(D_METHOD("labels", "x0", "z0", "x1", "z1", "min_population", "max_count"), &PlanetWorld::labels);
+    ClassDB::bind_method(D_METHOD("labels", "x0", "z0", "x1", "z1", "level", "page_level", "mpp", "max_count"), &PlanetWorld::labels);
     ClassDB::bind_method(D_METHOD("archetype_count"), &PlanetWorld::archetype_count);
     ClassDB::bind_method(D_METHOD("archetype_info", "archetype"), &PlanetWorld::archetype_info);
     ClassDB::bind_method(D_METHOD("archetype_arrays", "archetype", "seed"), &PlanetWorld::archetype_arrays);

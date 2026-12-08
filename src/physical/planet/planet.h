@@ -108,8 +108,11 @@ struct Place {
 struct Label {
     std::string name;
     double x = 0.0, z = 0.0;
+    float y = 0.f;           // the ground or water drawn under it
     float population = 0.f;
     std::uint32_t location = 0;
+    int rank = 0;            // how many symbol levels further out it is still drawn
+    float lift_px = 0.f;     // its symbol's radius on screen
 };
 
 // One route as a polyline in world metres. It starts inside the map and runs on unwrapped, so a
@@ -178,7 +181,9 @@ public:
     std::shared_ptr<const PageData> made_page(int level, int px, int pz);
     std::vector<std::vector<float>> build_chunk(int k, int cx, int cz, int* count);
     Ribbon ribbon_tile(int what, int band, int tx, int tz);
-    std::vector<Label> labels(double x0, double z0, double x1, double z1, float min_population, int max_count) const;
+    // The settlements whose symbols level k draws, largest first, for a view of mpp metres per pixel
+    // whose ground is drawn from page_level.
+    std::vector<Label> labels(double x0, double z0, double x1, double z1, int k, int page_level, double mpp, int max_count);
     std::vector<std::pair<std::string, std::string>> inspect(double x, double z);
     float height_at(double x, double z) const;  // full detail
     float water_at(double x, double z) const;
