@@ -25,6 +25,7 @@ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std:
 constexpr int DX8[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
 constexpr int DY8[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 constexpr float PI = 3.14159265f;
+constexpr int FLAT_WANDER_PX = 8;   // map pixels between the noise lattice points that steer rivers across flats
 
 std::vector<std::string> split(const std::string& line, char sep) {
     std::vector<std::string> out;
@@ -426,9 +427,23 @@ void Planet::build_drainage() {
     order.reserve(n);
     struct Item {
         float h;
+        float tie;
         std::uint32_t seq;
         std::uint32_t i;
-        bool operator>(const Item& o) const { return h > o.h || (h == o.h && seq > o.seq); }
+        bool operator>(const Item& o) const { return h > o.h || (h == o.h && (tie > o.tie || (tie == o.tie && seq > o.seq))); }
+    };
+    // flats flood in the order of smooth noise, so rivers wander across them instead of running down
+    // the straight rays of a breadth-first flood
+    auto tie = [&](std::size_t i) {
+        const int x = static_cast<int>(i % static_cast<std::size_t>(W_)), y = static_cast<int>(i / static_cast<std::size_t>(W_));
+        float s = 0.f;
+        for (int o = 0; o < 2; ++o) {
+            const int cells = std::max(1, W_ / (FLAT_WANDER_PX >> o)); // a whole number of cells, so it wraps east-west
+            const float u = static_cast<float>(x) * static_cast<float>(cells) / static_cast<float>(W_), v = static_cast<float>(y) * static_cast<float>(cells) / static_cast<float>(W_);
+            const int iu = static_cast<int>(u), iv = static_cast<int>(v);
+            s += noise::gradient_cell(iu, iv, (iu + 1) % cells, iv + 1, u - static_cast<float>(iu), v - static_cast<float>(iv), SALT_TERRAIN + 8U + static_cast<std::uint32_t>(o)) / static_cast<float>(1 << o);
+        }
+        return s;
     };
     std::priority_queue<Item, std::vector<Item>, std::greater<Item>> open;
     std::uint32_t seq = 0;
@@ -446,7 +461,7 @@ void Planet::build_drainage() {
                 const std::size_t j = pix(wrap_px(x + DX8[k]), ny);
                 if (down[j] != -2) continue;
                 filled[j] = std::max(dem_[j], water_levels_[wl_index_[i]]);
-                open.push({ filled[j], seq++, static_cast<std::uint32_t>(j) });
+                open.push({ filled[j], tie(j), seq++, static_cast<std::uint32_t>(j) });
                 down[j] = -1000 - (k + 4) % 8; // drains into the water this way
             }
         }
@@ -463,7 +478,7 @@ void Planet::build_drainage() {
             if (down[j] != -2) continue;
             down[j] = static_cast<int>(it.i);
             filled[j] = std::max(dem_[j], filled[it.i]);
-            open.push({ filled[j], seq++, static_cast<std::uint32_t>(j) });
+            open.push({ filled[j], tie(j), seq++, static_cast<std::uint32_t>(j) });
         }
     }
     // drainage area weighted by runoff, so deserts add nothing to the rivers that cross them
