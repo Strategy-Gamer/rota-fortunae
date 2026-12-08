@@ -79,8 +79,8 @@ func run(view: PlanetView, names: Array, out_dir: String) -> Dictionary:
 # ---------------------------------------------------------------- scenarios
 
 func _scenario_europe() -> void:
-	await _start_at(_place("Lisboa"), 400.0)
-	await _leg("europe", "Lisboa to Moskva @400", _pan(_place("Moskva"), FAST_PAN_PX_S))
+	await _start_at(_place("Lisbon"), 400.0)
+	await _leg("europe", "Lisbon to Moscow @400", _pan(_place("Moscow"), FAST_PAN_PX_S))
 	await _start_at(_place("Wien"), CLOSEST)
 	await _leg("europe", "Wien to Rome @100", _pan(_place("Rome"), FAST_PAN_PX_S))
 
@@ -135,7 +135,7 @@ func _scenario_change() -> void:
 	await _settle()
 
 func _scenario_dateline() -> void:
-	var p := _place("Fiji")
+	var p := _place("Taveuni")
 	var w: float = _view.world.width_m()
 	# start west of the date line, whichever side of it the seat is drawn on
 	var edge := roundf(p.x / w) * w
