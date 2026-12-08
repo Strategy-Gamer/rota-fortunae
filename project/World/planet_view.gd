@@ -197,6 +197,7 @@ func _process(delta: float) -> void:
 	for key in TREE_PARAMS:
 		set_uniform("rf_" + key, world.get_param(key))
 	set_uniform("rf_field_size", world.get_param("field_size"))
+	set_uniform("rf_field_tone", world.get_param("field_tone"))
 	set_uniform("rf_vt_level", vt_level)
 	set_uniform("rf_fine_spacing", 16.0 * float(1 << vt_level))
 	set_uniform("rf_origin_tiles", Vector2(origin_x / ORIGIN_TILE, origin_z / ORIGIN_TILE))

@@ -8,6 +8,7 @@
 
 uniform float rf_sea_level = 0.0;
 uniform float rf_field_size = 1.0;
+uniform float rf_field_tone = 1.0;    // how strongly fields stand out from the grass around them
 uniform float rf_drought = 0.7;
 uniform float rf_hedgerows = 0.3;     // share of field sides a hedge runs along
 uniform float rf_orchard_spacing = 7.0;
@@ -197,7 +198,7 @@ vec3 crop_colour(int crop, float month) {
 	return vec3(0.24, 0.44, 0.22); // tea
 }
 
-vec3 natural_ground(float T, float ai, float wet, vec2 p, float season) {
+vec3 wild_grass(float T, float ai, float wet, float season) {
 	vec3 desert = vec3(0.86, 0.75, 0.53);
 	vec3 steppe = vec3(0.76, 0.70, 0.47);
 	vec3 dry = vec3(0.66, 0.63, 0.40);
@@ -213,8 +214,11 @@ vec3 natural_ground(float T, float ai, float wet, vec2 p, float season) {
 	c = mix(c, dry * 1.06, summer * rf_drought * (1.0 - wet) * smoothstep(0.3, 1.1, ai) * 0.75);
 	float winter = 1.0 - smoothstep(0.12, 0.28, season) + smoothstep(0.86, 0.98, season);
 	c = mix(c, c * vec3(0.92, 0.88, 0.8) + vec3(0.04, 0.03, 0.02), winter * smoothstep(14.0, 6.0, T) * 0.6);
-	c = mix(c, tundra, smoothstep(3.0, -3.0, T));
-	return c * (0.94 + 0.12 * grain(p, 24.0, 11u));
+	return mix(c, tundra, smoothstep(3.0, -3.0, T));
+}
+
+vec3 natural_ground(float T, float ai, float wet, vec2 p, float season) {
+	return wild_grass(T, ai, wet, season) * (0.94 + 0.12 * grain(p, 24.0, 11u));
 }
 
 // A field's colour: its crop in season, its rows, and the orchards, hedges, baulks and lanes it has,
@@ -357,7 +361,7 @@ void fragment() {
 				fk *= 0.5;
 				P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk);
 			}
-			col = field_colour(P, p, r, T, laterite, fk, px, season);
+			col = mix(wild_grass(T, ai, wet, season), field_colour(P, p, r, T, laterite, fk, px, season), rf_field_tone);
 		} else if (land.x > 1.0 - woods) {
 			vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), grain(p, 6.0, 51u));
 			floor_col = mix(floor_col, floor_col * vec3(1.05, 1.22, 0.85), laterite);

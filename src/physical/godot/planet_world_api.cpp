@@ -43,6 +43,7 @@ const ParamDef PARAMS[] = {
     RF_PARAM("hectares_per_person", "Agriculture", "Farmland per person (ha)", 0.1f, 2.f, 0.05f, human.hectares_per_person),
     RF_PARAM("pasture_per_person", "Agriculture", "Grazing per person (ha)", 0.f, 2.f, 0.05f, human.pasture_per_person),
     RF_PARAM("field_size", "Agriculture", "Field size", 0.3f, 3.f, 0.05f, human.field_size),
+    RF_PARAM("field_tone", "Agriculture", "Field colour strength", 0.f, 1.f, 0.05f, field_tone),
     RF_PARAM("hedgerows", "Agriculture", "Trees along field edges", 0.f, 1.f, 0.05f, human.hedgerows),
     RF_PARAM("orchard_spacing", "Agriculture", "Orchard rows (m)", 4.f, 14.f, 0.5f, scatter.orchard_spacing),
     RF_PARAM("rail_era", "Infrastructure", "Railways from era", 1.f, 5.f, 0.1f, rail_era),

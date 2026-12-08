@@ -5,6 +5,7 @@ extends SceneTree
 ##
 ## godot --path project -s res://World/Tools/planet_shots.gd -- out=C:/tmp/shots [size=1600x900]
 ##     [views=world@0,Innsbruck@600,Innsbruck@100] [scale=1] [hour=14] [debug=0|1|2] [overlay=0|1]
+##     [season=0.45] [set=field_tone:0.6,forest_cover:1.2]
 ##
 ## overlay=1 saves the window instead of the 3D view, with the labels drawn over it.
 ##
@@ -43,6 +44,12 @@ func _run() -> void:
 		quit(1)
 		return
 	print("loaded in ", view.load_ms, " ms: ", view.world.load_timings())
+	for kv: String in args.get("set", "").split(",", false):
+		var pair := kv.split(":")
+		if not view.world.set_param(pair[0], pair[1].to_float()):
+			push_error("no parameter " + pair[0])
+	if args.has("season"):
+		view.season = float(args.season)
 	for spec: String in args.get("views", "world@0").split(","):
 		var parts := spec.split("@")
 		var nums: Array = Array(parts[1].split("/")).map(func(x): return float(x))
