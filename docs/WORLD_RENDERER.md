@@ -204,10 +204,18 @@ survives every state and era change. **Land use** (fields, pasture, forest, vill
 computed on top from the location's state and the settlements near the page, and is what a state
 change remakes.
 
+Within a location, land use follows the ground: fields settle on its lowest ground and woods on its
+highest, by the map's landform (a pixel's height above the land around it, ranked among its
+location's pixels), the relief drawn below the map, and river valleys. That puts woods on hills and
+fields in basins and along rivers in masses fixed to the terrain, and the land noise only draws
+their edges. A location's people's land use is only moved about inside it: fields were already
+likelier on flat, warm low ground and woods on high ground, so per location a shift of its landform,
+solved at load, keeps their totals.
+
 A coarse page draws what its finer pages average to, so an area keeps its colour as the view
 zooms. Its texels are wider than what shapes the fine land use, so they average over it instead
 of sampling it at their centres: the relief octaves too fine for the page (which steepen the
-ground, and so thin fields and thicken woods), villages smaller than the texels (by their expected
+ground, and so thin fields and thicken woods, and loosen how closely land use follows it), villages smaller than the texels (by their expected
 nearness and built-up share), and seats across the texel. `lab.py planet ... consistency=NAMES`
 prints every level's mean land use around each place.
 

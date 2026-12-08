@@ -34,6 +34,16 @@ constexpr int COARSE_SAMPLES = 6;         // samples a coarse texel averages its
 constexpr float VILLAGE_BUILT = 1.919f;   // a village's built-up area per radius squared (its smoothstep edge integrated)
 constexpr float OCTAVE_SLOPE = 1.9e-4f;   // rms slope one octave of relief detail adds per metre of relief (measured with the planet lab)
 constexpr float MISSING_SLOPE[3] = { 0.6039f, 1.1774f, 1.8930f }; // Rayleigh quantiles at 1/6, 1/2 and 5/6
+constexpr float OCTAVE_SD = 0.305f;       // standard deviation of one octave of gradient noise
+// where fields and woods lie: the map's landform, with weights on the relief drawn below it and on
+// the rivers, and how loosely they follow it all (the land noise draws the edge within that)
+constexpr float LANDFORM_SD = 0.9f;       // landform's spread once filtered between map pixels (measured)
+constexpr float FORM_RELIEF = 0.45f;
+constexpr int FORM_OCTAVES = 4;
+constexpr float FORM_RIVER = 1.5f;
+constexpr float FORM_EDGE = 0.1f;
+constexpr float SHIFT_SHARE = 0.3f;       // the fields share a location's form shifts are solved at
+const float FORM_SPREAD = std::sqrt(LANDFORM_SD * LANDFORM_SD + FORM_RELIEF * FORM_RELIEF + FORM_EDGE * FORM_EDGE);
 
 // Gradient noise on a lattice of the given spacing that wraps east-west with the world, sampled in
 // double precision so it stays exact on the far side of the planet.
@@ -56,7 +66,39 @@ float catmull(float p0, float p1, float p2, float p3, float t) {
 
 std::uint8_t q8(float v) { return static_cast<std::uint8_t>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); }
 
+// One octave of the relief finer than the map, of DETAIL_TOP halved k times.
+float detail_octave(double x, double z, int k, double world_w) {
+    return lattice(x, z, DETAIL_TOP / static_cast<double>(1 << k), world_w, SALT_TERRAIN + 10U + static_cast<std::uint32_t>(k), 0.37 * k + 0.11, 0.61 * k + 0.23);
+}
+
+float normal_cdf(float x) { return 0.5f * std::erfc(-x * 0.70710678f); }
+
+// A share of the ground moved onto where `at` is lowest, given at's spread and how loosely it follows it.
+float settle(float share, float at, float edge) {
+    if (share < 1e-3f) return 0.f;
+    if (share > 1.f - 1e-3f) return 1.f;
+    return normal_cdf((normal_quantile(share) * FORM_SPREAD - at) / edge);
+}
+
 } // namespace
+
+// Acklam's rational approximation of the inverse of normal_cdf.
+float normal_quantile(float p) {
+    static constexpr double A[6] = { -39.69683028665376, 220.9460984245205, -275.9285104469687, 138.3577518672690, -30.66479806614716, 2.506628277459239 };
+    static constexpr double B[5] = { -54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572 };
+    static constexpr double C[6] = { -0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783 };
+    static constexpr double D[4] = { 0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416 };
+    const double q = std::min(p, 1.f - p);
+    double x;
+    if (q < 0.02425) {
+        const double r = std::sqrt(-2.0 * std::log(q));
+        x = (((((C[0] * r + C[1]) * r + C[2]) * r + C[3]) * r + C[4]) * r + C[5]) / ((((D[0] * r + D[1]) * r + D[2]) * r + D[3]) * r + 1.0);
+    } else {
+        const double u = q - 0.5, r = u * u;
+        x = (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * u / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0);
+    }
+    return static_cast<float>(p < 0.5f ? x : -x);
+}
 
 float Planet::macro_height(double x, double z) const {
     const double u = x / PIXEL_M - 0.5, v = z / PIXEL_M - 0.5;
@@ -71,6 +113,15 @@ float Planet::macro_height(double x, double z) const {
         rows[j] = catmull(c[0], c[1], c[2], c[3], tx);
     }
     return catmull(rows[0], rows[1], rows[2], rows[3], ty);
+}
+
+float Planet::landform(double x, double z) const {
+    const double u = x / PIXEL_M - 0.5, v = z / PIXEL_M - 0.5;
+    const double fu = std::floor(u), fv = std::floor(v);
+    const int ix = static_cast<int>(fu), iy = static_cast<int>(fv);
+    const float tx = static_cast<float>(u - fu), ty = static_cast<float>(v - fv);
+    auto a = [&](int x0, int y0) { return static_cast<float>(landform_[pix(wrap_px(x0), std::clamp(y0, 0, H_ - 1))]); };
+    return lerp(lerp(a(ix, iy), a(ix + 1, iy), tx), lerp(a(ix, iy + 1), a(ix + 1, iy + 1), tx), ty) / LANDFORM_SCALE;
 }
 
 float Planet::amplitude(double x, double z) const {
@@ -110,7 +161,7 @@ float Planet::terrain_detail(double x, double z, float A, double min_wl, const P
     float fsum = 0.f, rsum = 0.f, weight = 1.f, amp = 1.f;
     double lambda = DETAIL_TOP;
     for (int k = 0; k < DETAIL_OCTAVES && lambda >= min_wl; ++k, lambda *= 0.5, amp *= 0.5f) {
-        const float g = lattice(x, z, lambda, width_m(), SALT_TERRAIN + 10U + static_cast<std::uint32_t>(k), 0.37 * k + 0.11, 0.61 * k + 0.23);
+        const float g = detail_octave(x, z, k, width_m());
         fsum += amp * g;
         if (mtn > 0.f) {
             float r = std::pow(std::max(1.f - std::fabs(g), 0.f), power);
@@ -326,6 +377,45 @@ float Planet::forest_classes(const LocationGeo& g) {
 
 float Planet::farm_suitability(float slope, float T, float ai, float rock, float classes) const {
     return (1.f - smoothstep(0.08f, 0.35f, slope)) * smoothstep(0.12f, 0.45f, ai) * smoothstep(1.f, 7.f, T) * (1.f - rock) * classes;
+}
+
+float Planet::wild_woods(float slope, float T, float ai, float rock, float classes) const {
+    return 0.72f * smoothstep(0.3f, 0.95f, ai) * smoothstep(-1.f, 2.f, T) * (1.f - smoothstep(0.9f, 1.5f, slope)) * (1.f - 0.8f * rock) * classes;
+}
+
+// Fields are likelier on low ground already (flatter, warmer) and woods on high ground, so settling
+// them there would add to both; the shifts that undo this, solved over the location's pixels for a
+// typical fields share, with every relief octave unresolved.
+void Planet::form_shifts(const std::vector<float>& suit, const std::vector<float>& wild, const std::vector<float>& form, LocationGeo& g) {
+    const float edge = std::sqrt(FORM_EDGE * FORM_EDGE + FORM_RELIEF * FORM_RELIEF);
+    std::vector<float> fields(suit.size()), woods(suit.size());
+    for (std::size_t i = 0; i < suit.size(); ++i) {
+        fields[i] = std::min(SHIFT_SHARE * suit[i] / g.suit_mean, 1.f);
+        woods[i] = std::min(wild[i], 1.f) * (1.f - fields[i]);
+    }
+    // the shift at which the settled shares, `side` 1 on low ground and -1 on high, add up as before
+    std::vector<float> at;
+    auto solve = [&](const std::vector<float>& share, float side) {
+        float want = 0.f, full = 0.f;
+        at.clear();
+        for (std::size_t i = 0; i < share.size(); ++i) {
+            want += share[i];
+            if (share[i] > 1.f - 1e-3f) full += 1.f;
+            else if (share[i] >= 1e-3f) at.push_back(normal_quantile(share[i]) * FORM_SPREAD - side * form[i]);
+            else at.push_back(-1e9f);
+        }
+        if (want <= 0.f) return 0.f;
+        float lo = -2.f, hi = 2.f;
+        for (int it = 0; it < 16; ++it) {
+            const float mid = 0.5f * (lo + hi);
+            float got = full;
+            for (const float a : at) got += normal_cdf((a - side * mid) / edge);
+            ((got > want) == (side > 0.f) ? lo : hi) = mid;
+        }
+        return 0.5f * (lo + hi);
+    };
+    g.field_shift = solve(fields, 1.f);
+    g.wood_shift = solve(woods, -1.f);
 }
 
 std::shared_ptr<const PageData> Planet::page(int level, int px, int pz) {
@@ -583,15 +673,13 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                 const LocationGeo& lg = locs_[owner];
                 const float rural = s.population * (1.f - urban_share(s)) / std::max(lg.land_km2, 1.f);
                 const float need = rural * p.human.hectares_per_person * 0.01f * (1.25f - 0.5f * s.agriculture);
-                const float wild = saturate(0.72f + 0.6f * noise::fbm(dx / 2200.f, dz / 2200.f, 4, 93)) * forest_c;
                 // what the ground allows at each slope: fields, grazing and woods
                 float suit[3], psuit[3], wood[3];
                 for (int k = 0; k < n_slopes; ++k) {
                     const float sl = slopes[k], rk = rocks[k];
                     suit[k] = need / lg.suit_mean * farm_suitability(sl, T, ai, rk, farm_c);
                     psuit[k] = rural * p.human.pasture_per_person * 0.01f * 2.5f * (1.f - smoothstep(0.35f, 0.6f, sl)) * smoothstep(0.08f, 0.3f, ai) * (1.f - rk);
-                    const float f = smoothstep(0.3f, 0.95f, ai) * smoothstep(-1.f, 2.f, T) * (1.f - smoothstep(0.9f, 1.5f, sl)) * (1.f - 0.8f * rk) * wild;
-                    wood[k] = saturate(f * p.forest_cover + 0.25f * wet * smoothstep(4.f, 9.f, T));
+                    wood[k] = saturate(wild_woods(sl, T, ai, rk, forest_c) * p.forest_cover + 0.25f * wet * smoothstep(4.f, 9.f, T));
                 }
                 // one sample of the land use, on slope k with a village this near
                 auto use = [&](int k, float near, float urb) {
@@ -661,6 +749,30 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                 past /= static_cast<float>(samples);
                 forest /= static_cast<float>(samples);
                 urban /= static_cast<float>(samples);
+
+                // fields settle on the lowest ground and woods on the highest; relief finer than the page's
+                // texels loosens the edge by what it would have moved it, so every level keeps the same shares
+                const float lf = landform(xw, z);
+                float form = -FORM_RIVER * gp->river_wet[o];
+                float relief = 0.f, lost = 0.f, all = 0.f, amp = 1.f;
+                double lambda = DETAIL_TOP;
+                for (int k = 0; k < FORM_OCTAVES; ++k, lambda *= 0.5, amp *= 0.5f) {
+                    if (lambda >= 2.0 * t) relief += amp * detail_octave(xw, z, k, width_m());
+                    else lost += amp * amp;
+                    all += amp * amp;
+                }
+                form += FORM_RELIEF * relief / (OCTAVE_SD * std::sqrt(all));
+                const float edge = std::sqrt(FORM_EDGE * FORM_EDGE + FORM_RELIEF * FORM_RELIEF * lost / all);
+                // pasture lies between the fields and the woods; the woods yield to it where they overlap, as in the shader
+                const float open = 1.f - urban;
+                if (open > 1e-3f) {
+                    const float c = cult / open, cp = std::min(c + past / open, 1.f);
+                    const float low = form + lf + lg.field_shift, high = form + lf + lg.wood_shift;
+                    const float fields = settle(c, low, edge);
+                    cult = fields * open;
+                    past = (settle(cp, low, edge) - fields) * open;
+                    forest = settle(std::min(forest / open, 1.f - cp), -high, edge) * open;
+                }
             }
             const std::size_t o4 = o * 4;
             out->a[o4] = q8(cult);

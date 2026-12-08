@@ -38,12 +38,14 @@ constexpr int MAX_SYMBOL_LEVEL = 13;   // great cities still show at 25 km/px
 constexpr double DETAIL_PERIOD = 1048576.0; // procedural ground detail repeats this often (float precision)
 
 constexpr float RIVER_KM2 = 2500.f;       // drainage (runoff-weighted) at which a river is drawn
+constexpr float LANDFORM_SCALE = 40.f;    // landform_ units per standard deviation
 constexpr int RIBBON_BANDS = 5;           // ribbon tiles come in sizes a factor of four apart
 
 inline double texel_size(int level) { return TEXEL0_M * static_cast<double>(1 << level); }
 inline double page_size(int level) { return texel_size(level) * PAGE_DATA; }
 inline double chunk_size(int symbol_level) { return 1024.0 * static_cast<double>(1 << symbol_level); }
 inline double ribbon_tile_size(int band) { return 4096.0 * static_cast<double>(1 << (2 * band)); }
+float normal_quantile(float p); // the inverse of the standard normal distribution
 // Chunks sample the page level the view shows at their zoom, so objects sit on the drawn ground.
 inline int page_level_for_symbol(int k) { return std::clamp(k - 1, 0, PAGE_LEVELS - 1); }
 // The coarsest symbol level a settlement of this many townspeople is drawn at, or -1, when towns of
@@ -65,6 +67,8 @@ struct LocationGeo {
     bool coastal = false;
     float land_km2 = 0.f;
     float suit_mean = 0.3f;    // mean farm suitability of its land, which spreads the population's fields
+    float field_shift = 0.f;   // added to its landform, so fields settled on its low ground still add up to its need
+    float wood_shift = 0.f;    // and so woods settled on its high ground keep their share
     std::array<double, 4> bounds{}; // x0, z0, x1, z1 in world metres (x may run past the date line)
     double seat_x = 0.0, seat_z = 0.0;
     bool has_seat = false;
@@ -236,6 +240,7 @@ private:
     std::vector<std::uint8_t> amp_;         // relief amplitude below the map's resolution, 8 m units
     std::vector<std::uint8_t> tsea_;        // sea-level mean temperature, (T + 30) * 4
     std::vector<std::uint8_t> moist_;       // aridity index * 100
+    std::vector<std::int8_t> landform_;     // normal score of the height above the surrounding land, ranked within the location
 
     struct RiverNode {
         double x = 0.0, z = 0.0;            // jittered pixel centre
@@ -331,6 +336,7 @@ private:
     double wrap_x(double x) const;
     void build_coast();
     void build_climate();
+    void build_landform();
     void build_drainage();
     void build_places();
     void build_bounds();
@@ -339,6 +345,7 @@ private:
     // --- pure functions of position (fine.cpp) ---
     float macro_height(double x, double z) const;
     float amplitude(double x, double z) const;
+    float landform(double x, double z) const;   // landform_, in standard deviations
     float coast_distance(double x, double z, double min_wavelength, float wander) const;   // metres, positive on land
     float water_level_near(double x, double z) const;
     float terrain_detail(double x, double z, float amplitude, double min_wavelength, const Params& p) const;
@@ -375,6 +382,8 @@ private:
     static float farm_classes(const LocationGeo& g);
     static float forest_classes(const LocationGeo& g);
     float farm_suitability(float slope, float temp, float ai, float rock, float classes) const;
+    float wild_woods(float slope, float temp, float ai, float rock, float classes) const; // share of untilled ground under trees
+    static void form_shifts(const std::vector<float>& suit, const std::vector<float>& wild, const std::vector<float>& form, LocationGeo& g);
 };
 
 }
