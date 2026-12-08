@@ -601,10 +601,10 @@ them against how a cycle should look:
   lower ground near a lake can drain into it (Lake Balaton gathers rivers from the plain below
   it). River lines don't, but where the sim's lake covers a river's course the river ends in it:
   the upper Yarlung Tsangpo runs into Yamdrok Lake.
-- **Lake levels are the median height under the sim's lake.** That's too high for narrow or
-  displaced lakes (Como, Maggiore and Garda stand hundreds of metres up the mountains, the Sea of
-  Galilee above sea level) and too low where the elevation data has the lake floor (the Great
-  Lakes).
+- **Lake levels come from the shore**, since the sim's lakes are coarser than the real ones and a
+  little off them: the lowest height several shore pixels share (the real lake's flat surface),
+  else the lowest shore. The Great Lakes come out far too low, because the elevation data has their
+  floor, not their surface.
 - **Rivers run across ice sheets.** Runoff counts on permanent ice, so meltwater streams are
   drawn across Greenland's ice.
 - **A settlement symbol can stand on a road or a narrow river**: it skips only water the pages

@@ -27,6 +27,7 @@ ETOPO_URL = "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_
 ETOPO_PER_DEGREE = 60
 RIVERS_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_rivers_lake_centerlines.geojson"
 MOUTH_REACH = 12  # pixels a river's lower end may stop short of the sim's water and still reach it
+LAKE_SURFACE_PIXELS = 3  # shore pixels at one height that mark a real lake's flat surface
 HEIGHT_OFFSET = 12000.0
 HEIGHT_SCALE = 2.0
 SUPERSAMPLE = 3  # elevation samples per pixel side
@@ -186,6 +187,30 @@ def sea_bodies(loc, sea_loc):
     return np.array([find(i) for i in range(len(sea_loc))])
 
 
+def lake_levels(body_px, ocean, sea, dem, count):
+    """Each lake body's level from the land around it: the lowest height several shore pixels share
+    (the elevation data's flat surface of the real lake, where the sim's lake lies beside it), else the
+    lowest shore, where the lake would spill. A lone low pixel is a gorge leading away. inf: no shore."""
+    H = body_px.shape[0]
+    shores = [[] for _ in range(count)]
+    for dx in (-1, 0, 1):
+        rolled = np.roll(body_px, dx, axis=1)
+        for dy in (-1, 0, 1):
+            nb = np.vstack([rolled[:1], rolled, rolled[-1:]])[1 + dy:H + 1 + dy]
+            m = ~sea & (nb >= 0) & (nb != ocean)
+            for b, h, y, x in zip(nb[m].tolist(), np.round(dem[m]).tolist(), *np.nonzero(m)):
+                shores[b].append((y, x, h))
+    level = np.full(count, np.inf, np.float32)
+    for b, s in enumerate(shores):
+        if not s:
+            continue
+        heights = np.array(sorted({(y, x): h for y, x, h in s}.values()))
+        values, counts = np.unique(heights, return_counts=True)
+        shared = values[counts >= LAKE_SURFACE_PIXELS]
+        level[b] = shared[0] if len(shared) else heights[0]
+    return level
+
+
 def box3(a):
     """Mean over the 3x3 neighbourhood, wrapping east-west and clamping north-south."""
     p = np.vstack([a[:1], a, a[-1:]])
@@ -227,24 +252,20 @@ def main():
     sea_ok = (dem[sea] <= 0).mean()
     print(f"DEM agrees with the sim: land {land_ok:.1%}, sea {sea_ok:.1%}")
 
-    # water bodies: sea that doesn't touch the largest body is a lake with its own level
+    # sim land stays above its water, sim sea below: the sim's coastline is authoritative
+    dem = np.where(sea, dem, np.maximum(dem, 2.0))
+    # water bodies: sea that doesn't touch the largest body is a lake. The sim's lakes are coarser than
+    # the real ones and a little off them, so the ground under them is often the hills beside the real
+    # lake; its level is taken from its shore instead (lake_levels)
     sea_loc = kind == "sea"
     body = sea_bodies(loc, sea_loc)
     body_px = np.where(sea, body[np.maximum(loc, 0)], -1)
     sizes = np.bincount(body_px[sea], minlength=len(rows))
     ocean = int(np.argmax(sizes))
-    water_level = np.zeros(len(rows), np.float32)
-    for b in np.unique(body[sea_loc]):
-        if b == ocean:
-            continue
-        m = body_px == b
-        level = float(np.median(dem[m]))
-        if level < -50:  # a sea arm the raster splits off (e.g. a strait narrower than a pixel)
-            level = 0.0
-        water_level[(body == b) & sea_loc] = level
+    level = lake_levels(body_px, ocean, sea, dem, len(rows))[body]
+    water_level = np.where(sea_loc & (body != ocean) & np.isfinite(level), level, 0.0).astype(np.float32)
     lake_px = water_level[np.maximum(loc, 0)]
-    # sim land stays above its water, sim sea below: the sim's coastline is authoritative
-    dem = np.where(sea, np.minimum(dem, lake_px - 3.0), np.maximum(dem, 2.0))
+    dem = np.where(sea, np.minimum(dem, lake_px - 3.0), dem)
 
     enc = np.clip(np.round((dem + HEIGHT_OFFSET) * HEIGHT_SCALE), 0, 65535).astype(np.uint16)
     img = np.zeros((H, W, 3), np.uint8)
