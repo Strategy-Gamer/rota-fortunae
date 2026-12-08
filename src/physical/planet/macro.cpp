@@ -377,6 +377,7 @@ void Planet::build_climate() {
     static constexpr float TSHIFT[K_COUNT] = { 0.f, 0.5f, 0.5f, 1.5f, 0.5f, 1.f, 0.5f, 1.5f, -2.f, -3.f, -4.f };
     static constexpr float PLATEAU_WARMING = 0.002f; // degrees per metre of the broad land height around
     static constexpr float VEG_MOIST[VEG_COUNT] = { 1.f, 0.6f, 0.85f, 1.f, 1.f, 1.15f, 1.15f, 1.25f };
+    static constexpr float LUSH_MOIST = 0.45f; // lush land is watered whatever its climate: in a desert, by irrigation
     // relief finer than a pixel: what the map's own relief implies, bounded by the location's topography
     static constexpr float TOPO_MIN[6] = { 0.f, 18.f, 6.f, 90.f, 280.f, 1.5f };
     static constexpr float TOPO_MAX[6] = { 2000.f, 40.f, 45.f, 500.f, 2000.f, 6.f };
@@ -385,7 +386,7 @@ void Planet::build_climate() {
     for (std::size_t i = 0; i < n; ++i) {
         const LocationGeo& g = locs_[geo_.pixel_location[i]];
         t[i] = sea_level_temperature(g.lat) + TSHIFT[g.koppen] * (1.f - smoothstep(1000.f, 3000.f, dem_[i]));
-        m[i] = MOIST[g.koppen] * VEG_MOIST[g.vegetation];
+        m[i] = std::max(MOIST[g.koppen] * VEG_MOIST[g.vegetation], g.vegetation == VEG_LUSH ? LUSH_MOIST : 0.f);
     }
     // broad high ground warms the air above it, so plateaus are milder than their height alone says
     {
@@ -857,6 +858,7 @@ void Planet::mock_state() {
     static constexpr float CLIMATE_DENSITY[6] = { 0.f, 30.f, 6.f, 40.f, 22.f, 1.2f };
     static constexpr float VEG_DENSITY[VEG_COUNT] = { 1.f, 0.15f, 0.5f, 1.2f, 1.2f, 0.8f, 0.8f, 0.35f };
     static constexpr float TOPO_DENSITY[6] = { 1.f, 0.2f, 1.f, 0.7f, 0.35f, 0.4f };
+    static constexpr float IRRIGATED_DENSITY = 40.f; // lush land in a dry climate is irrigated, and as crowded as any farmland
     for (std::uint32_t l = 0; l < geo_.location_count(); ++l) {
         WorldState::Location& s = state_[l];
         const LocationGeo& g = locs_[l];
@@ -865,7 +867,8 @@ void Planet::mock_state() {
             continue;
         }
         const std::uint32_t h = hash_u32(l * 2654435761U + 17U);
-        float density = CLIMATE_DENSITY[g.climate] * VEG_DENSITY[g.vegetation] * TOPO_DENSITY[g.topography];
+        const float climate = g.climate == CL_ARID && g.vegetation == VEG_LUSH ? IRRIGATED_DENSITY : CLIMATE_DENSITY[g.climate];
+        float density = climate * VEG_DENSITY[g.vegetation] * TOPO_DENSITY[g.topography];
         if (g.coastal) density *= 1.25f;
         density *= 0.55f + 0.9f * unit(h);
         s.population = std::round(density * g.land_km2);

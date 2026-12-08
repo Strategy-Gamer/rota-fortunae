@@ -182,7 +182,9 @@ for polar land far from the equator, so the taiga is forested and tundra and hig
 bare. The same warming is the half-swing of the seasons the shaders draw snow by, so the Arctic
 thaws in summer. A class's lowland shift fades out on high ground, where the height already made
 the class, and broad high ground warms the air above it, so plateaus like Tibet are milder than
-their height alone says. Impassable land has no people and keeps its wild woods.
+their height alone says. Lush land is watered whatever its climate: in a desert it is irrigated, so
+the Nile, Mesopotamia and the Tarim oases are green. Impassable land has no people and keeps its
+wild woods.
 
 **Coasts** don't step either. Near the coast, the distance field measures to a B-spline rounding of
 the line between land and sea pixel centres, which keeps every pixel centre on its own side, so a
@@ -407,7 +409,8 @@ it is replaceable by real sim data without touching the renderer:
   `provinces_terrain.txt`; mean height, relief, lake level and whether it is coastal. This follows `Planning/Rota Fortunae_ Civilizations.txt`: one
   climate, one vegetation and one topography per location (with two more vegetation classes, §4.1).
 - **People** (`Planet::mock_state`): a density per climate, vegetation and topography, ×1.25 on
-  the coast, with a hashed jitter per location. Agriculture, forestry, infrastructure and wealth
+  the coast, with a hashed jitter per location; irrigated land (lush in an arid climate) is as
+  crowded as temperate farmland. Agriculture, forestry, infrastructure and wealth
   are hashed within plausible ranges; industry is 0.
 - **Urban share** of the people grows with infrastructure (`urban_share`).
 - **Road class**: a highway from era 3.5 between two seats that both have 20,000 town people; a
