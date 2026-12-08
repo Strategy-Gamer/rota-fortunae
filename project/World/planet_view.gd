@@ -87,6 +87,7 @@ func load_planet() -> String:
 	ribbons.materials = _ribbon_mats.map(func(m: ShaderMaterial): return m.get_rid())
 	build_archetypes()
 	chunks.wrap_width = world.width_m()
+	chunks.max_builds_in_flight = 3  # pages share the low-priority threads, and the ground comes first
 	chunks.local_positions = true
 	chunks.reach.clear()
 	for k in world.max_level() + 1:

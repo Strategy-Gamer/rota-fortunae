@@ -13,7 +13,7 @@ var planet                       # PlanetWorld
 var scenario: RID
 var materials: Array = []        # material RID per ribbon shader `what`: rivers, roads, railways
 var max_tiles := 700
-var max_in_flight := 4
+var max_in_flight := 3           # pages share the low-priority threads, and the ground comes first
 var origin_x := 0.0
 var origin_z := 0.0
 
