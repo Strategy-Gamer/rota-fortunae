@@ -69,7 +69,7 @@ bin/*/*rota_physical*
 project/World/Regions/*/height.png
 project/World/Regions/*/.tile_cache/
 project/World/Planet/height.png
-project/World/Planet/.tile_cache/
+project/World/Planet/.cache/
 
 # Cycle harness build and runs
 tools/cycle_harness/build/

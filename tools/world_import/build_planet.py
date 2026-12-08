@@ -2,26 +2,31 @@
 
 python tools/world_import/build_planet.py [--out project/World/Planet] [--cache <dir>]
 
-Georeferences every sim pixel by the map's projection (tools/eu5_import/eu5_projection.py), samples AWS
-Terrain Tiles (Terrarium, zoom 5) there and writes:
+Georeferences every sim pixel by the map's projection (tools/eu5_import/eu5_projection.py), samples
+ETOPO 2022 (60 arc-second surface elevation, ice sheets included) there, draws Natural Earth's river
+centre lines on the same grid and writes:
 
 - height.png: the macro elevation on the sim pixel grid, 16 bits in R and G (git-ignored, derived).
   metres = value / HEIGHT_SCALE - HEIGHT_OFFSET. Sim sea is kept below sea level and sim land above.
+  B marks the pixels a real river runs through: 0 none, else the line's colour, which differs between
+  lines that touch, so the planet can tell one river from its neighbour.
 - locations.csv: per-location geography the renderer reads as mock sim data (see docs/WORLD_RENDERER.md):
   latitude, longitude, Koppen class, climate group, vegetation and topography (from provinces_terrain.txt),
   mean height, relief and the water level of lakes.
 """
-import argparse, io, math, os, sys, urllib.request
+import argparse, json, os, sys, urllib.request
 import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools", "eu5_import"))
-from eu5_projection import lat_lon, wrap180  # noqa: E402
+from eu5_projection import lat_lon, pixel_of, wrap180  # noqa: E402
 
-TILE_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
-ZOOM = 5
+ETOPO_URL = "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif"
+ETOPO_PER_DEGREE = 60
+RIVERS_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_rivers_lake_centerlines.geojson"
+MOUTH_REACH = 12  # pixels a river's lower end may stop short of the sim's water and still reach it
 HEIGHT_OFFSET = 12000.0
 HEIGHT_SCALE = 2.0
 SUPERSAMPLE = 3  # elevation samples per pixel side
@@ -54,44 +59,112 @@ def location_raster(rows):
     return loc
 
 
-def fetch_tile(z, x, y, cache):
-    path = os.path.join(cache, f"{z}_{x}_{y}.png")
+def fetch(url, cache):
+    path = os.path.join(cache, url.rsplit("/", 1)[1])
     if not os.path.exists(path):
-        with urllib.request.urlopen(TILE_URL.format(z=z, x=x, y=y), timeout=60) as r:
-            data = r.read()
-        with open(path, "wb") as f:
-            f.write(data)
-    a = np.asarray(Image.open(path).convert("RGB")).astype(np.float32)
-    return a[..., 0] * 256.0 + a[..., 1] + a[..., 2] / 256.0 - 32768.0
+        print(f"downloading {url}")
+        with urllib.request.urlopen(url, timeout=600) as r, open(path + ".part", "wb") as f:
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+        os.replace(path + ".part", path)
+    return path
 
 
-def mercator_y(lat):
-    lat = np.clip(lat, -85.05, 85.05)
-    return (1.0 - np.log(np.tan(np.radians(lat)) + 1.0 / np.cos(np.radians(lat))) / math.pi) / 2.0
+def load_etopo(cache):
+    """The global surface elevation grid in metres, rows from the north, pixel centres on the half minute."""
+    Image.MAX_IMAGE_PIXELS = None
+    return np.asarray(Image.open(fetch(ETOPO_URL, cache)))
 
 
-def dem_mosaic(lat, cache):
-    """Every Terrarium tile between the map's extreme latitudes, as one array, and its first tile row."""
-    n = 1 << ZOOM
-    y0 = int(np.floor(mercator_y(lat.max()) * n))
-    y1 = int(np.floor(mercator_y(lat.min()) * n))
-    rows = [np.concatenate([fetch_tile(ZOOM, tx, ty, cache) for tx in range(n)], axis=1) for ty in range(y0, y1 + 1)]
-    return np.concatenate(rows, axis=0), y0
-
-
-def sample_dem(lat, lon, mosaic, y0):
-    n = 1 << ZOOM
-    px = (wrap180(lon) + 180.0) / 360.0 * n * 256.0 - 0.5
-    py = mercator_y(lat) * n * 256.0 - y0 * 256.0 - 0.5
+def sample_dem(lat, lon, grid):
+    px = (wrap180(lon) + 180.0) * ETOPO_PER_DEGREE - 0.5
+    py = (90.0 - lat) * ETOPO_PER_DEGREE - 0.5
     ix = np.floor(px).astype(np.int64)
-    iy = np.clip(np.floor(py).astype(np.int64), 0, mosaic.shape[0] - 2)
+    iy = np.clip(np.floor(py).astype(np.int64), 0, grid.shape[0] - 2)
     tx, ty = px - ix, np.clip(py - iy, 0, 1)
-    w = mosaic.shape[1]
-    a = mosaic[iy, ix % w]
-    b = mosaic[iy, (ix + 1) % w]
-    c = mosaic[iy + 1, ix % w]
-    d = mosaic[iy + 1, (ix + 1) % w]
+    w = grid.shape[1]
+    a = grid[iy, ix % w]
+    b = grid[iy, (ix + 1) % w]
+    c = grid[iy + 1, ix % w]
+    d = grid[iy + 1, (ix + 1) % w]
     return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty
+
+
+def bresenham(x0, y0, x1, y1, W):
+    """The 8-connected pixels from (x0, y0) to (x1, y1), the shorter way round east-west; x wrapped."""
+    dx = x1 - x0
+    dx -= W * round(dx / W)
+    steps = max(abs(dx), abs(y1 - y0), 1)
+    t = np.arange(steps + 1) / steps
+    return np.round(x0 + dx * t).astype(np.int64) % W, np.round(y0 + (y1 - y0) * t).astype(np.int64)
+
+
+def river_lines(cache, W, H, dem, sea):
+    """Natural Earth's river and lake centre lines drawn 8-connected on the sim grid: a line index per
+    pixel (-1 none), the last line drawn winning. Canals are left out: they don't drain the land. A line
+    whose lower end stops short of the sim's water, touching no other line, runs on to it: the two
+    maps' coasts differ by a few pixels."""
+    features = json.load(open(fetch(RIVERS_URL, cache), encoding="utf-8"))["features"]
+    line = np.full((H, W), -1, np.int32)
+    parts = []  # (feature, xs, ys) per drawn part
+    for k, f in enumerate(features):
+        if "Canal" in (f["properties"].get("name") or ""):
+            continue
+        geom = f["geometry"]
+        for part in (geom["coordinates"] if geom["type"] == "MultiLineString" else [geom["coordinates"]]):
+            lon, lat = np.array(part, np.float64).T[:2]
+            x, y = pixel_of(lat, lon, W, H)
+            xi, yi = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
+            px, py = [], []
+            for i in range(len(xi) - 1):
+                xs, ys = bresenham(int(xi[i]), int(yi[i]), int(xi[i + 1]), int(yi[i + 1]), W)
+                px.append(xs)
+                py.append(ys)
+            xs, ys = np.concatenate(px), np.concatenate(py)
+            ok = (ys >= 0) & (ys < H)
+            line[ys[ok], xs[ok]] = k
+            parts.append((k, xs[ok], ys[ok]))
+    r = MOUTH_REACH
+    for k, xs, ys in parts:
+        if len(xs) == 0:
+            continue
+        ends = [(int(xs[0]), int(ys[0])), (int(xs[-1]), int(ys[-1]))]
+        ex, ey = min(ends, key=lambda e: dem[e[1], e[0]])
+        if sea[ey, ex]:
+            continue
+        own = set(zip(xs.tolist(), ys.tolist()))
+        y0, y1 = max(ey - 1, 0), min(ey + 2, H)
+        near = [(x % W, y) for y in range(y0, y1) for x in range(ex - 1, ex + 2)]
+        if any(line[y, x] >= 0 and (x, y) not in own for x, y in near) or any(sea[y, x] for x, y in near):
+            continue
+        wy, wx = np.mgrid[max(ey - r, 0):min(ey + r + 1, H), ex - r:ex + r + 1]
+        wet = sea[wy, wx % W]
+        if not wet.any():
+            continue
+        d = (wx - ex) ** 2 + (wy - ey) ** 2
+        d[~wet] = 1 << 30
+        j = np.argmin(d)
+        xs2, ys2 = bresenham(ex, ey, int(wx.flat[j]), int(wy.flat[j]), W)
+        dry = ~sea[ys2, xs2]
+        line[ys2[dry], xs2[dry]] = k
+    return line, len(features)
+
+
+def colour_lines(line, count):
+    """A colour 1..255 per line, different for any two lines whose pixels touch (8-neighbours)."""
+    touches = [set() for _ in range(count)]
+    for dy, dx in ((0, 1), (1, -1), (1, 0), (1, 1)):
+        a = line[:line.shape[0] - dy]
+        b = np.roll(line, -dx, axis=1)[dy:]
+        m = (a >= 0) & (b >= 0) & (a != b)
+        for p, q in set(zip(a[m].tolist(), b[m].tolist())):
+            touches[p].add(q)
+            touches[q].add(p)
+    colour = np.zeros(count + 1, np.uint8)  # index -1 (no line) maps to the last entry, 0
+    for k in sorted(range(count), key=lambda k: -len(touches[k])):
+        used = {int(colour[q]) for q in touches[k]}
+        colour[k] = next(c for c in range(1, 256) if c not in used)
+    return colour[line]
 
 
 def sea_bodies(loc, sea_loc):
@@ -125,7 +198,7 @@ def main():
     ap.add_argument("--out", default=os.path.join(ROOT, "project/World/Planet"))
     ap.add_argument("--cache", default=None)
     a = ap.parse_args()
-    cache = a.cache or os.path.join(a.out, ".tile_cache")
+    cache = a.cache or os.path.join(a.out, ".cache")
     os.makedirs(cache, exist_ok=True)
 
     rows = read_locations()
@@ -138,7 +211,7 @@ def main():
     sea = pk == "sea"
     xs = np.arange(W, dtype=np.float64)
     lat, lon = (np.broadcast_to(a, (H, W)).astype(np.float32) for a in lat_lon(xs[None, :] + 0.5, np.arange(H, dtype=np.float64)[:, None] + 0.5, W, H))
-    mosaic, y0 = dem_mosaic(lat, cache)
+    grid = load_etopo(cache)
 
     # elevation: mean of a few samples spread over each pixel's footprint
     dem = np.zeros((H, W), np.float32)
@@ -147,7 +220,7 @@ def main():
         total = 0.0
         for sj in range(SUPERSAMPLE):
             for si in range(SUPERSAMPLE):
-                total = total + sample_dem(*lat_lon(xs[None, :] + (si + 0.5) / SUPERSAMPLE, ys + (sj + 0.5) / SUPERSAMPLE, W, H), mosaic, y0)
+                total = total + sample_dem(*lat_lon(xs[None, :] + (si + 0.5) / SUPERSAMPLE, ys + (sj + 0.5) / SUPERSAMPLE, W, H), grid)
         dem[r0:r0 + BAND] = total / SUPERSAMPLE ** 2
 
     land_ok = (dem[~sea] > 0).mean()
@@ -177,6 +250,9 @@ def main():
     img = np.zeros((H, W, 3), np.uint8)
     img[..., 0] = enc >> 8
     img[..., 1] = enc & 255
+    line, count = river_lines(cache, W, H, dem, sea)
+    img[..., 2] = colour_lines(line, count)
+    print(f"river lines: {len(np.unique(line)) - 1}, on {(line >= 0).mean():.2%} of pixels")
     Image.fromarray(img, "RGB").save(os.path.join(a.out, "height.png"), optimize=True)
 
     # per-location geography

@@ -23,6 +23,14 @@ def lat_lon(x, y, W, H):
     return lat, lon
 
 
+def pixel_of(lat, lon, W, H):
+    """Pixel coordinates (x, y) from the top left corner of (lat, lon) in degrees; x in [0, W)."""
+    b, y_eq = _gall(W, H)
+    x = (PRIME_MERIDIAN * W + np.asarray(lon, np.float64) * W / 360.0) % W
+    y = y_eq - b * np.tan(np.radians(np.asarray(lat, np.float64)) / 2)
+    return x, y
+
+
 def metres_per_pixel(y, W, H):
     """Ground distance of one pixel step in x and in y on row y."""
     b, y_eq = _gall(W, H)
