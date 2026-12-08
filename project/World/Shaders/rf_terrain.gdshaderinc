@@ -338,13 +338,15 @@ void fragment() {
 #endif
 		n = vec3(0.0, 1.0, 0.0);
 	} else {
-		// three independent land noises: one takes the fields, one sorts the other land uses, one places
-		// rock, sand and snow edges
+		// three independent land noises: fields and woods take the two ends of one, so they keep apart in
+		// masses; one sorts the other land uses; one places rock, sand and snow edges
 		vec3 land = land_noise(p, px);
 		float v = land.y;
 		float v2 = land.z;
 		// red tropical earth wherever it isn't desert
 		float laterite = smoothstep(19.0, 24.0, T) * smoothstep(0.35, 0.8, ai);
+		// woods yield to fields, built-up ground and pasture where the layers overlap
+		float woods = max(min(A.g, 1.0 - A.r - A.b - A.a), 0.0);
 		if (land.x < A.r) {
 			vec2 ft = lod_blend(STRIP_M * rf_field_size, FIELD_PX);
 			float fk = ft.x;
@@ -355,22 +357,21 @@ void fragment() {
 				P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk);
 			}
 			col = field_colour(P, p, r, T, laterite, fk, px);
+		} else if (land.x > 1.0 - woods) {
+			vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), grain(p, 6.0, 51u));
+			floor_col = mix(floor_col, floor_col * vec3(1.05, 1.22, 0.85), laterite);
+			col = trees(p, mix(natural_ground(T, ai, wet, p) * 0.8, floor_col, canopy_closure(T, ai, wet, rock)), T, ai, wet, rock, 1.0, 0.0, false);
 		} else {
-			// the rest of the ground, in proportion to what is left of it once the fields are taken
-			float rest = max(1.0 - A.r, 0.05);
+			// the ground between, in proportion to what the fields and woods leave of it
+			float rest = max(1.0 - A.r - woods, 0.05);
 			float to_urban = A.b / rest;
 			float to_pasture = to_urban + A.a / rest;
-			float to_forest = to_pasture + A.g / rest;
 			if (v < to_urban) {
 				col = mix(mix(vec3(0.63, 0.58, 0.50), vec3(0.55, 0.52, 0.48), step(0.6, grain(p, 4.0, 71u))), vec3(0.64, 0.42, 0.30), laterite * 0.8);
 				col = trees(p, col, T, ai, wet, rock, rf_garden_trees * 0.3, 0.0, true);
 			} else if (v < to_pasture) {
 				vec3 graze = mix(vec3(0.60, 0.66, 0.36), vec3(0.66, 0.64, 0.42), smoothstep(0.4, 1.2, ai) * rf_drought * 0.5 + 0.2);
 				col = trees(p, graze * (0.95 + 0.1 * step(0.7, grain(p, 4.0, 61u))), T, ai, wet, rock, rf_lone_trees, 0.0, false);
-			} else if (v < to_forest) {
-				vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), grain(p, 6.0, 51u));
-				floor_col = mix(floor_col, floor_col * vec3(1.05, 1.22, 0.85), laterite);
-				col = trees(p, mix(natural_ground(T, ai, wet, p) * 0.8, floor_col, canopy_closure(T, ai, wet, rock)), T, ai, wet, rock, 1.0, 0.0, false);
 			} else {
 				// open country: bare rock where the ground is rocky, scrub and the odd tree elsewhere
 				vec3 rock_col = mix(vec3(0.55, 0.52, 0.48), vec3(0.66, 0.62, 0.56), grain(p, 14.0, 41u));
