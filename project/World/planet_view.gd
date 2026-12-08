@@ -21,6 +21,7 @@ const LABEL_SIZES := [12, 14, 16, 18]  # font size by how many levels further ou
 const LABEL_FADE_S := 0.2
 const LABEL_GAP_PX := 3.0
 const LABEL_CELL_PX := 96.0     # grid for the labels' overlap test
+const LATENCY_PAGES := 64       # recent pages the latency diagnostic averages
 const MAP_PATH := "res://MapData/provinces.png"
 const PLANET_DIR := "res://World/Planet"
 const HEIGHT_OFFSET := 12000.0  # tools/world_import/build_planet.py
@@ -49,6 +50,7 @@ var _label_order: Array = []    # locations, largest first
 var _labels_age := INF
 var _labels_level := -1
 var _labels_drawn_us := 0
+var labels_drawn := 0
 var _dirty: Array = []          # [land, roads] rectangles of each recent change, oldest first
 var _change := {}               # the change followed until the view settles
 
@@ -375,6 +377,7 @@ func _draw_labels() -> void:
 	var screen := Rect2(Vector2(), size)
 	var taken := {}   # grid cell -> boxes placed over it
 	var gone: Array = []
+	labels_drawn = 0
 	# largest first, each above its symbol unless a larger one's label is there already
 	for id in _label_order:
 		var e: Dictionary = _label_items[id]
@@ -389,6 +392,7 @@ func _draw_labels() -> void:
 			if not e.alive:
 				gone.append(id)
 			continue
+		labels_drawn += 1
 		_labels.draw_string_outline(font, at, e.name, HORIZONTAL_ALIGNMENT_LEFT, -1, e.size, 5, Color(0.12, 0.1, 0.08, 0.9 * e.alpha))
 		_labels.draw_string(font, at, e.name, HORIZONTAL_ALIGNMENT_LEFT, -1, e.size, Color(1.0, 0.97, 0.88, e.alpha))
 	for id in gone:
@@ -430,6 +434,10 @@ func _draw_world_rect(r: Rect2, colour: Color, width: float) -> void:
 func render_stats() -> Dictionary:
 	var s := super()
 	var by_level := pages.resident_by_level()
+	var lat := pages.latencies.slice(maxi(pages.latencies.size() - LATENCY_PAGES, 0))
+	var lat_sum := 0.0
+	for v in lat:
+		lat_sum += v
 	s.merge({
 		"vt_level": vt_level,
 		"origin": Vector2(origin_x, origin_z),
@@ -449,6 +457,11 @@ func render_stats() -> Dictionary:
 		"ribbon_tiles_visible": ribbons.tiles_visible,
 		"ribbons_pending": ribbons.pending_count(),
 		"ribbon_build_ms_avg": ribbons.build_ms / maxf(ribbons.builds, 1),
+		"page_latency_n": lat.size(),
+		"page_latency_mean_ms": lat_sum / maxf(lat.size(), 1),
+		"page_latency_max_ms": Array(lat).max() if not lat.is_empty() else 0.0,
+		"labels_drawn": labels_drawn,
+		"labels_known": _label_items.size(),
 	})
 	return s
 

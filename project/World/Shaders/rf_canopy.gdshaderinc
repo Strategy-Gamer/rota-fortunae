@@ -76,8 +76,8 @@ float species_weight(int s, float T, float ai, float wet, float rock, float stan
 
 #ifdef RF_PLANET
 
-const float CANOPY_SHADE = 0.9;     // a canopy's own shade and shadows, on average
-const float MOTTLE = 0.06;          // how much lighter or darker the patches a wood is mottled in are
+uniform float rf_canopy_shade = 0.9;  // a canopy's own shade and shadows, on average
+uniform float rf_canopy_mottle = 0.06; // how much lighter or darker the patches a wood is mottled in are
 const float MOTTLE_M = 384.0;       // the mottling's finest octave; each next is four times wider
 
 // Trees over the ground colour g. A share `stand` of sites grows a tree of the climate's species and a
@@ -118,8 +118,8 @@ vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand
 		size *= 4.0;
 	}
 	m /= max(sqrt(var), 1e-3);
-	float tone = 1.0 + MOTTLE * (step(0.1, m) - step(m, -0.1));
-	return mix(g, col * CANOPY_SHADE * tone, min(cover, 1.0));
+	float tone = 1.0 + rf_canopy_mottle * (step(0.1, m) - step(m, -0.1));
+	return mix(g, col * rf_canopy_shade * tone, min(cover, 1.0));
 }
 
 #else

@@ -16,7 +16,9 @@ const STUDIOS := ["Terrain", "Vegetation", "Agriculture", "Settlement", "Infrast
 const STAGES := ["terrain", "ecology", "locations", "settlements", "network", "layouts", "land use", "objects", "nothing (render only)"]
 const LOCATION_FIELDS := ["agriculture", "forestry", "infrastructure", "industry", "wealth"]
 # [button, metres per pixel]; 0 fits the map
-const ZOOMS := [["Whole map", 0.0], ["Continent", 8000.0], ["Country", 2500.0], ["Valley", 400.0], ["Village", 40.0], ["Street", 6.0], ["Doorstep", 1.5]]
+const ZOOMS := [["Whole map", 0.0], ["Continent", 8000.0], ["Country", 2500.0], ["Region", 1000.0], ["Province", 400.0], ["Closest", PlanetView.PLANET_MIN_MPP]]
+const GRAPH_FRAMES := 300        # frames the frame-time graph shows
+const GRAPH_MAX_MS := 40.0
 
 # What a simulation outcome would do to the mock state: ["*", k] multiplies, ["=", v] sets.
 const SCENARIOS := [
@@ -85,6 +87,9 @@ var _asset_yaw := 30.0
 # the planet
 var _stage: Control
 var _planet_diag: Label
+var _graph: Control
+var _graph_ms := PackedFloat32Array()
+var _graph_at := 0
 var _change_label: Label
 var _goto: LineEdit
 var _goto_list: ItemList
@@ -367,6 +372,10 @@ func _build_planet(box: VBoxContainer) -> void:
 	help.add_theme_font_size_override("font_size", 11)
 	box.add_child(help)
 	box.add_child(HSeparator.new())
+	box.add_child(_label("Map style"))
+	_slider_row(box, "Forest shade", 0.6, 1.2, 0.01, 0.9, func(v): view.set_uniform("rf_canopy_shade", v))
+	_slider_row(box, "Forest mottle", 0.0, 0.2, 0.005, 0.06, func(v): view.set_uniform("rf_canopy_mottle", v))
+	box.add_child(HSeparator.new())
 	box.add_child(_label("Streaming"))
 	_planet_diag = _label("")
 	_planet_diag.add_theme_font_size_override("font_size", 12)
@@ -485,6 +494,11 @@ func _build_assets(box: VBoxContainer) -> void:
 	_show_asset()
 
 func _build_performance(box: VBoxContainer) -> void:
+	_graph = Control.new()
+	_graph.custom_minimum_size.y = 90
+	_graph.tooltip_text = "Frame times, newest on the right. Lines at 16.7 ms (60 Hz) and 33.3 ms (a hitch)"
+	_graph.draw.connect(_draw_graph)
+	box.add_child(_graph)
 	_perf = _label("")
 	_perf.add_theme_font_size_override("font_size", 12)
 	box.add_child(_perf)
@@ -699,7 +713,7 @@ func _location_name(id: int) -> String:
 func _go_to(text: String) -> void:
 	var name := text.strip_edges()
 	var mpp := _planet().mpp
-	if not _planet().frame_location(name, mpp if mpp <= 400.0 else 60.0):
+	if not _planet().frame_location(name, mpp if mpp <= 400.0 else 200.0):
 		_status.text = "No location called \"%s\"" % name
 		return
 	_location = view.world.find_location(name)
@@ -923,6 +937,12 @@ func _layout_compare() -> void:
 	_compare.get_node("LabelB").position = Vector2(w - 24, 4)
 
 func _process(delta: float) -> void:
+	if _graph_ms.size() != GRAPH_FRAMES:
+		_graph_ms.resize(GRAPH_FRAMES)
+	_graph_ms[_graph_at] = delta * 1000.0
+	_graph_at = (_graph_at + 1) % GRAPH_FRAMES
+	if _graph != null and _graph.is_visible_in_tree():
+		_graph.queue_redraw()
 	_perf_timer -= delta
 	if _perf_timer > 0.0 or view == null or (_planet() and not _planet().loaded):
 		return
@@ -933,12 +953,17 @@ func _process(delta: float) -> void:
 		return
 	var st := view.render_stats()
 	if _planet():
+		var recent := _graph_ms.duplicate()
+		recent.sort()
 		_perf.text = "\n".join([
 			"%d fps · frame %.2f ms · view script %.2f ms" % [Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1), st.script_ms],
+			"last %d frames: p95 %.1f ms · worst %.1f ms" % [GRAPH_FRAMES, recent[int(GRAPH_FRAMES * 0.95)], recent[GRAPH_FRAMES - 1]],
 			"GPU %.2f ms · render CPU %.2f ms (view only)" % [st.gpu_ms, st.cpu_ms],
 			"draw calls %d (+%d shadow) · primitives %d" % [st.draw_calls, st.shadow_draw_calls, st.primitives],
 			"VRAM %.0f MB (textures %.0f, buffers %.0f)" % [st.vram_mb, st.texture_mb, st.buffer_mb],
-			"internal %dx%d · %.2f m/px" % [st.internal.x, st.internal.y, st.mpp], ""] + _streaming_lines(st))
+			"internal %dx%d · %.2f m/px" % [st.internal.x, st.internal.y, st.mpp],
+			"%d CPU threads; streaming may use %.0f%% of them (low_priority_thread_ratio)" % [OS.get_processor_count(),
+				100.0 * ProjectSettings.get_setting("threading/worker_pool/low_priority_thread_ratio", 0.3)], ""] + _streaming_lines(st))
 		return
 	var lines := [
 		"%d fps · frame %.2f ms · view script %.2f ms" % [Engine.get_frames_per_second(), 1000.0 / maxf(Engine.get_frames_per_second(), 1), st.script_ms],
@@ -961,6 +986,21 @@ func _process(delta: float) -> void:
 	for k in stats:
 		lines.append("%s: %s" % [k, _fmt(stats[k])])
 	_perf.text = "\n".join(lines)
+
+## Recent frame times as bars against the 60 Hz and hitch lines.
+func _draw_graph() -> void:
+	var w := _graph.size.x
+	var h := _graph.size.y
+	_graph.draw_rect(Rect2(Vector2(), _graph.size), Color(0.08, 0.08, 0.1))
+	var bw := w / GRAPH_FRAMES
+	for i in GRAPH_FRAMES:
+		var ms: float = _graph_ms[(_graph_at + i) % GRAPH_FRAMES]
+		var bh := minf(ms / GRAPH_MAX_MS, 1.0) * h
+		var c := Color(0.4, 0.8, 0.45) if ms <= 16.7 else (Color(0.95, 0.75, 0.2) if ms <= 33.3 else Color(0.95, 0.3, 0.25))
+		_graph.draw_rect(Rect2(i * bw, h - bh, maxf(bw, 1.0), bh), c)
+	for ms: float in [16.7, 33.3]:
+		var y := h - ms / GRAPH_MAX_MS * h
+		_graph.draw_line(Vector2(0, y), Vector2(w, y), Color(1, 1, 1, 0.35))
 
 # ---------------------------------------------------------------- assets
 
@@ -1013,6 +1053,7 @@ func _streaming_lines(st: Dictionary) -> Array:
 		"symbol level %d · page level %d · %.2f m/px" % [st.level, st.vt_level, st.mpp],
 		"origin %.0f, %.0f km · rebased %d times" % [st.origin.x / 1000.0, st.origin.y / 1000.0, st.rebases],
 		"pages wanted %d · missing %d · in flight %d · stale %d" % [st.pages_needed, st.pages_missing, st.pages_pending, st.pages_stale],
+		"detail latency, last %d pages: mean %.0f ms · worst %.0f ms" % [st.page_latency_n, st.page_latency_mean_ms, st.page_latency_max_ms],
 		"resident %d of %d layers: %s" % [st.pages_resident, PlanetPages.LAYERS, " ".join(per_level)],
 		"uploads %d (%.2f ms avg) · evictions %d · %.1f ms per page made" % [st.page_uploads, st.page_upload_ms_avg, st.page_evictions, st.page_generate_ms_avg],
 		"backend page cache %d of %d (%.0f MB) · %d hits, %d made, %d waited on" % [b.page_cache, b.page_cache_capacity, b.page_cache_mb, b.page_hits, b.pages_generated, b.page_waits],
@@ -1020,6 +1061,7 @@ func _streaming_lines(st: Dictionary) -> Array:
 		"routes %d cached · rivers %d cached" % [b.route_cache, b.river_cache],
 		"chunks %d cached, %d visible, %d pending · %d instances · %.1f ms per build" % [st.chunks, st.chunks_visible, st.chunks_pending, st.instances_visible, st.chunk_build_ms_avg],
 		"ribbon tiles %d cached, %d visible, %d pending · %.1f ms per build" % [st.ribbon_tiles, st.ribbon_tiles_visible, st.ribbons_pending, st.ribbon_build_ms_avg],
+		"labels drawn %d of %d known" % [st.labels_drawn, st.labels_known],
 		"memory: ground pages %.0f MB VRAM · map data %.0f MB · page and ground caches %.0f MB · Godot heap %.0f MB" % [
 			st.vt_mb, b.macro_mb, b.page_cache_mb + b.ground_cache_mb, OS.get_static_memory_usage() / 1048576.0],
 	]
