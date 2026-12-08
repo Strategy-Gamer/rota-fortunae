@@ -30,6 +30,7 @@ constexpr float PI = 3.14159265f;
 constexpr int FLAT_WANDER_PX = 8;   // map pixels between the noise lattice points that steer rivers across flats
 constexpr float BRANCH_SOURCE = 4.f; // a branch leaves a river carrying at least this many times its own water
 constexpr float BRANCH_RISE = 25.f;  // metres a branch's upstream end may stand above the river it leaves
+constexpr float LINE_CARVE = 150.f;  // metres a river's valley floor lies below its pixel's mean height
 
 std::vector<std::string> split(const std::string& line, char sep) {
     std::vector<std::string> out;
@@ -568,9 +569,44 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
     const std::size_t n = static_cast<std::size_t>(W_) * H_;
     auto is_water = [&](std::size_t i) { return geo_.kind[geo_.pixel_location[i]] == map::LocationKind::Sea; };
     auto on_line = [&](std::size_t i) { return lines[i] != 0 && !is_water(i); };
-    // priority flood from the shores: every land pixel drains to the pixel that flooded it. A real
-    // river's line floods at the level it is reached at, whatever its height, so it drains its valley
-    // even through a gorge narrower than a pixel
+    // each line's lowest end, where it joins the river or water it runs into
+    std::vector<std::uint8_t> lowest(n, 0); // 1 a line pixel seen, 2 its line's lowest end
+    {
+        std::vector<std::size_t> part;
+        for (std::size_t s = 0; s < n; ++s) {
+            if (!on_line(s) || lowest[s]) continue;
+            part.assign(1, s);
+            lowest[s] = 1;
+            std::size_t low = n;
+            for (std::size_t k = 0; k < part.size(); ++k) {
+                const std::size_t i = part[k];
+                const int x = static_cast<int>(i % static_cast<std::size_t>(W_)), y = static_cast<int>(i / static_cast<std::size_t>(W_));
+                int same = 0;
+                for (int d = 0; d < 8; ++d) {
+                    if (y + DY8[d] < 0 || y + DY8[d] >= H_) continue;
+                    const std::size_t q = pix(wrap_px(x + DX8[d]), y + DY8[d]);
+                    if (!on_line(q) || lines[q] != lines[i]) continue;
+                    ++same;
+                    if (!lowest[q]) {
+                        lowest[q] = 1;
+                        part.push_back(q);
+                    }
+                }
+                if (same <= 1 && (low == n || dem_[i] < dem_[low])) low = i;
+            }
+            if (low < n) lowest[low] = 2;
+        }
+    }
+    // a real river's line floods at the level it is reached at along itself or at its lowest end,
+    // whatever its height, so it keeps to its valley even through a gorge narrower than a pixel.
+    // Entering it anywhere else costs its height, less a valley's depth, so two rivers whose lines
+    // touch at their sources don't drain one another over the pass between them
+    auto level_at = [&](std::size_t j, std::size_t from, float level) {
+        if (!on_line(j)) return std::max(dem_[j], level);
+        if (lowest[j] == 2 || (on_line(from) && lines[from] == lines[j])) return level;
+        return std::max(dem_[j] - LINE_CARVE, level);
+    };
+    // priority flood from the shores: every land pixel drains to the pixel that flooded it
     std::vector<float> filled(n, 0.f);
     std::vector<int> down(n, -2);   // -2 unvisited, -1 water
     struct Item {
@@ -626,7 +662,7 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
             const std::size_t j = pix(wrap_px(x + DX8[k]), ny);
             if (down[j] != -2) continue;
             down[j] = static_cast<int>(it.i);
-            filled[j] = on_line(j) ? filled[it.i] : std::max(dem_[j], filled[it.i]);
+            filled[j] = level_at(j, it.i, filled[it.i]);
             open.push({ filled[j], tie(j), seq++, static_cast<std::uint32_t>(j) });
         }
     }

@@ -200,8 +200,11 @@ filled heights and lake levels are unchanged.
 Real rivers are drawn into `height.png` as lines (Natural Earth's centre lines, until the sim has a
 river map of its own), and the flood runs along a line at the level it reached it, whatever the
 line's height. A river then keeps to its real course through gorges narrower than a pixel, such as
-the Danube's Iron Gates, instead of spilling over the lowest pass. A line passing below a lake
-doesn't flow up into it.
+the Danube's Iron Gates, instead of spilling over the lowest pass. That holds only from a line's
+lowest end, where it joins the river or water it runs into: entering a line anywhere else costs
+its height, less a valley's depth. Otherwise two rivers whose lines touch at their sources would
+drain one into the other over the pass between them (the Ticino took the Rhône's upper valley over
+the Alps). A line passing below a lake doesn't flow up into it.
 
 **Distributaries.** Where one river has two outlets the flood splits it into halves that meet at a
 divide, each running to its own mouth. If one half runs back into a river with far more water, it

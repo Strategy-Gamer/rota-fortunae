@@ -345,6 +345,7 @@ void Planet::ground(double x, double z, double min_wl, const Params& p, float& h
         const float half = r.width * 0.5f;
         const float floor = r.level + 0.4f + std::max(0.f, r.dist - half) * 0.012f;
         h = lerp(floor, h, smoothstep(half, r.valley, r.dist));
+        wl = std::min(wl, h - 0.05f); // a valley cut below a nearby lake's level stays dry
         if (r.dist < half + static_cast<float>(min_wl) * 0.25f) {
             const float k = std::min(r.dist / std::max(half, 1.f), 1.f);
             h = std::min(h, r.level - p.carve_depth * std::max(0.25f, 1.f - k * k));
