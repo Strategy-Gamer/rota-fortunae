@@ -2,7 +2,8 @@
 // a jittered lattice, each a species the climate favours; the visible one at a point is the highest,
 // so crowns overlap as a canopy does. The lattice is never finer than CROWN_PX pixels: further out the
 // same pattern is drawn larger, so woods keep the colour they have up close, and over each octave of
-// zoom the crowns of the finer lattice replace those of the coarser one by one.
+// zoom the crowns of the finer lattice replace those of the coarser one by one. The planet, a map, draws
+// trees flat instead: one colour over the share of the ground their crowns would cover.
 
 uniform float rf_tree_spacing = 8.0;  // metres between crown sites
 uniform float rf_tree_size = 1.0;
@@ -55,24 +56,80 @@ float leafiness(int s, float T) {
 	return min(smoothstep(0.22, 0.36, rf_season), 1.0 - smoothstep(0.84, 0.95, rf_season));
 }
 
-// Crowns over the ground colour g. A share `stand` of sites grows a tree of the climate's species and
-// a share `scrub` grows a shrub; `garden` adds the cypress and olive of warm dry gardens.
-vec3 crowns(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand, float scrub, bool garden) {
+// How much the climate favours species s among the trees where a share `stand` of sites grows one;
+// `garden` adds the cypress and olive of warm dry gardens.
+float species_weight(int s, float T, float ai, float wet, float rock, float stand, bool garden) {
 	float warm = smoothstep(12.0, 16.0, T);
 	float dry = 1.0 - smoothstep(0.55, 1.1, ai);
+	if (s == 0) return bell(T, 10.0, 6.0) * smoothstep(0.45, 0.9, ai) * (1.0 - 0.5 * warm * dry);
+	if (s == 1) return bell(T, 4.5, 4.0) * smoothstep(0.7, 1.2, ai);
+	if (s == 2) return (bell(T, 6.0, 6.0) * 0.8 + 0.7 * warm * smoothstep(0.25, 0.5, ai)) * (0.6 + 0.8 * rock);
+	if (s == 3) return 0.12 * warm * dry + (garden ? 1.2 * warm * dry : 0.0);
+	if (s == 4) return garden ? 0.6 * warm * dry : 0.0; // olives are planted, not wild
+	if (s == 5) return smoothstep(19.0, 23.0, T) * (0.3 + 0.7 * wet);
+	if (s == 6) return (0.35 * smoothstep(8.0, 14.0, T) * bell(ai, 0.55, 0.35) + 0.1 * smoothstep(0.0, 1.0, rock)) * (stand < 0.5 ? 0.3 : 1.0); // lone trees are trees
+	if (s == 7) return 0.9 * wet * smoothstep(3.0, 8.0, T) + 0.6 * bell(T, 1.0, 3.0) * smoothstep(0.4, 0.8, ai);
+	if (s == 8) return smoothstep(20.0, 24.0, T) * smoothstep(1.1, 1.6, ai) * 2.0;
+	if (s == 9) return smoothstep(18.0, 22.0, T) * bell(ai, 0.35, 0.2);
+	return smoothstep(14.0, 20.0, T) * (1.0 - smoothstep(0.12, 0.3, ai)) * 0.6;
+}
+
+#ifdef RF_PLANET
+
+const float CANOPY_SHADE = 0.9;     // a canopy's own shade and shadows, on average
+const float MOTTLE = 0.06;          // how much lighter or darker the patches a wood is mottled in are
+const float MOTTLE_M = 384.0;       // the mottling's finest octave; each next is four times wider
+
+// Trees over the ground colour g. A share `stand` of sites grows a tree of the climate's species and a
+// share `scrub` a shrub: drawn as the mean colour of their crowns over the share of ground those cover.
+vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand, float scrub, bool garden) {
+	float total = 0.0, cover = 0.0;
+	vec3 sum = vec3(0.0);
+	for (int s = 0; s < 11; s++) {
+		float w = species_weight(s, T, ai, wet, rock, stand, garden);
+		float r = 0.5 * SP_CROWN[s] * rf_tree_size * mix(0.55, 1.0, leafiness(s, T));
+		float c = w * SP_STAND[s] * min(1.0, PI * r * r / (rf_tree_spacing * rf_tree_spacing));
+		vec3 col = SP_COLOUR[s];
+		if ((s == 0 || s == 7) && T < 17.0) {
+			float t = rf_season;
+			col = mix(col, col * vec3(1.12, 1.18, 0.9), smoothstep(0.24, 0.32, t) * (1.0 - smoothstep(0.38, 0.46, t)));
+			col = mix(col, vec3(0.8, 0.5, 0.17), smoothstep(0.76, 0.82, t) * (1.0 - smoothstep(0.92, 0.97, t))); // the wood's autumn colours, mixed
+			col = mix(col, vec3(0.44, 0.38, 0.32), 1.0 - leafiness(s, T));
+		}
+		total += w;
+		cover += c;
+		sum += c * col;
+	}
+	float per_tree = total < 1e-4 ? 0.0 : stand / total;
+	float shrub_r = 0.5 * SP_CROWN[SP_SHRUB] * rf_tree_size;
+	float shrubs = scrub * min(1.0, PI * shrub_r * shrub_r / (rf_tree_spacing * rf_tree_spacing));
+	cover = cover * per_tree + shrubs;
+	if (cover <= 0.0) return g;
+	vec3 col = (sum * per_tree + shrubs * SP_COLOUR[SP_SHRUB]) / cover;
+	// drier ground greys the foliage a little
+	col = mix(col, col * vec3(1.08, 1.02, 0.9) + vec3(0.04, 0.0, 0.0), 1.0 - smoothstep(0.3, 1.0, ai));
+	if (temperature_now(T) + rf_snow_shift < -1.0) col = mix(col, vec3(0.92, 0.94, 0.98), 0.6);
+	// mottling in three tones, from world-fixed octaves that fade as they shrink to a few pixels
+	float m = 0.0, var = 0.0, size = MOTTLE_M;
+	for (int j = 0; j < 3; j++) {
+		float a = smoothstep(1.5, 4.0, size / rf_mpp);
+		m += a * (vnoise(p / size, 7001u + uint(j)) - 0.5);
+		var += a * a;
+		size *= 4.0;
+	}
+	m /= max(sqrt(var), 1e-3);
+	float tone = 1.0 + MOTTLE * (step(0.1, m) - step(m, -0.1));
+	return mix(g, col * CANOPY_SHADE * tone, min(cover, 1.0));
+}
+
+#else
+
+// Crowns over the ground colour g. A share `stand` of sites grows a tree of the climate's species and
+// a share `scrub` grows a shrub; `garden` adds the cypress and olive of warm dry gardens.
+vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand, float scrub, bool garden) {
 	float w[11];
-	w[0] = bell(T, 10.0, 6.0) * smoothstep(0.45, 0.9, ai) * (1.0 - 0.5 * warm * dry);
-	w[1] = bell(T, 4.5, 4.0) * smoothstep(0.7, 1.2, ai);
-	w[2] = (bell(T, 6.0, 6.0) * 0.8 + 0.7 * warm * smoothstep(0.25, 0.5, ai)) * (0.6 + 0.8 * rock);
-	w[3] = 0.12 * warm * dry + (garden ? 1.2 * warm * dry : 0.0);
-	w[4] = garden ? 0.6 * warm * dry : 0.0; // olives are planted, not wild
-	w[5] = smoothstep(19.0, 23.0, T) * (0.3 + 0.7 * wet);
-	w[6] = (0.35 * smoothstep(8.0, 14.0, T) * bell(ai, 0.55, 0.35) + 0.1 * smoothstep(0.0, 1.0, rock)) * (stand < 0.5 ? 0.3 : 1.0); // lone trees are trees
-	w[7] = 0.9 * wet * smoothstep(3.0, 8.0, T) + 0.6 * bell(T, 1.0, 3.0) * smoothstep(0.4, 0.8, ai);
-	w[8] = smoothstep(20.0, 24.0, T) * smoothstep(1.1, 1.6, ai) * 2.0;
-	w[9] = smoothstep(18.0, 22.0, T) * bell(ai, 0.35, 0.2);
-	w[10] = smoothstep(14.0, 20.0, T) * (1.0 - smoothstep(0.12, 0.3, ai)) * 0.6;
 	float total = 0.0;
+	for (int s = 0; s < 11; s++) w[s] = species_weight(s, T, ai, wet, rock, stand, garden);
 	for (int s = 0; s < 11; s++) total += w[s];
 	if (total < 1e-4 && scrub <= 0.0) return g;
 
@@ -168,6 +225,8 @@ vec3 crowns(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stan
 	if (temperature_now(T) + rf_snow_shift < -1.0 && n.y > 0.35 + 0.3 * unit(rehash(bh, 11u))) col = vec3(0.92, 0.94, 0.98);
 	return col;
 }
+
+#endif
 
 float canopy_closure(float T, float ai, float wet, float rock) {
 	float warm = smoothstep(12.0, 16.0, T);

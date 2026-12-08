@@ -358,20 +358,20 @@ void fragment() {
 			float to_forest = to_pasture + A.g / rest;
 			if (v < to_urban) {
 				col = mix(mix(vec3(0.63, 0.58, 0.50), vec3(0.55, 0.52, 0.48), step(0.6, grain(p, 4.0, 71u))), vec3(0.64, 0.42, 0.30), laterite * 0.8);
-				col = crowns(p, col, T, ai, wet, rock, rf_garden_trees * 0.3, 0.0, true);
+				col = trees(p, col, T, ai, wet, rock, rf_garden_trees * 0.3, 0.0, true);
 			} else if (v < to_pasture) {
 				vec3 graze = mix(vec3(0.60, 0.66, 0.36), vec3(0.66, 0.64, 0.42), smoothstep(0.4, 1.2, ai) * rf_drought * 0.5 + 0.2);
-				col = crowns(p, graze * (0.95 + 0.1 * step(0.7, grain(p, 4.0, 61u))), T, ai, wet, rock, rf_lone_trees, 0.0, false);
+				col = trees(p, graze * (0.95 + 0.1 * step(0.7, grain(p, 4.0, 61u))), T, ai, wet, rock, rf_lone_trees, 0.0, false);
 			} else if (v < to_forest) {
 				vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), grain(p, 6.0, 51u));
 				floor_col = mix(floor_col, floor_col * vec3(1.05, 1.22, 0.85), laterite);
-				col = crowns(p, mix(natural_ground(T, ai, wet, p) * 0.8, floor_col, canopy_closure(T, ai, wet, rock)), T, ai, wet, rock, 1.0, 0.0, false);
+				col = trees(p, mix(natural_ground(T, ai, wet, p) * 0.8, floor_col, canopy_closure(T, ai, wet, rock)), T, ai, wet, rock, 1.0, 0.0, false);
 			} else {
 				// open country: bare rock where the ground is rocky, scrub and the odd tree elsewhere
 				vec3 rock_col = mix(vec3(0.55, 0.52, 0.48), vec3(0.66, 0.62, 0.56), grain(p, 14.0, 41u));
 				rock_col = mix(rock_col, vec3(0.45, 0.42, 0.40), smoothstep(0.9, 1.6, slope));
 				float scrub = rf_shrubs * 0.35 * smoothstep(0.15, 0.5, ai) * smoothstep(4.0, 12.0, T);
-				col = crowns(p, v2 < rock ? rock_col : natural_ground(T, ai, wet, p), T, ai, wet, rock, rf_lone_trees, scrub, false);
+				col = trees(p, v2 < rock ? rock_col : natural_ground(T, ai, wet, p), T, ai, wet, rock, rf_lone_trees, scrub, false);
 			}
 		}
 
