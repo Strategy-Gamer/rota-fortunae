@@ -268,7 +268,7 @@ func _invalidate(land: Array[Rect2], roads: Array[Rect2], what: String) -> void:
 		"what": what, "rects": rects, "share": minf(area / map.get_area(), 1.0),
 		"pages_reached": pages.invalidate(land),
 		"ribbons_reached": ribbons.invalidate(rects),
-		"chunks_reached": chunks.invalidate(rects),
+		"chunks_reached": chunks.invalidate(land),
 		"view_pages": view_pages, "view_chunks": view_chunks, "view_ribbons": view_ribbons,
 		"start_us": Time.get_ticks_usec(),
 		"pages0": pages.generated, "page_ms0": pages.generate_ms,

@@ -439,11 +439,6 @@ std::size_t Planet::ground_cache_bytes() const {
     return ground_cache_count() * static_cast<std::size_t>((PAGE_SIDE + 2) * (PAGE_SIDE + 2) * 2 + PAGE_TEXELS) * sizeof(float);
 }
 
-std::size_t Planet::layout_cache_count() const {
-    std::lock_guard lock(layout_mutex_);
-    return layouts_.order.size();
-}
-
 std::size_t Planet::route_cache_count() const {
     std::lock_guard lock(route_mutex_);
     return routes_.order.size();

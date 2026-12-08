@@ -855,10 +855,6 @@ void Planet::set_params(const Params& p) {
     params_version_.fetch_add(1);
     invalidate({ { -1e30, -1e30, 1e30, 1e30 } }, true);
     {
-        std::lock_guard lock(layout_mutex_);
-        layouts_.clear();
-    }
-    {
         std::lock_guard lock(route_mutex_);
         routes_.clear();
     }

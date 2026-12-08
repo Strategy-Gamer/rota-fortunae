@@ -117,14 +117,7 @@ struct Label {
 struct Route {
     std::vector<double> x, z;
     int kind = 0;            // ROUTE_* as in network.h
-    float importance = 0.f;
     std::array<double, 4> box{}; // x0, z0, x1, z1
-};
-
-// A place's streets, plots and buildings, in metres from the place.
-struct Town {
-    Settlement layout;
-    std::vector<Building> buildings;
 };
 
 struct Stats {
@@ -132,7 +125,6 @@ struct Stats {
     std::atomic<std::uint64_t> ground_hits{ 0 };
     std::atomic<std::uint64_t> chunks_built{ 0 }, chunk_ms_x1000{ 0 };
     std::atomic<std::uint64_t> ribbons_built{ 0 }, ribbon_ms_x1000{ 0 };
-    std::atomic<std::uint64_t> layouts_grown{ 0 }, layout_hits{ 0 }, layout_ms_x1000{ 0 };
     std::atomic<std::uint64_t> routes_refined{ 0 }, route_hits{ 0 }, route_ms_x1000{ 0 };
     std::atomic<std::uint64_t> river_polylines{ 0 };
 };
@@ -170,7 +162,7 @@ public:
     // out of date where they come within its reach (below).
     struct StateReach {
         std::vector<std::array<double, 4>> land;   // the location's pixels and seat: ground pages, objects and roads
-        std::vector<std::array<double, 4>> roads;  // neighbours whose road changed class: only roads and towns
+        std::vector<std::array<double, 4>> roads;  // neighbours whose road changed class: only roads
     };
     WorldState::Location state(std::uint32_t id) const;
     StateReach set_state(std::uint32_t id, const WorldState::Location& s);
@@ -215,12 +207,10 @@ public:
     std::size_t page_cache_bytes() const;
     std::size_t ground_cache_count() const;
     std::size_t ground_cache_bytes() const;
-    std::size_t layout_cache_count() const;
     std::size_t route_cache_count() const;
     std::size_t river_cache_count() const;
     std::size_t page_cache_capacity = 1536;
     std::size_t ground_cache_capacity = 1024;
-    std::size_t layout_cache_capacity = 2048;
     std::size_t route_cache_capacity = 8192;
     std::size_t river_cache_capacity = 8192;
     std::size_t river_node_count() const { return rivers_.size(); }
@@ -318,9 +308,6 @@ private:
     };
     Lru<std::shared_ptr<const GroundPage>> grounds_;  // under page_mutex_, keyed as pages
     std::uint64_t ground_invalidations_ = 0;
-    mutable std::mutex layout_mutex_;
-    Lru<std::shared_ptr<const CachedLayout>> layouts_;
-    Lru<std::shared_ptr<const Town>> towns_;
     mutable std::mutex route_mutex_;
     Lru<std::shared_ptr<const Route>> routes_;
     mutable std::mutex river_mutex_;
@@ -361,7 +348,6 @@ private:
 
     // --- places and routes (places.cpp). "Locked" helpers expect the caller to hold state_mutex_. ---
     int village_columns(const Params& p) const;
-    double link_reach(const Params& p) const;  // how far past a rectangle villages' tracks are looked for
     bool village_at_locked(int gi, int gj, const Params& p, float era, Place& out) const;
     Place seat_place_locked(std::uint32_t loc, const Params& p, float era) const;
     float site_suitability(double x, double z) const;
@@ -372,14 +358,12 @@ private:
     int edge_kind_locked(int edge, float era) const;
     bool edge_rail_locked(int edge, float era, const Params& p) const;
     std::shared_ptr<const Route> trunk_half(int edge, bool from_b, int kind);
-    std::shared_ptr<const Route> village_link(const Place& v, const Params& p);
     struct RouteRef {
         std::shared_ptr<const Route> route;
         double shift = 0.0;   // add to x to bring the route next to the query
-        int last_level = MAX_SYMBOL_LEVEL; // a trunk route's: see last_symbol_level
+        int last_level = MAX_SYMBOL_LEVEL; // see last_symbol_level
     };
-    void routes_in(double x0, double z0, double x1, double z1, bool links, std::vector<RouteRef>& out);
-    std::shared_ptr<const Town> town(const Place& pl);
+    void routes_in(double x0, double z0, double x1, double z1, std::vector<RouteRef>& out);
     double near_x(double x, double ref) const;   // x moved by whole world widths to within half a width of ref
     // How much a location's vegetation and topography classes favour fields and forest, 0..1.
     static float farm_classes(const LocationGeo& g);

@@ -163,7 +163,7 @@ double PlanetWorld::ribbon_tile_size(int band) const { return pl::ribbon_tile_si
 
 Array PlanetWorld::ribbon_tile(int what, int band, int tx, int tz) {
     ERR_FAIL_COND_V(!planet_->loaded(), Array());
-    ERR_FAIL_INDEX_V(what, 5, Array());
+    ERR_FAIL_INDEX_V(what, 3, Array());
     ERR_FAIL_INDEX_V(band, pl::RIBBON_BANDS, Array());
     return ribbon_to_arrays(planet_->ribbon_tile(what, band, tx, tz));
 }
@@ -320,9 +320,6 @@ Dictionary PlanetWorld::stats() {
     d["chunk_ms"] = s.chunk_ms_x1000.load() / 1000.0;
     d["ribbons_built"] = static_cast<int64_t>(s.ribbons_built.load());
     d["ribbon_ms"] = s.ribbon_ms_x1000.load() / 1000.0;
-    d["towns_laid_out"] = static_cast<int64_t>(s.layouts_grown.load());
-    d["town_hits"] = static_cast<int64_t>(s.layout_hits.load());
-    d["town_ms"] = s.layout_ms_x1000.load() / 1000.0;
     d["routes_refined"] = static_cast<int64_t>(s.routes_refined.load());
     d["route_hits"] = static_cast<int64_t>(s.route_hits.load());
     d["route_ms"] = s.route_ms_x1000.load() / 1000.0;
@@ -333,7 +330,6 @@ Dictionary PlanetWorld::stats() {
     d["ground_cache"] = static_cast<int64_t>(planet_->ground_cache_count());
     d["ground_hits"] = static_cast<int64_t>(s.ground_hits.load());
     d["ground_cache_mb"] = planet_->ground_cache_bytes() / 1048576.0;
-    d["town_cache"] = static_cast<int64_t>(planet_->layout_cache_count());
     d["route_cache"] = static_cast<int64_t>(planet_->route_cache_count());
     d["river_cache"] = static_cast<int64_t>(planet_->river_cache_count());
     d["macro_mb"] = planet_->macro_bytes() / 1048576.0;

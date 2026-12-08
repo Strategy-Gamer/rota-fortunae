@@ -24,7 +24,7 @@ const COLUMNS := ["scenario", "leg", "frames", "seconds", "mean_ms", "p50_ms", "
 	"gpu_mean_ms", "gpu_p95_ms", "gpu_max_ms", "script_mean_ms", "script_max_ms", "pages_max_ms", "chunks_max_ms", "ribbons_max_ms",
 	"labels_max_ms", "upload_ms_max", "coverage", "full_frames", "latency_mean_ms", "latency_p95_ms", "latency_max_ms", "settle_ms",
 	"pages_built", "page_ms", "pages_wasted", "chunks_built", "chunk_ms", "ribbons_built", "ribbon_ms", "pending_max",
-	"towns", "town_ms", "routes", "route_ms", "pages_resident_max", "vt_mb", "page_cache_mb", "ground_cache_mb", "macro_mb",
+	"routes", "route_ms", "pages_resident_max", "vt_mb", "page_cache_mb", "ground_cache_mb", "macro_mb",
 	"godot_static_mb", "vram_mb"]
 const LATE_MS := 16.7            # a frame that misses 60 Hz
 const HITCH_MS := 33.4           # two frames at 60 Hz
@@ -260,7 +260,7 @@ func _counters() -> Dictionary:
 		"uploads": _view.pages.uploads, "upload_ms": _view.pages.upload_ms,
 		"chunks": _view.chunks.builds, "chunk_ms": _view.chunks.build_ms_total,
 		"ribbons": _view.ribbons.builds, "ribbon_ms": _view.ribbons.build_ms,
-		"towns": b.towns_laid_out, "town_ms": b.town_ms, "routes": b.routes_refined, "route_ms": b.route_ms,
+		"routes": b.routes_refined, "route_ms": b.route_ms,
 	}
 
 func _row(scenario: String, leg: String, times: PackedFloat64Array, settle_ms: float, c0: Dictionary, upload_max: float, resident_max: int) -> Dictionary:
@@ -282,7 +282,6 @@ func _row(scenario: String, leg: String, times: PackedFloat64Array, settle_ms: f
 		"upload_ms_max": snappedf(upload_max, 0.01),
 		"chunks_built": c1.chunks - c0.chunks, "chunk_ms": snappedf(c1.chunk_ms - c0.chunk_ms, 0.1),
 		"ribbons_built": c1.ribbons - c0.ribbons, "ribbon_ms": snappedf(c1.ribbon_ms - c0.ribbon_ms, 0.1),
-		"towns": c1.towns - c0.towns, "town_ms": snappedf(c1.town_ms - c0.town_ms, 0.1),
 		"routes": c1.routes - c0.routes, "route_ms": snappedf(c1.route_ms - c0.route_ms, 0.1),
 		"pages_resident_max": resident_max, "vt_mb": snappedf(_view.pages.vram_bytes() / 1048576.0, 0.1),
 		"page_cache_mb": snappedf(st.page_cache_mb, 0.1),

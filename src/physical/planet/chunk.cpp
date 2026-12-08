@@ -19,9 +19,6 @@ namespace {
 using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
-constexpr double TOWN_REACH = 6000.0;      // the farthest a town's streets run from its centre
-constexpr int ROUTE_STREET_KIND = 5;       // ribbon kinds 5..7: town streets by level; ribbon.gdshader matches
-
 // Settlements are symbols at map scale, larger than life: buildings a few pixels each, packed around the
 // place's landmark, the whole shrinking slowly on screen as the view pulls back. rf_object.gdshaderinc
 // mirrors REF_MPP, UNIT_PX and SHRINK.
@@ -341,8 +338,8 @@ double Planet::chunk_reach(int k) const {
     return std::max(pages, BORDER_WANDER + settlement_reach(k));
 }
 
-// A ribbon tile draws the roads and tracks through it and the streets of towns that reach it.
-double Planet::ribbon_reach() const { return BORDER_WANDER + std::max(TOWN_REACH, link_reach(params())); }
+// A ribbon tile draws the roads through it, which stay within BORDER_WANDER of their locations.
+double Planet::ribbon_reach() const { return BORDER_WANDER; }
 
 Ribbon Planet::ribbon_tile(int what, int band, int tx, int tz) {
     const auto t0 = Clock::now();
@@ -397,43 +394,14 @@ Ribbon Planet::ribbon_tile(int what, int band, int tx, int tz) {
                 flush(0.f, 0, nd.km2, true);
             }
         }
-    } else if (what == 3) {
-        std::vector<Place> places;
-        seats_in(x0 - TOWN_REACH, z0 - TOWN_REACH, x1 + TOWN_REACH, z1 + TOWN_REACH, places);
-        villages_in(x0 - TOWN_REACH, z0 - TOWN_REACH, x1 + TOWN_REACH, z1 + TOWN_REACH, params(), places);
-        for (const Place& pl : places) {
-            const double r = pl.radius * 1.6 + 300.0;
-            if (pl.x + r < x0 || pl.x - r > x1 || pl.z + r < z0 || pl.z - r > z1) continue;
-            const auto t = town(pl);
-            const Settlement& S = t->layout;
-            if (S.built == 0) continue;
-            const float reach = S.radius + 15.f;
-            for (const Street& st : S.streets) {
-                if (st.road) continue;
-                for (std::size_t i = 0; i + 1 < st.x.size() && st.rank[i + 1] < reach; ++i) {
-                    const double ax = pl.x + st.x[i], az = pl.z + st.z[i];
-                    if (!in_tile(ax, az)) {
-                        flush(st.width, ROUTE_STREET_KIND + st.level, S.population, false);
-                        continue;
-                    }
-                    if (xs.empty()) {
-                        xs.push_back(static_cast<float>(ax - x0));
-                        zs.push_back(static_cast<float>(az - z0));
-                    }
-                    xs.push_back(static_cast<float>(pl.x + st.x[i + 1] - x0));
-                    zs.push_back(static_cast<float>(pl.z + st.z[i + 1] - z0));
-                }
-                flush(st.width, ROUTE_STREET_KIND + st.level, S.population, false);
-            }
-        }
     } else {
         std::vector<RouteRef> routes;
-        routes_in(x0, z0, x1, z1, what == 4, routes);
+        routes_in(x0, z0, x1, z1, routes);
         for (const RouteRef& rr : routes) {
             const Route& r = *rr.route;
-            if (what != (r.kind == ROUTE_RAIL ? 2 : (r.kind == ROUTE_TRACK ? 4 : 1))) continue;
-            const float width = r.kind == ROUTE_HIGHWAY ? 12.f : (r.kind == ROUTE_ROAD ? 6.f : (r.kind == ROUTE_RAIL ? 5.f : 3.5f));
-            const float importance = r.kind == ROUTE_TRACK ? r.importance : static_cast<float>(rr.last_level);
+            if (what != (r.kind == ROUTE_RAIL ? 2 : 1)) continue;
+            const float width = r.kind == ROUTE_HIGHWAY ? 12.f : (r.kind == ROUTE_ROAD ? 6.f : 5.f);
+            const float importance = static_cast<float>(rr.last_level);
             const std::size_t n = r.x.size();
             for (std::size_t i = 0; i < n; i += stride) {
                 const std::size_t j = std::min(i + stride, n - 1);

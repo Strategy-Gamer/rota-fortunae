@@ -1017,7 +1017,7 @@ func _streaming_lines(st: Dictionary) -> Array:
 		"uploads %d (%.2f ms avg) · evictions %d · %.1f ms per page made" % [st.page_uploads, st.page_upload_ms_avg, st.page_evictions, st.page_generate_ms_avg],
 		"backend page cache %d of %d (%.0f MB) · %d hits, %d made, %d waited on" % [b.page_cache, b.page_cache_capacity, b.page_cache_mb, b.page_hits, b.pages_generated, b.page_waits],
 		"ground cache %d pages (%.0f MB) · %d hits" % [b.ground_cache, b.ground_cache_mb, b.ground_hits],
-		"towns laid out %d (%d cached, %d hits) · routes %d cached · rivers %d cached" % [b.towns_laid_out, b.town_cache, b.town_hits, b.route_cache, b.river_cache],
+		"routes %d cached · rivers %d cached" % [b.route_cache, b.river_cache],
 		"chunks %d cached, %d visible, %d pending · %d instances · %.1f ms per build" % [st.chunks, st.chunks_visible, st.chunks_pending, st.instances_visible, st.chunk_build_ms_avg],
 		"ribbon tiles %d cached, %d visible, %d pending · %.1f ms per build" % [st.ribbon_tiles, st.ribbon_tiles_visible, st.ribbons_pending, st.ribbon_build_ms_avg],
 		"memory: ground pages %.0f MB VRAM · map data %.0f MB · page and ground caches %.0f MB · Godot heap %.0f MB" % [

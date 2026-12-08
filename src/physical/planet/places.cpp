@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstring>
 #include <limits>
 #include <queue>
 
@@ -15,7 +14,6 @@ namespace rota::physical::planet {
 
 using noise::lerp;
 using noise::saturate;
-using noise::smoothstep;
 
 namespace {
 
@@ -24,20 +22,8 @@ double ms_since(Clock::time_point t) { return std::chrono::duration<double, std:
 
 constexpr int BIN_PX = 16;              // seat and location bins, in sim pixels
 constexpr double ROAD_STEP = 250.0;     // metres between a trunk road's refined points
-constexpr double TRACK_STEP = 80.0;
-constexpr double LINK_GATHER = 2.5;     // village spacings past a rectangle within which villages' tracks are looked for
 constexpr int DX8[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
 constexpr int DY8[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
-
-std::uint64_t mix64(std::uint64_t h, std::uint64_t v) {
-    h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-    return h * 0xff51afd7ed558ccdULL;
-}
-std::uint64_t mixf(std::uint64_t h, float v) {
-    std::uint32_t bits;
-    std::memcpy(&bits, &v, 4);
-    return mix64(h, bits);
-}
 
 void chaikin(std::vector<double>& x, std::vector<double>& z) {
     if (x.size() < 3) return;
@@ -374,7 +360,6 @@ std::shared_ptr<const Route> Planet::trunk_half(int edge, bool from_b, int kind)
         }
         densify(X, Z, 4);
     }
-    route->importance = 1.f;
     finish(*route);
     stats_.routes_refined.fetch_add(1);
     stats_.route_ms_x1000.fetch_add(static_cast<std::uint64_t>(ms_since(t0) * 1000.0));
@@ -384,127 +369,7 @@ std::shared_ptr<const Route> Planet::trunk_half(int edge, bool from_b, int kind)
     return made;
 }
 
-std::shared_ptr<const Route> Planet::village_link(const Place& v, const Params& p) {
-    // the village's neighbours and seat depend only on its own location's state
-    const float era_now = era();
-    WorldState::Location ls = state(v.location);
-    std::uint64_t key = mix64(2ULL << 60, v.seed);
-    for (const float f : { ls.population, ls.infrastructure, era_now }) key = mixf(key, f);
-    key = mix64(key, params_version_.load());
-    key = (key & ~(15ULL << 60)) | (2ULL << 60);
-    {
-        std::lock_guard lock(route_mutex_);
-        if (const auto* hit = routes_.get(key)) {
-            stats_.route_hits.fetch_add(1);
-            return *hit;
-        }
-    }
-    const auto t0 = Clock::now();
-    const int cols = village_columns(p);
-    const double cw = width_m() / cols, sp = p.human.village_spacing;
-    const double vx = wrap_x(v.x);
-    const int gi = static_cast<int>(std::floor(vx / cw)), gj = static_cast<int>(std::floor(v.z / sp));
-    Place seat, target;
-    bool have = false;
-    {
-        std::shared_lock lock(state_mutex_);
-        seat = seat_place_locked(v.location, p, era_now);
-        auto seat_d = [&](double x, double z) {
-            double dx = std::fabs(x - seat.x);
-            dx = std::min(dx, width_m() - dx);
-            return std::hypot(dx, z - seat.z);
-        };
-        const double mine = seat_d(vx, v.z);
-        double best = 1e300, any_best = 1e300;
-        Place any;
-        bool have_any = false;
-        for (int dj = -2; dj <= 2; ++dj) {
-            for (int di = -2; di <= 2; ++di) {
-                if (di == 0 && dj == 0) continue;
-                Place o;
-                const int wi = (((gi + di) % cols) + cols) % cols;
-                if (!village_at_locked(wi, gj + dj, p, era_now, o) || o.location != v.location) continue;
-                o.x = near_x(o.x, vx);
-                const double d = std::hypot(o.x - vx, o.z - v.z);
-                if (seat_d(o.x, o.z) < mine && d < best) {
-                    best = d;
-                    target = o;
-                    have = true;
-                }
-                if (d < any_best) {
-                    any_best = d;
-                    any = o;
-                    have_any = true;
-                }
-            }
-        }
-        if (!have && mine < 6.0 * sp) {
-            target = seat;
-            target.x = near_x(seat.x, vx);
-            have = true;
-        } else if (!have && have_any) {
-            target = any;
-            have = true;
-        }
-    }
-    auto route = std::make_shared<Route>();
-    route->kind = ROUTE_TRACK;
-    route->importance = v.population;
-    if (have) {
-        std::vector<double>& X = route->x;
-        std::vector<double>& Z = route->z;
-        X = { vx, target.x };
-        Z = { v.z, target.z };
-        resample(X, Z, TRACK_STEP);
-        const std::size_t n = X.size();
-        std::vector<float> H(n);
-        auto height_cost = [&](double x, double z, float& h) {
-            float wl;
-            ground(x, z, 64.0, p, h, wl, nullptr);
-            return wl > h ? 1e5f : 0.f;
-        };
-        for (std::size_t i = 0; i < n; ++i) height_cost(X[i], Z[i], H[i]);
-        for (int it = 0; it < 2; ++it) {
-            for (std::size_t i = 1; i + 1 < n; ++i) {
-                const double tx = X[i + 1] - X[i - 1], tz = Z[i + 1] - Z[i - 1];
-                const double tl = std::max(1e-6, std::hypot(tx, tz));
-                const double nx = -tz / tl, nz = tx / tl;
-                const double mx = 0.5 * (X[i - 1] + X[i + 1]), mz = 0.5 * (Z[i - 1] + Z[i + 1]);
-                float best = std::numeric_limits<float>::max();
-                double bx = X[i], bz = Z[i];
-                float bh = H[i];
-                for (int o = -2; o <= 2; ++o) {
-                    const double cx = X[i] + nx * o * 40.0, cz = Z[i] + nz * o * 40.0;
-                    float h;
-                    float c = height_cost(cx, cz, h);
-                    c += 1.5f * (std::fabs(h - H[i - 1]) + std::fabs(H[i + 1] - h));
-                    c += static_cast<float>(((cx - mx) * (cx - mx) + (cz - mz) * (cz - mz)) * 0.004);
-                    if (c < best) {
-                        best = c;
-                        bx = cx;
-                        bz = cz;
-                        bh = h;
-                    }
-                }
-                X[i] = bx;
-                Z[i] = bz;
-                H[i] = bh;
-            }
-        }
-        densify(X, Z, 2);
-    }
-    finish(*route);
-    stats_.routes_refined.fetch_add(1);
-    stats_.route_ms_x1000.fetch_add(static_cast<std::uint64_t>(ms_since(t0) * 1000.0));
-    std::shared_ptr<const Route> made = route;
-    std::lock_guard lock(route_mutex_);
-    routes_.put(key, made, route_cache_capacity);
-    return made;
-}
-
-double Planet::link_reach(const Params& p) const { return LINK_GATHER * p.human.village_spacing; }
-
-void Planet::routes_in(double x0, double z0, double x1, double z1, bool links, std::vector<RouteRef>& out) {
+void Planet::routes_in(double x0, double z0, double x1, double z1, std::vector<RouteRef>& out) {
     const Params p = params();
     const float era_now = era();
     auto keep = [&](const std::shared_ptr<const Route>& r, int last_level) {
@@ -534,148 +399,6 @@ void Planet::routes_in(double x0, double z0, double x1, double z1, bool links, s
         }
     }
     for (const Want& w : want) keep(trunk_half(w.edge, w.from_b, w.kind), w.last_level);
-    if (links) {
-        const double reach = link_reach(p);
-        std::vector<Place> villages;
-        villages_in(x0 - reach, z0 - reach, x1 + reach, z1 + reach, p, villages);
-        for (const Place& v : villages) keep(village_link(v, p), MAX_SYMBOL_LEVEL);
-    }
-}
-
-std::shared_ptr<const Town> Planet::town(const Place& pl) {
-    const Params p = params();
-    const float era_now = era();
-    const WorldState::Location ls = state(pl.location);
-    std::vector<int> edges;
-    std::vector<int> kinds;
-    if (pl.seat) {
-        std::shared_lock lock(state_mutex_);
-        for (const int e : loc_edges_[pl.location]) {
-            edges.push_back(e);
-            kinds.push_back(edge_kind_locked(e, era_now));
-        }
-    }
-    std::uint64_t key = mix64(3ULL << 60, pl.seed);
-    for (const float f : { pl.population, era_now, ls.wealth, ls.industry, ls.population, ls.infrastructure }) key = mixf(key, f);
-    key = mix64(key, params_version_.load());
-    for (const int k : kinds) key = mix64(key, static_cast<std::uint64_t>(k));
-    {
-        std::lock_guard lock(layout_mutex_);
-        if (const auto* hit = towns_.get(key)) {
-            stats_.layout_hits.fetch_add(1);
-            return *hit;
-        }
-    }
-    const auto t0 = Clock::now();
-
-    // roads through town, in metres from it
-    std::vector<std::vector<float>> road_points;
-    auto add_route = [&](const Route& r) {
-        if (r.x.empty()) return;
-        const double shift = near_x(r.x[0], pl.x) - r.x[0];
-        std::vector<float> pts;
-        for (std::size_t i = 0; i < r.x.size(); ++i) {
-            pts.push_back(static_cast<float>(r.x[i] + shift - pl.x));
-            pts.push_back(static_cast<float>(r.z[i] - pl.z));
-        }
-        road_points.push_back(std::move(pts));
-    };
-    for (std::size_t i = 0; i < edges.size(); ++i) add_route(*trunk_half(edges[i], edges_[static_cast<std::size_t>(edges[i])].b == pl.location, kinds[i]));
-    if (!pl.seat) add_route(*village_link(pl, p));
-    std::vector<std::array<float, 4>> road_box(road_points.size());
-    for (std::size_t ri = 0; ri < road_points.size(); ++ri) {
-        auto& bx = road_box[ri];
-        bx = { 1e30f, 1e30f, -1e30f, -1e30f };
-        for (std::size_t k = 0; k + 1 < road_points[ri].size(); k += 2) {
-            bx[0] = std::min(bx[0], road_points[ri][k]);
-            bx[1] = std::min(bx[1], road_points[ri][k + 1]);
-            bx[2] = std::max(bx[2], road_points[ri][k]);
-            bx[3] = std::max(bx[3], road_points[ri][k + 1]);
-        }
-    }
-
-    // the ground around the place, sampled lazily on the level-0 page grid
-    constexpr float CELL = static_cast<float>(TEXEL0_M);
-    const float reach = settlement_radius(pl.population, p.human, era_now) * 1.8f + 200.f;
-    const int n = static_cast<int>(std::ceil(2.f * reach / CELL)) + 3;
-    const int half = n / 2;
-    std::vector<float> gh(static_cast<std::size_t>(n) * n, std::numeric_limits<float>::quiet_NaN()), gw(gh.size());
-    auto node = [&](int i, int j, float& h, float& wl) {
-        i = std::clamp(i, 0, n - 1);
-        j = std::clamp(j, 0, n - 1);
-        const std::size_t k = static_cast<std::size_t>(j) * n + i;
-        if (std::isnan(gh[k])) ground(pl.x + (i - half) * CELL, pl.z + (j - half) * CELL, 2.0 * TEXEL0_M, p, gh[k], gw[k], nullptr);
-        h = gh[k];
-        wl = gw[k];
-    };
-    auto field = [&](float x, float z, float& h, float& wl, float& slope) {
-        const float u = x / CELL + half, v = z / CELL + half;
-        const int i = static_cast<int>(std::floor(u)), j = static_cast<int>(std::floor(v));
-        const float tx = u - i, tz = v - j;
-        float h00, h10, h01, h11, w00, w10, w01, w11;
-        node(i, j, h00, w00);
-        node(i + 1, j, h10, w10);
-        node(i, j + 1, h01, w01);
-        node(i + 1, j + 1, h11, w11);
-        h = lerp(lerp(h00, h10, tx), lerp(h01, h11, tx), tz);
-        wl = lerp(lerp(w00, w10, tx), lerp(w01, w11, tx), tz);
-        const float gx = (lerp(h10, h11, tz) - lerp(h00, h01, tz)) / CELL, gz = (lerp(h01, h11, tx) - lerp(h00, h10, tx)) / CELL;
-        slope = std::sqrt(gx * gx + gz * gz);
-    };
-    LayoutGround g;
-    g.street_ok = [&](float x, float z) {
-        float h, wl, sl;
-        field(x, z, h, wl, sl);
-        return h > wl && sl <= 0.32f;
-    };
-    g.plot_ok = [&](float x, float z) {
-        float h, wl, sl;
-        field(x, z, h, wl, sl);
-        // the planet's coastal plains lie within a metre of the sea for hundreds of metres, so a house
-        // needs only the ground the view draws dry, or its town stops short of the waterfront
-        return h >= wl + 0.3f && sl <= 0.45f;
-    };
-    g.dry = [&](float x, float z) {
-        float h, wl, sl;
-        field(x, z, h, wl, sl);
-        return h > wl;
-    };
-    g.shore = [&](float x, float z) { return std::max(0.f, coast_distance(pl.x + x, pl.z + z, 64.0, p.coast_wander)); };
-
-    auto made = std::make_shared<Town>();
-    Settlement& S = made->layout;
-    S.population = pl.population;
-    S.seed = pl.seed;
-    S.location = static_cast<int>(pl.location);
-    const LocationGeo& lg = locs_[pl.location];
-    if (pl.seat) {
-        S.name = lg.name;
-        S.named = true;
-        S.port = lg.port;
-        S.has_port_site = lg.port;
-        S.port_x = lg.port_dx;
-        S.port_z = lg.port_dz;
-        S.port_angle = lg.port_angle;
-        S.fortified = pl.population > 4000.f && era_now < 3.f && unit(rehash(pl.seed, 5)) < 0.5f;
-    }
-    bool reused = false;
-    const std::uint64_t lkey = grow_layout(S, p.human, era_now, road_points, road_box, g, [&](std::uint64_t k) -> const CachedLayout* {
-        std::lock_guard lock(layout_mutex_);
-        const auto* hit = layouts_.get(k);
-        reused = hit != nullptr;
-        return hit ? hit->get() : nullptr;
-    });
-    if (lkey != 0 && !reused) {
-        std::lock_guard lock(layout_mutex_);
-        layouts_.put(lkey, std::make_shared<const CachedLayout>(CachedLayout{ S.streets, S.plots }), layout_cache_capacity);
-    }
-    settlement_buildings(S, 0, ls.wealth, ls.industry, era_now, g, made->buildings);
-    stats_.layouts_grown.fetch_add(1);
-    stats_.layout_ms_x1000.fetch_add(static_cast<std::uint64_t>(ms_since(t0) * 1000.0));
-    std::shared_ptr<const Town> out = made;
-    std::lock_guard lock(layout_mutex_);
-    towns_.put(key, out, layout_cache_capacity);
-    return out;
 }
 
 }

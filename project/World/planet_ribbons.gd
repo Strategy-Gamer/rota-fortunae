@@ -1,16 +1,13 @@
 class_name PlanetRibbons
 extends RefCounted
 
-## Rivers, roads, railways, town streets and tracks of the planet, as square tiles around the view.
+## Rivers, roads and railways of the planet, as square tiles around the view.
 ## One band of tile size suits each zoom (coarser bands carry only the larger rivers); tiles are built
 ## on worker threads, kept least-recently-used, and drawn relative to the floating origin. While a new
 ## band fills in, the old one stays on screen.
 
 const ROADS_MAX_BAND := 3        # the coarsest tiles roads and railways are built in
 const ROADS_MAX_LEVEL := 8       # symbol levels that draw them; the ribbon shader thins them out before
-const TRACKS_MAX_LEVEL := 3      # symbol levels that draw tracks between villages
-const STREETS_MAX_LEVEL := 1     # and town streets
-const MATERIAL_OF := [0, 1, 2, 1, 1]  # backend kind -> ribbon shader `what`: streets and tracks draw as roads
 
 var planet                       # PlanetWorld
 var scenario: RID
@@ -51,10 +48,6 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 	if level <= ROADS_MAX_LEVEL:
 		_bands[1] = mini(_band, ROADS_MAX_BAND)
 		_bands[2] = _bands[1]
-	if level <= TRACKS_MAX_LEVEL:
-		_bands[4] = _band
-	if level <= STREETS_MAX_LEVEL:
-		_bands[3] = _band
 	_needed.clear()
 	for what in _bands:
 		var band: int = _bands[what]
@@ -114,7 +107,7 @@ func _apply_results() -> void:
 			var inst := RenderingServer.instance_create2(mesh.get_rid(), scenario)
 			RenderingServer.instance_set_transform(inst, _corner(t))
 			RenderingServer.instance_set_custom_aabb(inst, AABB(Vector3(-size * 0.5, -1e5, -size * 0.5), Vector3(size * 2.0, 2e5, size * 2.0)))
-			RenderingServer.instance_geometry_set_material_override(inst, materials[MATERIAL_OF[v[0]]])
+			RenderingServer.instance_geometry_set_material_override(inst, materials[v[0]])
 			RenderingServer.instance_geometry_set_cast_shadows_setting(inst, RenderingServer.SHADOW_CASTING_SETTING_OFF)
 			RenderingServer.instance_set_visible(inst, false)
 			t.mesh = mesh
