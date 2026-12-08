@@ -202,7 +202,7 @@ Dictionary PlanetWorld::location_info(int location) const {
     static const char* KOPPEN[pl::K_COUNT] = { "ocean", "tropical wet", "savanna", "desert", "steppe", "mediterranean", "humid subtropical", "oceanic", "continental",
         "subarctic", "polar" };
     static const char* CLIMATE[6] = { "", "tropical", "arid", "temperate", "continental", "polar" };
-    static const char* VEG[6] = { "", "barren", "sparse", "lush", "forested", "jungle" };
+    static const char* VEG[pl::VEG_COUNT] = { "", "barren", "sparse", "grassland", "lush", "woods", "forested", "jungle" };
     static const char* TOPO[6] = { "", "dunes", "flatland", "hills", "mountains", "wetlands" };
     const pl::LocationGeo& g = planet_->location(static_cast<std::uint32_t>(location));
     Dictionary d;

@@ -25,7 +25,7 @@ ARID = {"arid", "cold_arid", "hot_semi_arid", "cold_semi_arid"}
 # EU5's classes -> the game's
 CLIMATE = {"tropical": "tropical", "subtropical": "temperate", "oceanic": "temperate", "mediterranean": "temperate",
            "continental": "continental", "subpolar": "polar", "arctic": "polar", **{c: "arid" for c in ARID}}
-VEGETATION = {"desert": "barren", "sparse": "sparse", "grasslands": "lush", "farmland": "lush", "woods": "forested",
+VEGETATION = {"desert": "barren", "sparse": "sparse", "grasslands": "grassland", "farmland": "lush", "woods": "woods",
               "forest": "forested", "jungle": "jungle"}
 TOPOGRAPHY = {"flatland": "flatland", "salt_pans": "flatland", "atoll": "flatland", "hills": "hills", "plateau": "hills",
               "mesa": "hills", "mountains": "mountains", "mountain": "mountains", "wetlands": "wetlands", "dune": "dunes", "ocean": "ocean",

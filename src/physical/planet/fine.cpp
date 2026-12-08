@@ -365,22 +365,28 @@ std::uint32_t Planet::location_at(double x, double z) const {
 }
 
 float Planet::farm_classes(const LocationGeo& g) {
-    static constexpr float VEG_FARM[6] = { 0.f, 0.05f, 0.35f, 1.f, 0.75f, 0.45f };
+    static constexpr float VEG_FARM[VEG_COUNT] = { 0.f, 0.05f, 0.35f, 1.f, 1.f, 0.75f, 0.75f, 0.45f };
     static constexpr float TOPO_FARM[6] = { 1.f, 0.15f, 1.f, 0.85f, 0.6f, 0.4f };
     return VEG_FARM[g.vegetation] * TOPO_FARM[g.topography];
 }
 
 float Planet::forest_classes(const LocationGeo& g) {
-    static constexpr float VEG_FOREST[6] = { 0.f, 0.03f, 0.3f, 0.8f, 1.15f, 1.3f };
-    return VEG_FOREST[g.vegetation];
+    static constexpr float VEG_FOREST[VEG_COUNT] = { 0.f, 0.02f, 0.25f, 0.08f, 0.65f, 0.95f, 1.2f, 1.25f };
+    static constexpr float SAVANNA = 0.4f; // tropical grassland keeps scattered trees; temperate grassland is open
+    return g.vegetation == VEG_GRASSLAND && g.climate == CL_TROPICAL ? SAVANNA : VEG_FOREST[g.vegetation];
+}
+
+float Planet::summer_warming(const LocationGeo& g) {
+    static constexpr float WARMING[K_COUNT] = { 0.f, 1.f, 3.f, 10.f, 12.f, 9.f, 10.f, 7.f, 13.f, 22.f, 9.f };
+    return WARMING[g.koppen];
 }
 
 float Planet::farm_suitability(float slope, float T, float ai, float rock, float classes) const {
     return (1.f - smoothstep(0.08f, 0.35f, slope)) * smoothstep(0.12f, 0.45f, ai) * smoothstep(1.f, 7.f, T) * (1.f - rock) * classes;
 }
 
-float Planet::wild_woods(float slope, float T, float ai, float rock, float classes) const {
-    return 0.72f * smoothstep(0.3f, 0.95f, ai) * smoothstep(-1.f, 2.f, T) * (1.f - smoothstep(0.9f, 1.5f, slope)) * (1.f - 0.8f * rock) * classes;
+float Planet::wild_woods(float slope, float summer, float ai, float rock, float classes) const {
+    return 0.72f * smoothstep(0.3f, 0.95f, ai) * smoothstep(6.5f, 9.5f, summer) * (1.f - smoothstep(0.9f, 1.5f, slope)) * (1.f - 0.8f * rock) * classes;
 }
 
 // Fields are likelier on low ground already (flatter, warmer) and woods on high ground, so settling
@@ -628,7 +634,7 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
             const float dx = static_cast<float>(std::fmod(xw, DETAIL_PERIOD)), dz = static_cast<float>(std::fmod(z, DETAIL_PERIOD));
             // vegetation and topography classes belong to locations; across a border they blend over a
             // map pixel along a wandering line, so they never meet at a straight pixel edge
-            float farm_c = 0.f, forest_c = 0.f, wetland = 0.f;
+            float farm_c = 0.f, forest_c = 0.f, warming = 0.f, wetland = 0.f;
             {
                 const double cu = (xw + CLASS_WANDER * noise::fbm(dx / 7000.f, dz / 7000.f, 2, 94)) / PIXEL_M - 0.5;
                 const double cv = std::clamp(z + CLASS_WANDER * noise::fbm(dx / 7000.f + 31.7f, dz / 7000.f, 2, 95), 0.0, depth_m()) / PIXEL_M - 0.5;
@@ -640,13 +646,15 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                     const float w = ((k & 1) ? fu : 1.f - fu) * ((k >> 1) ? fv : 1.f - fv);
                     farm_c += w * farm_classes(lg);
                     forest_c += w * forest_classes(lg);
+                    warming += w * summer_warming(lg);
                     wetland += lg.topography == TOPO_WETLANDS ? w : 0.f;
                 }
             }
             float wet = gp->river_wet[o];
             if (wetland > 0.f) wet = std::max(wet, wetland * (0.55f + 0.35f * noise::fbm(dx / 900.f, dz / 900.f, 2, 77)));
             const float ai = bil(moist_) / 100.f * (0.9f + 0.2f * noise::fbm(dx / 30000.f, dz / 30000.f, 2, 91)) + 0.6f * wet;
-            const float alpine = 1.f - smoothstep(-2.5f, 1.5f, T);
+            const float summer = T + warming;
+            const float alpine = 1.f - smoothstep(5.f, 9.f, summer);
             const float rock_noise = 0.15f * noise::fbm(dx / 700.f, dz / 700.f, 3, 92);
             auto rock_at = [&](float sl) {
                 return saturate(std::max(smoothstep(0.6f, 1.2f, sl), alpine * smoothstep(0.15f, 0.55f, sl)) + rock_noise * smoothstep(0.3f, 0.6f, sl));
@@ -679,7 +687,7 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                     const float sl = slopes[k], rk = rocks[k];
                     suit[k] = need / lg.suit_mean * farm_suitability(sl, T, ai, rk, farm_c);
                     psuit[k] = rural * p.human.pasture_per_person * 0.01f * 2.5f * (1.f - smoothstep(0.35f, 0.6f, sl)) * smoothstep(0.08f, 0.3f, ai) * (1.f - rk);
-                    wood[k] = saturate(wild_woods(sl, T, ai, rk, forest_c) * p.forest_cover + 0.25f * wet * smoothstep(4.f, 9.f, T));
+                    wood[k] = saturate(wild_woods(sl, summer, ai, rk, forest_c) * p.forest_cover + 0.25f * wet * smoothstep(4.f, 9.f, T) * std::min(forest_c, 1.f));
                 }
                 // one sample of the land use, on slope k with a village this near
                 auto use = [&](int k, float near, float urb) {
@@ -815,7 +823,7 @@ std::vector<std::pair<std::string, std::string>> Planet::inspect(double x, doubl
     const LocationGeo& g = locs_[l];
     static const char* KOPPEN[K_COUNT] = { "ocean", "tropical wet", "savanna", "desert", "steppe", "mediterranean", "humid subtropical", "oceanic", "continental", "subarctic", "polar" };
     static const char* CLIMATE[6] = { "-", "tropical", "arid", "temperate", "continental", "polar" };
-    static const char* VEG[6] = { "-", "barren", "sparse", "lush", "forested", "jungle" };
+    static const char* VEG[VEG_COUNT] = { "-", "barren", "sparse", "grassland", "lush", "woods", "forested", "jungle" };
     static const char* TOPO[6] = { "-", "dunes", "flatland", "hills", "mountains", "wetlands" };
     auto f = [](double v, int d) {
         char buf[64];

@@ -54,7 +54,7 @@ int last_symbol_level(float townspeople, float town_people);
 
 enum Koppen : std::uint8_t { K_OCEAN, K_TROPICAL_WET, K_SAVANNA, K_DESERT, K_STEPPE, K_MEDITERRANEAN, K_HUMID_SUBTROPICAL, K_OCEANIC, K_CONTINENTAL, K_SUBARCTIC, K_POLAR, K_COUNT };
 enum Climate : std::uint8_t { CL_NONE, CL_TROPICAL, CL_ARID, CL_TEMPERATE, CL_CONTINENTAL, CL_POLAR };
-enum Vegetation : std::uint8_t { VEG_NONE, VEG_BARREN, VEG_SPARSE, VEG_LUSH, VEG_FORESTED, VEG_JUNGLE };
+enum Vegetation : std::uint8_t { VEG_NONE, VEG_BARREN, VEG_SPARSE, VEG_GRASSLAND, VEG_LUSH, VEG_WOODS, VEG_FORESTED, VEG_JUNGLE, VEG_COUNT };
 enum Topography : std::uint8_t { TOPO_NONE, TOPO_DUNES, TOPO_FLAT, TOPO_HILLS, TOPO_MOUNTAINS, TOPO_WETLANDS };
 
 // A location as the renderer knows it: the sim's geography plus locations.csv (mock sim data).
@@ -381,8 +381,9 @@ private:
     // How much a location's vegetation and topography classes favour fields and forest, 0..1.
     static float farm_classes(const LocationGeo& g);
     static float forest_classes(const LocationGeo& g);
+    static float summer_warming(const LocationGeo& g); // warmest month above the annual mean, by Koppen class
     float farm_suitability(float slope, float temp, float ai, float rock, float classes) const;
-    float wild_woods(float slope, float temp, float ai, float rock, float classes) const; // share of untilled ground under trees
+    float wild_woods(float slope, float summer, float ai, float rock, float classes) const; // share of untilled ground under trees
     static void form_shifts(const std::vector<float>& suit, const std::vector<float>& wild, const std::vector<float>& form, LocationGeo& g);
 };
 

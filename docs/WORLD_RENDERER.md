@@ -173,6 +173,13 @@ and a location's vegetation and topography blend into its neighbours' near the b
 location keeps one climate, one vegetation and one topography class, as the design doc gives it;
 variety inside a location comes from elevation, relief, rivers, coasts and settlement.
 
+Vegetation has two classes beyond the design doc's five, taken from EU5: grassland beside lush
+(farmland), and woods beside forested. Grassland is open country, farmed like lush ground but with
+few wild trees however wet it is (the steppe, Pannonia, the Po), except tropical grassland, which
+keeps a savanna's scattered trees; woods are lighter than forest. Trees stop where summers are too
+cold, not winters: the warmest month is the annual mean plus a warming per Köppen class, so the
+taiga is forested and tundra and high mountains are bare.
+
 **Coasts** don't step either. Near the coast, the distance field measures to a B-spline rounding of
 the line between land and sea pixel centres, which keeps every pixel centre on its own side, so a
 one-pixel island or strait survives. Within a texel of the coast the depth runs straight through
@@ -391,7 +398,7 @@ it is replaceable by real sim data without touching the renderer:
 - **`locations.csv`** (from `build_planet.py`): each location's Köppen class (majority of the
   Köppen–Geiger raster over its pixels); climate group, vegetation and topography from the map's
   `provinces_terrain.txt`; mean height, relief, lake level and whether it is coastal. This follows `Planning/Rota Fortunae_ Civilizations.txt`: one
-  climate, one vegetation and one topography per location.
+  climate, one vegetation and one topography per location (with two more vegetation classes, §4.1).
 - **People** (`Planet::mock_state`): a density per climate, vegetation and topography, ×1.25 on
   the coast, with a hashed jitter per location. Agriculture, forestry, infrastructure and wealth
   are hashed within plausible ranges; industry is 0.
