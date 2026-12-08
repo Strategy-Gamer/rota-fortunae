@@ -651,10 +651,11 @@ void Planet::build_places() {
             }
         }
         g.bounds = { x0 * PIXEL_M, y0 * PIXEL_M, x1 * PIXEL_M, y1 * PIXEL_M };
-        if (!geo_.is_land(l)) continue;
-        g.land_km2 = static_cast<float>(px.size()) * px_km2;
+        if (geo_.kind[l] == map::LocationKind::Sea) continue;
         g.suit_mean = std::max(0.03f, suit / static_cast<float>(px.size()));
         form_shifts(suits, wilds, forms, g);
+        if (!geo_.is_land(l)) continue;
+        g.land_km2 = static_cast<float>(px.size()) * px_km2;
 
         // the seat: near the middle, on the coast for a coastal location, by a river if one passes
         double best = -1e30;

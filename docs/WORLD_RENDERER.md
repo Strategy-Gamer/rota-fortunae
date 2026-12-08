@@ -178,7 +178,8 @@ Vegetation has two classes beyond the design doc's five, taken from EU5: grassla
 few wild trees however wet it is (the steppe, Pannonia, the Po), except tropical grassland, which
 keeps a savanna's scattered trees; woods are lighter than forest. Trees stop where summers are too
 cold, not winters: the warmest month is the annual mean plus a warming per Köppen class, so the
-taiga is forested and tundra and high mountains are bare.
+taiga is forested and tundra and high mountains are bare. Impassable land has no people and keeps
+its wild woods.
 
 **Coasts** don't step either. Near the coast, the distance field measures to a B-spline rounding of
 the line between land and sea pixel centres, which keeps every pixel centre on its own side, so a

@@ -642,7 +642,7 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                 const float fu = static_cast<float>(cu - ci), fv = static_cast<float>(cv - cj);
                 for (int k = 0; k < 4; ++k) {
                     const std::uint32_t l = geo_.pixel_location[pix(wrap_px(ci + (k & 1)), std::clamp(cj + (k >> 1), 0, H_ - 1))];
-                    const LocationGeo& lg = locs_[geo_.is_land(l) ? l : owner];
+                    const LocationGeo& lg = locs_[geo_.kind[l] != map::LocationKind::Sea ? l : owner];
                     const float w = ((k & 1) ? fu : 1.f - fu) * ((k >> 1) ? fv : 1.f - fv);
                     farm_c += w * farm_classes(lg);
                     forest_c += w * forest_classes(lg);
@@ -674,9 +674,10 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
             }
             const bool water = wl > h;
 
-            // land use: the owner's people, spread by how good the ground is and how near a village
+            // land use: the owner's people, spread by how good the ground is and how near a village;
+            // impassable land has no people and keeps its wild woods
             float cult = 0.f, past = 0.f, forest = 0.f, urban = 0.f, access_m = 30000.f;
-            if (!water && geo_.is_land(owner)) {
+            if (!water && geo_.kind[owner] != map::LocationKind::Sea) {
                 const WorldState::Location& s = state_[owner];
                 const LocationGeo& lg = locs_[owner];
                 const float rural = s.population * (1.f - urban_share(s)) / std::max(lg.land_km2, 1.f);
