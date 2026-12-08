@@ -5,9 +5,11 @@
 instance uniform float fade = 1.0;
 uniform bool windows = true;
 
-const float TRUE_LEVEL = 4.0;       // chunk.cpp's: places keep their true size up to this symbol level
-const float ANCHOR_M = 24.0;        // chunk.cpp's
 const float SYMBOL_BASE_MPP = 3.0;  // world_view.gd's
+// chunk.cpp's: how planet settlements are drawn larger than life
+const float REF_MPP = 96.0;
+const float UNIT_PX = 8.0;
+const float SHRINK = 0.25;
 
 varying vec3 v_tint;
 varying vec3 v_wall;
@@ -25,13 +27,15 @@ void vertex() {
 	v_temp = unpack_extra(INSTANCE_CUSTOM.w) * 40.0 - 10.0;
 	float scale = INSTANCE_CUSTOM.y;
 	if (scale < 0.0) {
-		// a building of a place drawn magnified: it and its offset from the point the place grows from scale
-		// with the view, so the place keeps its size on screen between symbol levels instead of doubling at
-		// each, and it keeps its footing on the ground it moves onto
+		// a planet settlement's building: it and its offset from the settlement's anchor scale with the view,
+		// so the settlement shrinks smoothly on screen between symbol levels, and it keeps its footing on the
+		// ground it moves onto
 		uint q = uint(-scale); // exact: adding a half would round odd values past 2^23 up
 		scale = exp2(float(q & 15u));
-		vec2 off = (vec2(float((q >> 4u) & 1023u), float(q >> 14u)) - 512.0) * ANCHOR_M * max(1.0, scale / exp2(TRUE_LEVEL));
-		float f = max(exp2(TRUE_LEVEL), rf_mpp / SYMBOL_BASE_MPP) / scale;
+		float mpp_k = SYMBOL_BASE_MPP * scale;
+		float unit_k = UNIT_PX * mpp_k * pow(max(mpp_k / REF_MPP, 1.0), -SHRINK);
+		vec2 off = (vec2(float((q >> 4u) & 1023u), float(q >> 14u)) - 512.0) * 0.25 * unit_k;
+		float f = pow(rf_mpp / mpp_k, 1.0 - SHRINK);
 		vec2 at = MODEL_MATRIX[3].xz;
 		vec2 shift = off * (f - 1.0);
 		float rise = rf_hw(at + shift, rf_mpp * 2.0).x - rf_hw(at, rf_mpp * 2.0).x;

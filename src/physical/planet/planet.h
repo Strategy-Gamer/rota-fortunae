@@ -6,6 +6,7 @@
 #include "../world_state.h"
 #include "map/geography.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -33,7 +34,7 @@ constexpr int PAGE_DATA = 64;             // data texels per page side
 constexpr int PAGE_SIDE = PAGE_DATA + 2;  // with a one-texel gutter, so bilinear filtering never crosses pages
 constexpr int PAGE_TEXELS = PAGE_SIDE * PAGE_SIDE;
 constexpr int PAGE_LEVELS = 11;           // level 10 pages are 2^20 m, a whole number per world width
-constexpr int MAX_SYMBOL_LEVEL = 9;
+constexpr int MAX_SYMBOL_LEVEL = 13;   // great cities still show at 25 km/px
 constexpr double DETAIL_PERIOD = 1048576.0; // procedural ground detail repeats this often (float precision)
 
 constexpr float RIVER_KM2 = 2500.f;       // drainage (runoff-weighted) at which a river is drawn
@@ -44,7 +45,7 @@ inline double page_size(int level) { return texel_size(level) * PAGE_DATA; }
 inline double chunk_size(int symbol_level) { return 1024.0 * static_cast<double>(1 << symbol_level); }
 inline double ribbon_tile_size(int band) { return 4096.0 * static_cast<double>(1 << (2 * band)); }
 // Chunks sample the page level the view shows at their zoom, so objects sit on the drawn ground.
-inline int page_level_for_symbol(int k) { return k < 1 ? 0 : k - 1; }
+inline int page_level_for_symbol(int k) { return std::clamp(k - 1, 0, PAGE_LEVELS - 1); }
 
 enum Koppen : std::uint8_t { K_OCEAN, K_TROPICAL_WET, K_SAVANNA, K_DESERT, K_STEPPE, K_MEDITERRANEAN, K_HUMID_SUBTROPICAL, K_OCEANIC, K_CONTINENTAL, K_SUBARCTIC, K_POLAR, K_COUNT };
 enum Climate : std::uint8_t { CL_NONE, CL_TROPICAL, CL_ARID, CL_TEMPERATE, CL_CONTINENTAL, CL_POLAR };
@@ -196,6 +197,7 @@ public:
     // How far past its own rectangle each kind of item reads places, roads and location borders.
     double page_reach(int level) const;
     double chunk_reach(int k) const;
+    double settlement_reach(int k) const;
     double ribbon_reach() const;
     // Drops cached pages the rectangles reach; with ground, also the physical ground they were made
     // from, which no change of state alters.

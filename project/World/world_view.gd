@@ -24,6 +24,7 @@ var world = _make_world()       # the backend: a PhysicalWorld here, a PlanetWor
 var meta: Dictionary = {}
 
 # view
+var min_mpp := MIN_MPP
 var max_mpp := MAX_MPP
 var pixel_scale := 1
 var yaw := 0.0
@@ -642,7 +643,7 @@ func pan_screen(d: Vector2) -> void:
 
 func zoom_at(factor: float, screen_pos: Vector2) -> void:
 	var before := screen_to_ground(screen_pos)
-	mpp = clampf(mpp * factor, MIN_MPP, max_mpp)
+	mpp = clampf(mpp * factor, min_mpp, max_mpp)
 	_update_camera()
 	var after := screen_to_ground(screen_pos)
 	if before != Vector3.INF and after != Vector3.INF:

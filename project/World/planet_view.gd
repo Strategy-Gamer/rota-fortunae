@@ -7,8 +7,8 @@ extends WorldView
 ## `target`, the camera and everything on screen are in render space: a world position is the
 ## origin plus a render position.
 
-const PLANET_MAX_MPP := 20000.0
-const OBJECTS_MAX_MPP := 700.0  # beyond this the coarsest symbols would be smaller than a location
+const PLANET_MIN_MPP := 100.0   # the closest gameplay view
+const PLANET_MAX_MPP := 40000.0
 const PAGE_BASE_MPP := 6.0      # metres per pixel at which the finest pages are drawn; planet.h page_level_for_symbol matches
 const ORIGIN_TILE := 16384.0    # mirrors rf_ground.gdshaderinc
 const DETAIL_PERIOD := 1048576.0
@@ -67,8 +67,11 @@ func load_planet() -> String:
 		height.get_data(), HEIGHT_OFFSET, HEIGHT_SCALE, FileAccess.get_file_as_string(PLANET_DIR + "/locations.csv"))
 	if err != "":
 		return err
+	min_mpp = PLANET_MIN_MPP
 	max_mpp = PLANET_MAX_MPP
 	show_traffic = false
+	shadows = false
+	_terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	pages.setup(world)
 	ribbons.planet = world
 	ribbons.scenario = _viewport.find_world_3d().scenario
@@ -106,7 +109,7 @@ func frame_world(x: float, z: float, metres_per_pixel: float) -> void:
 	_set_origin(floorf(x / ORIGIN_TILE) * ORIGIN_TILE, floorf(z / ORIGIN_TILE) * ORIGIN_TILE)
 	target = Vector2(x - origin_x, z - origin_z)
 	mpp = metres_per_pixel if metres_per_pixel > 0.0 else world.width_m() / maxf(size.x / pixel_scale, 1.0) * 1.02
-	mpp = clampf(mpp, MIN_MPP, max_mpp)
+	mpp = clampf(mpp, min_mpp, max_mpp)
 	_labels_age = INF
 	view_changed.emit()
 
@@ -190,7 +193,7 @@ func _process(delta: float) -> void:
 	_outline.visible = outline_strength > 0.0
 
 	tp = Time.get_ticks_usec()
-	if show_objects and mpp <= OBJECTS_MAX_MPP:
+	if show_objects:
 		chunks.set_view(_level, _view_rect)
 	else:
 		chunks.want_nothing()
@@ -400,4 +403,4 @@ func render_stats() -> Dictionary:
 ## True once everything the view wants is on screen.
 func settled() -> bool:
 	return loaded and pages.missing == 0 and pages.outdated == 0 and pages.pending_count() == 0 and ribbons.pending_count() == 0 \
-		and (chunks.settled or not show_objects or mpp > OBJECTS_MAX_MPP)
+		and (chunks.settled or not show_objects)
