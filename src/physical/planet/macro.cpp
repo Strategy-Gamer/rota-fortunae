@@ -207,6 +207,7 @@ bool Planet::load(const std::uint8_t* rgb, int width, int height, const std::str
     timings_.drainage = ms_since(t0);
     t0 = Clock::now();
     state_.assign(L, WorldState::Location{});
+    top_.assign(static_cast<std::size_t>(pages_x(PAGE_LEVELS - 1) * pages_z(PAGE_LEVELS - 1)), nullptr);
     build_places();
     mock_state();
     timings_.places = ms_since(t0);

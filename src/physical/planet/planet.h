@@ -178,6 +178,9 @@ public:
 
     // Generation, safe from any thread.
     std::shared_ptr<const PageData> page(int level, int px, int pz);
+    // A page already made, or else the last top-level page made under it, which the view keeps drawing
+    // until it is remade: only before the top level first exists does this make one.
+    std::shared_ptr<const PageData> made_page(int level, int px, int pz);
     std::vector<std::vector<float>> build_chunk(int k, int cx, int cz, int* count);
     Ribbon ribbon_tile(int what, int band, int tx, int tz);
     std::vector<Label> labels(double x0, double z0, double x1, double z1, float min_population, int max_count) const;
@@ -185,7 +188,7 @@ public:
     float height_at(double x, double z) const;  // full detail
     float water_at(double x, double z) const;
     // The finest page level from level up whose page under (x, z) is already made: what the view
-    // draws there while finer pages stream in. Asking never makes a page.
+    // draws there while finer pages stream in.
     int made_level(double x, double z, int level);
     // The ground as drawn at a page level (height, water surface), read from the pages already made.
     std::pair<float, float> drawn_ground(double x, double z, int level);
@@ -302,6 +305,7 @@ private:
     mutable std::mutex page_mutex_;
     Lru<std::shared_ptr<const PageData>> pages_;
     std::uint64_t invalidations_ = 0;  // under page_mutex_; a page made across one is not cached
+    std::vector<std::shared_ptr<const PageData>> top_;  // under page_mutex_: the last of each top-level page made, never evicted
     // pages being made, with the invalidation count they started under: a second request for one
     // waits for it instead of making it again (under page_mutex_)
     std::unordered_map<std::uint64_t, std::pair<std::uint64_t, std::shared_future<std::shared_ptr<const PageData>>>> making_;

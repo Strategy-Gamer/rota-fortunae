@@ -40,7 +40,8 @@ constexpr float PI_F = 3.14159265f;
 // The ground as the view draws it at one page level: what objects stand on, so they sit on the terrain.
 class PageGround final : public ScatterGround {
 public:
-    PageGround(Planet& planet, int level) : P(planet), level_(level), t_(texel_size(level)), ps_(page_size(level)) {}
+    // made: read only pages already made (see Planet::made_page), as the main thread must
+    PageGround(Planet& planet, int level, bool made = false) : P(planet), level_(level), made_(made), t_(texel_size(level)), ps_(page_size(level)) {}
 
     bool inside(double, double z) const override { return z >= 0.0 && z < P.depth_m(); }
     GroundSample sample(double x, double z) const override {
@@ -64,6 +65,7 @@ private:
     };
     Planet& P;
     int level_;
+    bool made_;
     double t_, ps_;
     mutable std::vector<std::pair<std::uint64_t, std::shared_ptr<const PageData>>> recent_;
 
@@ -77,7 +79,7 @@ private:
         const std::uint64_t key = (static_cast<std::uint64_t>(px) << 32) | static_cast<std::uint32_t>(pz);
         for (const auto& [k, pd] : recent_)
             if (k == key) return *pd;
-        recent_.emplace_back(key, P.page(level_, px, pz));
+        recent_.emplace_back(key, made_ ? P.made_page(level_, px, pz) : P.page(level_, px, pz));
         return *recent_.back().second;
     }
     Tap tap(double x, double z) const {
@@ -460,7 +462,7 @@ std::vector<Label> Planet::labels(double x0, double z0, double x1, double z1, fl
 }
 
 std::pair<float, float> Planet::drawn_ground(double x, double z, int level) {
-    PageGround g(*this, made_level(x, z, level));  // labels and picking run on the main thread
+    PageGround g(*this, made_level(x, z, level), true);  // labels and picking run on the main thread
     return { g.height(x, z), g.water_level(x, z) };
 }
 
@@ -470,7 +472,7 @@ bool Planet::ray_ground(const std::array<double, 3>& o, const std::array<double,
     const int first = std::clamp(level, 0, PAGE_LEVELS - 1);
     std::vector<PageGround> grounds;
     grounds.reserve(static_cast<std::size_t>(PAGE_LEVELS - first));
-    for (int l = first; l < PAGE_LEVELS; ++l) grounds.emplace_back(*this, l);
+    for (int l = first; l < PAGE_LEVELS; ++l) grounds.emplace_back(*this, l, true);
     auto at = [&](double t) { return o[1] + d[1] * t; };
     auto below = [&](double t) {
         const double x = o[0] + d[0] * t, z = o[2] + d[2] * t;

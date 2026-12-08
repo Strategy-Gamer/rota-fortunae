@@ -347,11 +347,26 @@ std::shared_ptr<const PageData> Planet::page(int level, int px, int pz) {
     {
         std::lock_guard lock(page_mutex_);
         if (invalidations_ == epoch) pages_.put(key, made, page_cache_capacity);
+        if (level == PAGE_LEVELS - 1) top_[static_cast<std::size_t>(px * pages_z(level) + pz)] = made;
         const auto it = making_.find(key);
         if (it != making_.end() && it->second.first == epoch) making_.erase(it);
     }
     promise.set_value(made);
     return made;
+}
+
+std::shared_ptr<const PageData> Planet::made_page(int level, int px, int pz) {
+    px = ((px % pages_x(level)) + pages_x(level)) % pages_x(level);
+    {
+        std::lock_guard lock(page_mutex_);
+        const std::uint64_t key = (static_cast<std::uint64_t>(level) << 48) | (static_cast<std::uint64_t>(static_cast<std::uint32_t>(px)) << 24) | static_cast<std::uint32_t>(pz);
+        if (const auto* hit = pages_.get(key)) return *hit;
+        if (level == PAGE_LEVELS - 1) {
+            const auto& top = top_[static_cast<std::size_t>(px * pages_z(level) + pz)];
+            if (top) return top;
+        }
+    }
+    return page(level, px, pz);
 }
 
 int Planet::made_level(double x, double z, int level) {
