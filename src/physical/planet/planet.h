@@ -239,7 +239,7 @@ private:
     std::vector<LocationGeo> locs_;
     std::vector<float> dem_;                // metres, per pixel
     std::vector<std::int8_t> sdf_;          // signed distance to the coast in 1/16 pixel, positive on land
-    std::vector<std::uint8_t> wl_index_;    // nearest water body, into water_levels_
+    std::vector<std::uint16_t> wl_index_;   // nearest water body, into water_levels_
     std::vector<float> water_levels_;
     std::vector<std::uint8_t> amp_;         // relief amplitude below the map's resolution, 8 m units
     std::vector<std::uint8_t> tsea_;        // sea-level mean temperature, (T + 30) * 4

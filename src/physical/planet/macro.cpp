@@ -11,6 +11,7 @@
 #include <queue>
 #include <sstream>
 #include <tuple>
+#include <unordered_map>
 
 namespace rota::physical::planet {
 
@@ -114,7 +115,7 @@ double Planet::wrap_x(double x) const {
 
 std::size_t Planet::macro_bytes() const {
     std::size_t b = geo_.pixel_location.size() * sizeof(map::LocationID) + dem_.size() * sizeof(float) + (bound_dem_.size() + bound_amp_.size()) * sizeof(float);
-    b += sdf_.size() + wl_index_.size() + amp_.size() + tsea_.size() + moist_.size() + landform_.size();
+    b += sdf_.size() + wl_index_.size() * sizeof(std::uint16_t) + amp_.size() + tsea_.size() + moist_.size() + landform_.size();
     b += rivers_.size() * sizeof(RiverNode) + river_at_.size() * 16 + edges_.size() * sizeof(TrunkEdge);
     return b;
 }
@@ -343,13 +344,13 @@ void Planet::build_coast() {
     wl_index_.assign(n, 0);
     std::vector<int> dist(n, -1);
     std::queue<std::size_t> q;
+    std::unordered_map<float, std::uint16_t> level_index{ { 0.f, 0 } };
     for (std::size_t i = 0; i < n; ++i) {
         if (!water[i]) continue;
         const float lv = locs_[geo_.pixel_location[i]].water_level;
-        std::size_t k = 0;
-        while (k < water_levels_.size() && water_levels_[k] != lv) ++k;
-        if (k == water_levels_.size() && k < 255) water_levels_.push_back(lv);
-        wl_index_[i] = static_cast<std::uint8_t>(std::min<std::size_t>(k, 254));
+        const auto [at, added] = level_index.try_emplace(lv, static_cast<std::uint16_t>(water_levels_.size()));
+        if (added) water_levels_.push_back(lv);
+        wl_index_[i] = at->second;
         dist[i] = 0;
         q.push(i);
     }
