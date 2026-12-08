@@ -197,7 +197,7 @@ vec3 crop_colour(int crop, float month) {
 	return vec3(0.24, 0.44, 0.22); // tea
 }
 
-vec3 natural_ground(float T, float ai, float wet, vec2 p) {
+vec3 natural_ground(float T, float ai, float wet, vec2 p, float season) {
 	vec3 desert = vec3(0.86, 0.75, 0.53);
 	vec3 steppe = vec3(0.76, 0.70, 0.47);
 	vec3 dry = vec3(0.66, 0.63, 0.40);
@@ -209,9 +209,9 @@ vec3 natural_ground(float T, float ai, float wet, vec2 p) {
 	c = mix(c, dry, smoothstep(0.22, 0.5, a));
 	c = mix(c, meadow, smoothstep(0.5, 0.95, a));
 	c = mix(c, lush, smoothstep(0.95, 1.7, a));
-	float summer = smoothstep(0.4, 0.52, rf_season) * (1.0 - smoothstep(0.75, 0.86, rf_season));
+	float summer = smoothstep(0.4, 0.52, season) * (1.0 - smoothstep(0.75, 0.86, season));
 	c = mix(c, dry * 1.06, summer * rf_drought * (1.0 - wet) * smoothstep(0.3, 1.1, ai) * 0.75);
-	float winter = 1.0 - smoothstep(0.12, 0.28, rf_season) + smoothstep(0.86, 0.98, rf_season);
+	float winter = 1.0 - smoothstep(0.12, 0.28, season) + smoothstep(0.86, 0.98, season);
 	c = mix(c, c * vec3(0.92, 0.88, 0.8) + vec3(0.04, 0.03, 0.02), winter * smoothstep(14.0, 6.0, T) * 0.6);
 	c = mix(c, tundra, smoothstep(3.0, -3.0, T));
 	return c * (0.94 + 0.12 * grain(p, 24.0, 11u));
@@ -219,11 +219,11 @@ vec3 natural_ground(float T, float ai, float wet, vec2 p) {
 
 // A field's colour: its crop in season, its rows, and the orchards, hedges, baulks and lanes it has,
 // each drawn once it spans a pixel and otherwise blended in by the share of the field it covers.
-vec3 field_colour(Parcel P, vec2 p, vec2 r, float T, float laterite, float fk, float px) {
+vec3 field_colour(Parcel P, vec2 p, vec2 r, float T, float laterite, float fk, float px, float season) {
 	int cb = int(floor(rf_layer_c(r + (P.c - p)).r * 255.0 + 0.5));
 	int crop = unit(rehash(P.ph, 5u)) < 0.62 ? (cb & 15) : (cb >> 4);
 	// cooler land ripens later, and every farmer keeps his own calendar
-	float month = rf_season * 12.0 + (12.0 - T) * 0.08 + (unit(rehash(P.ph, 6u)) - 0.5) * 1.1;
+	float month = season * 12.0 + (12.0 - T) * 0.08 + (unit(rehash(P.ph, 6u)) - 0.5) * 1.1;
 	vec3 fc = crop_colour(crop, month) * (0.93 + 0.14 * unit(rehash(P.ph, 7u)));
 	if (crop == 5) fc *= 0.9 + 0.2 * step(0.5, fract(P.v / (6.0 * fk) + unit(rehash(P.ph, 8u))));
 	bool rows = crop == 2 || crop == 4 || crop == 7 || crop == 9 || crop == 11;
@@ -287,6 +287,7 @@ void fragment() {
 	if (!rf_inside(r)) {
 		discard;
 	}
+	float season = season_at(r.y);
 	vec2 p = rf_detail(r);
 	vec2 hw = rf_hw(r, rf_mpp);
 	float h = hw.x;
@@ -356,11 +357,11 @@ void fragment() {
 				fk *= 0.5;
 				P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk);
 			}
-			col = field_colour(P, p, r, T, laterite, fk, px);
+			col = field_colour(P, p, r, T, laterite, fk, px, season);
 		} else if (land.x > 1.0 - woods) {
 			vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), grain(p, 6.0, 51u));
 			floor_col = mix(floor_col, floor_col * vec3(1.05, 1.22, 0.85), laterite);
-			col = trees(p, mix(natural_ground(T, ai, wet, p) * 0.8, floor_col, canopy_closure(T, ai, wet, rock)), T, ai, wet, rock, 1.0, 0.0, false);
+			col = trees(p, mix(natural_ground(T, ai, wet, p, season) * 0.8, floor_col, canopy_closure(T, ai, wet, rock)), T, ai, wet, rock, 1.0, 0.0, false, season);
 		} else {
 			// the ground between, in proportion to what the fields and woods leave of it
 			float rest = max(1.0 - A.r - woods, 0.05);
@@ -368,16 +369,16 @@ void fragment() {
 			float to_pasture = to_urban + A.a / rest;
 			if (v < to_urban) {
 				col = mix(mix(vec3(0.63, 0.58, 0.50), vec3(0.55, 0.52, 0.48), step(0.6, grain(p, 4.0, 71u))), vec3(0.64, 0.42, 0.30), laterite * 0.8);
-				col = trees(p, col, T, ai, wet, rock, rf_garden_trees * 0.3, 0.0, true);
+				col = trees(p, col, T, ai, wet, rock, rf_garden_trees * 0.3, 0.0, true, season);
 			} else if (v < to_pasture) {
 				vec3 graze = mix(vec3(0.60, 0.66, 0.36), vec3(0.66, 0.64, 0.42), smoothstep(0.4, 1.2, ai) * rf_drought * 0.5 + 0.2);
-				col = trees(p, graze * (0.95 + 0.1 * step(0.7, grain(p, 4.0, 61u))), T, ai, wet, rock, rf_lone_trees, 0.0, false);
+				col = trees(p, graze * (0.95 + 0.1 * step(0.7, grain(p, 4.0, 61u))), T, ai, wet, rock, rf_lone_trees, 0.0, false, season);
 			} else {
 				// open country: bare rock where the ground is rocky, scrub and the odd tree elsewhere
 				vec3 rock_col = mix(vec3(0.55, 0.52, 0.48), vec3(0.66, 0.62, 0.56), grain(p, 14.0, 41u));
 				rock_col = mix(rock_col, vec3(0.45, 0.42, 0.40), smoothstep(0.9, 1.6, slope));
 				float scrub = rf_shrubs * 0.35 * smoothstep(0.15, 0.5, ai) * smoothstep(4.0, 12.0, T);
-				col = trees(p, v2 < rock ? rock_col : natural_ground(T, ai, wet, p), T, ai, wet, rock, rf_lone_trees, scrub, false);
+				col = trees(p, v2 < rock ? rock_col : natural_ground(T, ai, wet, p, season), T, ai, wet, rock, rf_lone_trees, scrub, false, season);
 			}
 		}
 
@@ -391,7 +392,7 @@ void fragment() {
 		}
 
 		// snow by the temperature now; steep faces shed it
-		float tn = temperature_now(T) + rf_snow_shift + (v2 - 0.5) * 3.0;
+		float tn = temperature_now(T, season) + rf_snow_shift + (v2 - 0.5) * 3.0;
 		float snow = step(tn, -1.0) * (1.0 - step(1.25, slope));
 		if (snow > 0.5) col = mix(vec3(0.93, 0.95, 0.99), vec3(0.83, 0.87, 0.95), step(0.6, grain(p, 10.0, 81u)));
 		else if (tn < 0.5 && tn > -1.0) col = mix(col, vec3(0.86, 0.88, 0.92), 0.45);

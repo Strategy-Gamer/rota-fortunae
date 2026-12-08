@@ -153,6 +153,7 @@ public:
 
     double width_m() const { return static_cast<double>(W_) * PIXEL_M; }
     double depth_m() const { return static_cast<double>(H_) * PIXEL_M; }
+    double equator_z() const { return equator_z_; }
     int map_width() const { return W_; }
     int map_height() const { return H_; }
     int pages_x(int level) const { return static_cast<int>(width_m() / page_size(level) + 0.5); }
@@ -231,6 +232,7 @@ private:
 
     // --- macro layer (immutable after load) ---
     int W_ = 0, H_ = 0;
+    double equator_z_ = 0.0;
     map::Geography geo_;
     std::vector<LocationGeo> locs_;
     std::vector<float> dem_;                // metres, per pixel

@@ -4,6 +4,7 @@
 uniform float rf_exag = 1.0;          // vertical exaggeration (grows as the camera pulls back)
 uniform float rf_mpp = 1.5;           // metres per internal pixel
 uniform float rf_season = 0.45;       // 0..1 from 1 January
+uniform float rf_equator_z = 1e30;    // render z of the equator; south of it the seasons run half a year apart
 uniform float rf_temp_amp = 9.0;      // half the summer-winter swing, degrees C
 uniform float rf_snow_shift = 0.0;    // degrees added to the snow threshold
 uniform float rf_night = 0.0;         // 0 day .. 1 night
@@ -71,9 +72,14 @@ vec3 to_linear(vec3 c) {
 	return pow(max(c, vec3(0.0)), vec3(2.2));
 }
 
-// Temperature right now from the annual mean, coldest in mid-January.
-float temperature_now(float annual) {
-	return annual - rf_temp_amp * cos(2.0 * PI * (rf_season - 0.04));
+// The season at render z, as rf_season counts it: the time of year it feels like there.
+float season_at(float z) {
+	return z > rf_equator_z ? fract(rf_season + 0.5) : rf_season;
+}
+
+// Temperature right now from the annual mean, coldest a few days into the season's year.
+float temperature_now(float annual, float season) {
+	return annual - rf_temp_amp * cos(2.0 * PI * (season - 0.04));
 }
 
 // Toon lighting: a few hard bands, so terrain and objects read as pixel art. Shadowed parts keep

@@ -30,6 +30,7 @@ public:
     // geometry
     double width_m() const;
     double depth_m() const;
+    double equator_z() const;
     Vector2i map_size() const;
     double pixel_m() const;
     int page_levels() const;

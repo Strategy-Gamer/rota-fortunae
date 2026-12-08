@@ -15,7 +15,8 @@ void vertex() {
 	float hash = fract(INSTANCE_CUSTOM.x);
 	float phase = unpack_extra(INSTANCE_CUSTOM.z);
 	v_tint = unpack_rgb(INSTANCE_CUSTOM.z);
-	float cold = 1.0 - smoothstep(0.2, 0.32, rf_season) + smoothstep(0.8, 0.9, rf_season);
+	float season = season_at(MODEL_MATRIX[3].z);
+	float cold = 1.0 - smoothstep(0.2, 0.32, season) + smoothstep(0.8, 0.9, season);
 	float show = factory ? 1.0 : cold;
 	float life = fract(TIME * 0.09 + phase + hash);
 	v_life = life;

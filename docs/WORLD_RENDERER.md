@@ -407,7 +407,8 @@ it is replaceable by real sim data without touching the renderer:
 - **Road class**: a highway from era 3.5 between two seats that both have 20,000 town people; a
   railway from the Studio's railway era between towns above its railway population.
 - **World-wide constants** that should become per-location state later: summer drought and the
-  seasonal temperature amplitude in the shaders.
+  seasonal temperature amplitude in the shaders. South of the equator the seasons run half a year
+  apart.
 
 The Studio's scenarios and secular-cycle timeline apply to the picked location only.
 

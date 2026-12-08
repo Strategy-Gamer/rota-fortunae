@@ -185,6 +185,20 @@ bool Planet::load(const std::uint8_t* rgb, int width, int height, const std::str
         std::uint32_t missing = 0;
         for (std::uint32_t l = 0; l < L; ++l) missing += geo_.is_land(l) && locs_[l].climate == CL_NONE ? 1U : 0U;
         if (missing > 0) return fail(std::to_string(missing) + " land locations have no row in the planet's locations.csv");
+        // the equator: where latitude, fitted against the rows of the land locations near it, is 0
+        double n = 0.0, sl = 0.0, sy = 0.0, sll = 0.0, sly = 0.0;
+        for (std::uint32_t l = 0; l < L; ++l) {
+            if (!geo_.is_land(l) || std::fabs(locs_[l].lat) > 10.f) continue;
+            const double lat = locs_[l].lat, y = geo_.centroid_y[l];
+            n += 1.0;
+            sl += lat;
+            sy += y;
+            sll += lat * lat;
+            sly += lat * y;
+        }
+        if (n < 2.0) return fail("no land locations near the equator to place it by");
+        const double slope = (n * sly - sl * sy) / (n * sll - sl * sl);
+        equator_z_ = (sy - slope * sl) / n * PIXEL_M;
     }
     timings_.geography = ms_since(t0);
 

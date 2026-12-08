@@ -189,6 +189,7 @@ func _process(delta: float) -> void:
 	phase_ms.pages = (Time.get_ticks_usec() - tp) / 1000.0
 
 	set_uniform("rf_season", season)
+	set_uniform("rf_equator_z", world.equator_z() - origin_z)
 	set_uniform("rf_mpp", mpp)
 	set_uniform("rf_exag", exaggeration())
 	set_uniform("rf_symbol_level", float(_level))

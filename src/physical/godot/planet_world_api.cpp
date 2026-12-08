@@ -97,6 +97,7 @@ Dictionary PlanetWorld::load_timings() const {
 
 double PlanetWorld::width_m() const { return planet_->width_m(); }
 double PlanetWorld::depth_m() const { return planet_->depth_m(); }
+double PlanetWorld::equator_z() const { return planet_->equator_z(); }
 Vector2i PlanetWorld::map_size() const { return Vector2i(planet_->map_width(), planet_->map_height()); }
 double PlanetWorld::pixel_m() const { return pl::PIXEL_M; }
 int PlanetWorld::page_levels() const { return pl::PAGE_LEVELS; }
@@ -347,6 +348,7 @@ void PlanetWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("load_timings"), &PlanetWorld::load_timings);
     ClassDB::bind_method(D_METHOD("width_m"), &PlanetWorld::width_m);
     ClassDB::bind_method(D_METHOD("depth_m"), &PlanetWorld::depth_m);
+    ClassDB::bind_method(D_METHOD("equator_z"), &PlanetWorld::equator_z);
     ClassDB::bind_method(D_METHOD("map_size"), &PlanetWorld::map_size);
     ClassDB::bind_method(D_METHOD("pixel_m"), &PlanetWorld::pixel_m);
     ClassDB::bind_method(D_METHOD("page_levels"), &PlanetWorld::page_levels);
