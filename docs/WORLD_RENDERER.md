@@ -213,10 +213,12 @@ computed on top from the location's state and the settlements near the page, and
 change remakes.
 
 Within a location, land use follows the ground: fields settle on its lowest ground and woods on its
-highest, by the map's landform (a pixel's height above the land around it, ranked among its
-location's pixels), the relief drawn below the map, and river valleys. That puts woods on hills and
-fields in basins and along rivers in masses fixed to the terrain, and the land noise only draws
-their edges. A location's people's land use is only moved about inside it: fields were already
+highest, by the map's landform, the relief drawn below the map, and river valleys. The landform
+ranks a location's pixels by their height above the land around them, in metres, less their
+nearness to a river, which pulls harder and reaches farther the bigger the river. On flat land, where
+a few metres would otherwise decide, the rivers lead, so the steppe is farmed along its rivers and
+around its towns. That puts woods on hills and fields in basins and along rivers in masses fixed to
+the terrain, and the land noise only draws their edges. A location's people's land use is only moved about inside it: fields were already
 likelier on flat, warm low ground and woods on high ground, so per location a shift of its landform,
 solved at load, keeps their totals.
 

@@ -38,7 +38,7 @@ constexpr float OCTAVE_SD = 0.305f;       // standard deviation of one octave of
 // where fields and woods lie: the map's landform, with weights on the relief drawn below it and on
 // the rivers, and how loosely they follow it all (the land noise draws the edge within that)
 constexpr float LANDFORM_SD = 0.9f;       // landform's spread once filtered between map pixels (measured)
-constexpr float FORM_RELIEF = 0.45f;
+constexpr float FORM_RELIEF = 0.25f;
 constexpr int FORM_OCTAVES = 4;
 constexpr float FORM_RIVER = 1.5f;
 constexpr float FORM_EDGE = 0.1f;

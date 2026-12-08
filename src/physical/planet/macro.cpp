@@ -216,10 +216,10 @@ bool Planet::load(const std::uint8_t* rgb, int width, int height, const std::str
     timings_.coast = ms_since(t0);
     t0 = Clock::now();
     build_climate();
-    build_landform();
     timings_.climate = ms_since(t0);
     t0 = Clock::now();
     build_drainage();
+    build_landform();
     build_bounds();
     timings_.drainage = ms_since(t0);
     t0 = Clock::now();
@@ -433,7 +433,11 @@ void Planet::build_climate() {
 }
 
 void Planet::build_landform() {
-    constexpr int NEAR_R = 2; // box radius, in half-resolution cells, of the land a pixel is measured against (applied twice)
+    constexpr int NEAR_R = 2;                // box radius, in half-resolution cells, of the land a pixel is measured against (applied twice)
+    constexpr float LANDFORM_RELIEF = 60.f;  // metres above the land around that weigh as much as a unit of river nearness
+    constexpr float RIVER_PULL = 3.f;
+    constexpr float RIVER_REACH = 2.f;       // pixels from the smallest river that its nearness falls by 1/e
+    constexpr float RIVER_FULL = 5.f;        // doublings of drainage over a drawn river's at which a river pulls fully
     // measured at half resolution, which also smooths away the map's pixel-to-pixel wobble; only land
     // counts, so a coast doesn't stand high above the sea floor beside it
     const int hw = W_ / 2, hh = H_ / 2;
@@ -485,8 +489,28 @@ void Planet::build_landform() {
         return noise::lerp(noise::lerp(above[hix(c0, r)], above[hix(c1, r)], fu), noise::lerp(above[hix(c0, r + 1)], above[hix(c1, r + 1)], fu), fv);
     };
 
+    // people farm along rivers: a pixel's nearness to one, drawing harder and reaching farther from a bigger river
+    std::vector<float> near(dem_.size(), 0.f);
+    for (const RiverNode& nd : rivers_) {
+        const float size = std::log2(1.f + nd.km2 / RIVER_KM2);
+        const float pull = std::min(size / RIVER_FULL, 1.f), reach = RIVER_REACH * (1.f + 0.5f * size);
+        const int cx = static_cast<int>(std::floor(nd.x / PIXEL_M)), cy = static_cast<int>(std::floor(nd.z / PIXEL_M));
+        const int r = static_cast<int>(std::ceil(2.f * reach));
+        for (int dy = -r; dy <= r; ++dy) {
+            const int y = cy + dy;
+            if (y < 0 || y >= H_) continue;
+            for (int dx = -r; dx <= r; ++dx) {
+                const float d2 = static_cast<float>(dx * dx + dy * dy) / (reach * reach);
+                if (d2 > 4.f) continue;
+                float& v = near[pix(wrap_px(cx + dx), y)];
+                v = std::max(v, pull * std::exp(-d2));
+            }
+        }
+    }
+
     // within each location its own pixels, ranked, take normal scores: the land use a location's
-    // people make is only moved about inside it, never to its neighbours
+    // people make is only moved about inside it, never to its neighbours. Height counts in metres,
+    // so on flat land the rivers lead
     const std::uint32_t L = geo_.location_count();
     std::vector<std::uint32_t> start(L + 1, 0);
     for (std::size_t i = 0; i < dem_.size(); ++i) ++start[geo_.pixel_location[i] + 1];
@@ -498,7 +522,7 @@ void Planet::build_landform() {
     for (std::uint32_t l = 0; l < L; ++l) {
         if (!geo_.is_land(l)) continue;
         ranked.clear();
-        for (std::uint32_t k = start[l]; k < start[l + 1]; ++k) ranked.emplace_back(above_at(order[k]), order[k]);
+        for (std::uint32_t k = start[l]; k < start[l + 1]; ++k) ranked.emplace_back(above_at(order[k]) / LANDFORM_RELIEF - RIVER_PULL * near[order[k]], order[k]);
         std::sort(ranked.begin(), ranked.end());
         const float n = static_cast<float>(ranked.size());
         for (std::size_t k = 0; k < ranked.size(); ++k)
