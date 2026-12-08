@@ -257,7 +257,8 @@ reading at strategy zoom.
 - **Roads** between two seats carry the coarsest symbol level at which both are drawn, and the
   ribbon shader shows each only up to its level, wider between greater towns, so roads thin out
   with their towns. **Rivers** widen with the area they drain, and coarser ribbon bands carry only
-  the larger ones.
+  the larger ones. Zoomed out past regional scale they thin out, smallest first, and at continent
+  scale none is drawn.
 - **Labels** name the places the symbols draw, at the levels that draw them, sized by how many
   levels further out each stays drawn and set just above its symbol. The view asks for a margin
   past the screen, and again whenever the level changes, so names are known before they scroll
