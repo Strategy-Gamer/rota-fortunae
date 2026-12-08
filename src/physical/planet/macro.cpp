@@ -375,15 +375,42 @@ void Planet::build_climate() {
     // per-location values, spread over their pixels, then blurred so they change smoothly across borders
     static constexpr float MOIST[K_COUNT] = { 1.f, 1.8f, 0.85f, 0.08f, 0.3f, 0.55f, 1.15f, 1.25f, 0.9f, 0.85f, 0.7f };
     static constexpr float TSHIFT[K_COUNT] = { 0.f, 0.5f, 0.5f, 1.5f, 0.5f, 1.f, 0.5f, 1.5f, -2.f, -3.f, -4.f };
+    static constexpr float PLATEAU_WARMING = 0.002f; // degrees per metre of the broad land height around
     static constexpr float VEG_MOIST[VEG_COUNT] = { 1.f, 0.6f, 0.85f, 1.f, 1.f, 1.15f, 1.15f, 1.25f };
     // relief finer than a pixel: what the map's own relief implies, bounded by the location's topography
     static constexpr float TOPO_MIN[6] = { 0.f, 18.f, 6.f, 90.f, 280.f, 1.5f };
     static constexpr float TOPO_MAX[6] = { 2000.f, 40.f, 45.f, 500.f, 2000.f, 6.f };
     std::vector<float> t(n), m(n), a(n);
+    // a class's shift says how its lowland differs; on high ground the height already made the class
     for (std::size_t i = 0; i < n; ++i) {
         const LocationGeo& g = locs_[geo_.pixel_location[i]];
-        t[i] = sea_level_temperature(g.lat) + TSHIFT[g.koppen];
+        t[i] = sea_level_temperature(g.lat) + TSHIFT[g.koppen] * (1.f - smoothstep(1000.f, 3000.f, dem_[i]));
         m[i] = MOIST[g.koppen] * VEG_MOIST[g.vegetation];
+    }
+    // broad high ground warms the air above it, so plateaus are milder than their height alone says
+    {
+        constexpr int R = 24; // box radius in pixels, applied twice
+        std::vector<float> up(n), tmp(n);
+        for (std::size_t i = 0; i < n; ++i) up[i] = std::max(dem_[i], 0.f);
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int y = 0; y < H_; ++y) {
+                double s = 0.0;
+                for (int d = -R; d <= R; ++d) s += up[pix(wrap_px(d), y)];
+                for (int x = 0; x < W_; ++x) {
+                    tmp[pix(x, y)] = static_cast<float>(s / (2 * R + 1));
+                    s += up[pix(wrap_px(x + R + 1), y)] - up[pix(wrap_px(x - R), y)];
+                }
+            }
+            for (int x = 0; x < W_; ++x) {
+                double s = 0.0;
+                for (int d = -R; d <= R; ++d) s += tmp[pix(x, std::clamp(d, 0, H_ - 1))];
+                for (int y = 0; y < H_; ++y) {
+                    up[pix(x, y)] = static_cast<float>(s / (2 * R + 1));
+                    s += tmp[pix(x, std::min(y + R + 1, H_ - 1))] - tmp[pix(x, std::max(y - R, 0))];
+                }
+            }
+        }
+        for (std::size_t i = 0; i < n; ++i) t[i] += PLATEAU_WARMING * up[i];
     }
     // local relief: standard deviation of the 3x3 neighbourhood
     for (int y = 0; y < H_; ++y) {

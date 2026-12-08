@@ -37,6 +37,7 @@ constexpr int PAGE_LEVELS = 11;           // level 10 pages are 2^20 m, a whole 
 constexpr int MAX_SYMBOL_LEVEL = 13;   // great cities still show at 25 km/px
 constexpr double DETAIL_PERIOD = 1048576.0; // procedural ground detail repeats this often (float precision)
 
+constexpr float SWING_MAX = 32.f;          // degrees of summer warming the page's byte for it spans
 constexpr float RIVER_KM2 = 2500.f;       // drainage (runoff-weighted) at which a river is drawn
 constexpr float LANDFORM_SCALE = 40.f;    // landform_ units per standard deviation
 constexpr int RIBBON_BANDS = 5;           // ribbon tiles come in sizes a factor of four apart
@@ -97,7 +98,7 @@ inline float urban_share(const WorldState::Location& s) { return 0.05f + 0.15f *
 struct PageData {
     int level = 0, px = 0, pz = 0;
     std::vector<float> hw;             // height and water level, interleaved, PAGE_SIDE squared
-    std::vector<std::uint8_t> a, b, c; // RGBA8: cultivated forest urban pasture | temperature aridity wetness rock | crops field-angle location-hash access
+    std::vector<std::uint8_t> a, b, c; // RGBA8: cultivated forest urban pasture | temperature aridity wetness rock | crops field-angle location-hash temperature-swing
     double ms = 0.0;
 };
 

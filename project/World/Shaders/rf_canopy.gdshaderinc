@@ -82,7 +82,7 @@ const float MOTTLE_M = 384.0;       // the mottling's finest octave; each next i
 
 // Trees over the ground colour g. A share `stand` of sites grows a tree of the climate's species and a
 // share `scrub` a shrub: drawn as the mean colour of their crowns over the share of ground those cover.
-vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand, float scrub, bool garden, float season) {
+vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand, float scrub, bool garden, float season, float swing) {
 	float total = 0.0, cover = 0.0;
 	vec3 sum = vec3(0.0);
 	for (int s = 0; s < 11; s++) {
@@ -108,7 +108,7 @@ vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand
 	vec3 col = (sum * per_tree + shrubs * SP_COLOUR[SP_SHRUB]) / cover;
 	// drier ground greys the foliage a little
 	col = mix(col, col * vec3(1.08, 1.02, 0.9) + vec3(0.04, 0.0, 0.0), 1.0 - smoothstep(0.3, 1.0, ai));
-	if (temperature_now(T, season) + rf_snow_shift < -1.0) col = mix(col, vec3(0.92, 0.94, 0.98), 0.6);
+	if (temperature_now(T, season, swing) + rf_snow_shift < -1.0) col = mix(col, vec3(0.92, 0.94, 0.98), 0.6);
 	// mottling in three tones, from world-fixed octaves that fade as they shrink to a few pixels
 	float m = 0.0, var = 0.0, size = MOTTLE_M;
 	for (int j = 0; j < 3; j++) {
@@ -126,7 +126,7 @@ vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand
 
 // Crowns over the ground colour g. A share `stand` of sites grows a tree of the climate's species and
 // a share `scrub` grows a shrub; `garden` adds the cypress and olive of warm dry gardens.
-vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand, float scrub, bool garden, float season) {
+vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand, float scrub, bool garden, float season, float swing) {
 	float w[11];
 	float total = 0.0;
 	for (int s = 0; s < 11; s++) w[s] = species_weight(s, T, ai, wet, rock, stand, garden);
@@ -222,7 +222,7 @@ vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand
 		col = mix(col, vec3(0.44, 0.38, 0.32), 1.0 - leafiness(bs, T, season));
 	}
 	col *= relief_light(n) * (br > 0.86 ? 0.88 : 1.0);
-	if (temperature_now(T, season) + rf_snow_shift < -1.0 && n.y > 0.35 + 0.3 * unit(rehash(bh, 11u))) col = vec3(0.92, 0.94, 0.98);
+	if (temperature_now(T, season, swing) + rf_snow_shift < -1.0 && n.y > 0.35 + 0.3 * unit(rehash(bh, 11u))) col = vec3(0.92, 0.94, 0.98);
 	return col;
 }
 

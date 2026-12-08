@@ -10,7 +10,7 @@ uniform float rf_fine_spacing = 30.0; // metres between the finest ground sample
 uniform sampler2DArray rf_vt_hw : filter_linear, repeat_disable; // height, water surface
 uniform sampler2DArray rf_vt_a : filter_linear, repeat_disable;  // cultivated, forest, urban, pasture
 uniform sampler2DArray rf_vt_b : filter_linear, repeat_disable;  // temperature, aridity, wetness, rock
-uniform sampler2DArray rf_vt_c : filter_nearest, repeat_disable; // crops, field angle, location hash, access
+uniform sampler2DArray rf_vt_c : filter_nearest, repeat_disable; // crops, field angle, location hash, temperature swing
 // Per level, a toroidal window of (layer, page x, page z, resident), rf_vt_window_x by VT_WINDOW pages.
 uniform sampler2D rf_vt_table : filter_nearest, repeat_disable;
 uniform vec2 rf_origin_tiles;       // the floating origin in VT_ORIGIN_TILE units
@@ -26,6 +26,7 @@ const float VT_PAGE_SIDE = 66.0;
 const int VT_LEVELS = 11;
 uniform int rf_vt_window_x[VT_LEVELS]; // per level, table columns: a divisor of its pages around the world
 const float DETAIL_PERIOD = 1048576.0;
+const float SWING_MAX = 32.0;
 // mirror planet_pages.gd
 const int VT_WINDOW = 64;
 const float VT_ORIGIN_TILE = 16384.0;
@@ -80,6 +81,11 @@ vec4 rf_layer_c(vec2 p) {
 	return textureLod(rf_vt_c, vt_find(p, rf_vt_level).uvw, 0.0);
 }
 
+// Half the yearly temperature swing, which the planet's pages give per place.
+float rf_temp_swing(vec2 p) {
+	return rf_layer_c(p).a * SWING_MAX;
+}
+
 bool rf_inside(vec2 p) {
 	float z = rf_origin_tiles.y * VT_ORIGIN_TILE + p.y;
 	return z >= 0.0 && z <= rf_depth_m;
@@ -115,6 +121,10 @@ vec4 rf_layer_b(vec2 p) {
 
 vec4 rf_layer_c(vec2 p) {
 	return texelFetch(rf_ground_c, clamp(ivec2(p / rf_base_spacing), ivec2(0), ivec2(rf_base_size) - 1), 0);
+}
+
+float rf_temp_swing(vec2 p) {
+	return rf_temp_amp;
 }
 
 bool rf_inside(vec2 p) {

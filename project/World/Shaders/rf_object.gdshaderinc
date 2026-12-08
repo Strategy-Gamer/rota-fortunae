@@ -16,6 +16,7 @@ varying vec3 v_wall;
 varying float v_lit;
 varying float v_temp;
 varying float v_season;
+varying float v_swing;
 varying float v_hash;
 varying vec3 v_wnormal;
 varying vec2 v_size;
@@ -27,6 +28,7 @@ void vertex() {
 	v_wall = unpack_rgb(INSTANCE_CUSTOM.w);
 	v_temp = unpack_extra(INSTANCE_CUSTOM.w) * 40.0 - 10.0;
 	v_season = season_at(MODEL_MATRIX[3].z);
+	v_swing = rf_temp_swing(MODEL_MATRIX[3].xz);
 	float scale = INSTANCE_CUSTOM.y;
 	if (scale < 0.0) {
 		// a planet settlement's building: it and its offset from the settlement's anchor scale with the view,
@@ -67,7 +69,7 @@ void fragment() {
 			EMISSION = vec3(1.0, 0.78, 0.42) * 0.7 * rf_night;
 		}
 	}
-	if (slot > 0.75 && v_wnormal.y > 0.3 && temperature_now(v_temp, v_season) + rf_snow_shift < -1.0) col = vec3(0.92, 0.94, 0.98);
+	if (slot > 0.75 && v_wnormal.y > 0.3 && temperature_now(v_temp, v_season, v_swing) + rf_snow_shift < -1.0) col = vec3(0.92, 0.94, 0.98);
 	ALBEDO = to_linear(col);
 	ROUGHNESS = 0.5;
 	SPECULAR = 0.0;

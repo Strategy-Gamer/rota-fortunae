@@ -377,8 +377,9 @@ float Planet::forest_classes(const LocationGeo& g) {
 }
 
 float Planet::summer_warming(const LocationGeo& g) {
-    static constexpr float WARMING[K_COUNT] = { 0.f, 1.f, 3.f, 10.f, 12.f, 9.f, 10.f, 7.f, 13.f, 22.f, 9.f };
-    return WARMING[g.koppen];
+    static constexpr float WARMING[K_COUNT] = { 0.f, 1.f, 3.f, 10.f, 12.f, 9.f, 10.f, 7.f, 13.f, 22.f, 7.f };
+    static constexpr float ARCTIC = 9.f; // added to polar summers far from the equator: Arctic tundra swings more than mountain tundra
+    return WARMING[g.koppen] + (g.koppen == K_POLAR ? ARCTIC * smoothstep(45.f, 70.f, std::fabs(g.lat)) : 0.f);
 }
 
 float Planet::farm_suitability(float slope, float T, float ai, float rock, float classes) const {
@@ -804,7 +805,7 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
             if (ang < 0.f) ang += PI;
             out->c[o4 + 1] = static_cast<std::uint8_t>(std::min(255.f, ang / PI * 256.f));
             out->c[o4 + 2] = geo_.is_land(owner) ? static_cast<std::uint8_t>(1 + (hash_u32(owner) % 254U)) : 0;
-            out->c[o4 + 3] = q8(hours / 8.f);
+            out->c[o4 + 3] = q8(warming / SWING_MAX);
         }
     }
     out->ms = ms_since(t0);

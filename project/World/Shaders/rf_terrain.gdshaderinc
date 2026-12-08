@@ -24,6 +24,7 @@ uniform float debug_mix = 0.0;
 #endif
 
 varying vec3 v_world;
+varying float v_swing;
 
 const uint SALT_PARCEL = 8193u;
 const float LANE_HALF_WIDTH = 1.25;
@@ -284,6 +285,7 @@ void vertex() {
 	float y = rf_inside(xz) ? max(hw.x, hw.y) : rf_sea_level - 40.0;
 	VERTEX = vec3(xz.x, y * rf_exag, xz.y);
 	v_world = vec3(xz.x, hw.x, xz.y);
+	v_swing = rf_temp_swing(xz);
 }
 
 void fragment() {
@@ -292,6 +294,7 @@ void fragment() {
 		discard;
 	}
 	float season = season_at(r.y);
+	float swing = v_swing;
 	vec2 p = rf_detail(r);
 	vec2 hw = rf_hw(r, rf_mpp);
 	float h = hw.x;
@@ -365,7 +368,7 @@ void fragment() {
 		} else if (land.x > 1.0 - woods) {
 			vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), grain(p, 6.0, 51u));
 			floor_col = mix(floor_col, floor_col * vec3(1.05, 1.22, 0.85), laterite);
-			col = trees(p, mix(natural_ground(T, ai, wet, p, season) * 0.8, floor_col, canopy_closure(T, ai, wet, rock)), T, ai, wet, rock, 1.0, 0.0, false, season);
+			col = trees(p, mix(natural_ground(T, ai, wet, p, season) * 0.8, floor_col, canopy_closure(T, ai, wet, rock)), T, ai, wet, rock, 1.0, 0.0, false, season, swing);
 		} else {
 			// the ground between, in proportion to what the fields and woods leave of it
 			float rest = max(1.0 - A.r - woods, 0.05);
@@ -373,16 +376,16 @@ void fragment() {
 			float to_pasture = to_urban + A.a / rest;
 			if (v < to_urban) {
 				col = mix(mix(vec3(0.63, 0.58, 0.50), vec3(0.55, 0.52, 0.48), step(0.6, grain(p, 4.0, 71u))), vec3(0.64, 0.42, 0.30), laterite * 0.8);
-				col = trees(p, col, T, ai, wet, rock, rf_garden_trees * 0.3, 0.0, true, season);
+				col = trees(p, col, T, ai, wet, rock, rf_garden_trees * 0.3, 0.0, true, season, swing);
 			} else if (v < to_pasture) {
 				vec3 graze = mix(vec3(0.60, 0.66, 0.36), vec3(0.66, 0.64, 0.42), smoothstep(0.4, 1.2, ai) * rf_drought * 0.5 + 0.2);
-				col = trees(p, graze * (0.95 + 0.1 * step(0.7, grain(p, 4.0, 61u))), T, ai, wet, rock, rf_lone_trees, 0.0, false, season);
+				col = trees(p, graze * (0.95 + 0.1 * step(0.7, grain(p, 4.0, 61u))), T, ai, wet, rock, rf_lone_trees, 0.0, false, season, swing);
 			} else {
 				// open country: bare rock where the ground is rocky, scrub and the odd tree elsewhere
 				vec3 rock_col = mix(vec3(0.55, 0.52, 0.48), vec3(0.66, 0.62, 0.56), grain(p, 14.0, 41u));
 				rock_col = mix(rock_col, vec3(0.45, 0.42, 0.40), smoothstep(0.9, 1.6, slope));
 				float scrub = rf_shrubs * 0.35 * smoothstep(0.15, 0.5, ai) * smoothstep(4.0, 12.0, T);
-				col = trees(p, v2 < rock ? rock_col : natural_ground(T, ai, wet, p, season), T, ai, wet, rock, rf_lone_trees, scrub, false, season);
+				col = trees(p, v2 < rock ? rock_col : natural_ground(T, ai, wet, p, season), T, ai, wet, rock, rf_lone_trees, scrub, false, season, swing);
 			}
 		}
 
@@ -396,7 +399,7 @@ void fragment() {
 		}
 
 		// snow by the temperature now; steep faces shed it
-		float tn = temperature_now(T, season) + rf_snow_shift + (v2 - 0.5) * 3.0;
+		float tn = temperature_now(T, season, swing) + rf_snow_shift + (v2 - 0.5) * 3.0;
 		float snow = step(tn, -1.0) * (1.0 - step(1.25, slope));
 		if (snow > 0.5) col = mix(vec3(0.93, 0.95, 0.99), vec3(0.83, 0.87, 0.95), step(0.6, grain(p, 10.0, 81u)));
 		else if (tn < 0.5 && tn > -1.0) col = mix(col, vec3(0.86, 0.88, 0.92), 0.45);

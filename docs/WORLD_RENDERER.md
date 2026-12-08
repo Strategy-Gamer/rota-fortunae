@@ -177,9 +177,12 @@ Vegetation has two classes beyond the design doc's five, taken from EU5: grassla
 (farmland), and woods beside forested. Grassland is open country, farmed like lush ground but with
 few wild trees however wet it is (the steppe, Pannonia, the Po), except tropical grassland, which
 keeps a savanna's scattered trees; woods are lighter than forest. Trees stop where summers are too
-cold, not winters: the warmest month is the annual mean plus a warming per Köppen class, so the
-taiga is forested and tundra and high mountains are bare. Impassable land has no people and keeps
-its wild woods.
+cold, not winters: the warmest month is the annual mean plus a warming per Köppen class, larger
+for polar land far from the equator, so the taiga is forested and tundra and high mountains are
+bare. The same warming is the half-swing of the seasons the shaders draw snow by, so the Arctic
+thaws in summer. A class's lowland shift fades out on high ground, where the height already made
+the class, and broad high ground warms the air above it, so plateaus like Tibet are milder than
+their height alone says. Impassable land has no people and keeps its wild woods.
 
 **Coasts** don't step either. Near the coast, the distance field measures to a B-spline rounding of
 the line between land and sea pixel centres, which keeps every pixel centre on its own side, so a
@@ -408,9 +411,8 @@ it is replaceable by real sim data without touching the renderer:
 - **Urban share** of the people grows with infrastructure (`urban_share`).
 - **Road class**: a highway from era 3.5 between two seats that both have 20,000 town people; a
   railway from the Studio's railway era between towns above its railway population.
-- **World-wide constants** that should become per-location state later: summer drought and the
-  seasonal temperature amplitude in the shaders. South of the equator the seasons run half a year
-  apart.
+- **World-wide constants** that should become per-location state later: summer drought in the
+  shaders. South of the equator the seasons run half a year apart.
 
 The Studio's scenarios and secular-cycle timeline apply to the picked location only.
 
