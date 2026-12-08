@@ -244,9 +244,80 @@ void Planet::build_coast() {
     std::vector<float> to_water, to_land;
     distance_to(1, to_water);
     distance_to(0, to_land);
+    std::vector<float>& sd = to_water;  // signed, in pixels
+    for (std::size_t i = 0; i < n; ++i) sd[i] = water[i] ? -(to_land[i] - 0.5f) : to_water[i] - 0.5f;
+
+    // That distance is to the pixels' staircase. Near the coast it is to a smooth shore instead: the
+    // marching-squares line through the midpoints between pixel centres of either kind, rounded into
+    // the quadratic B-spline it is the control polygon of. The B-spline stays within a quarter pixel of
+    // that line, so every pixel centre keeps its side, and an island or strait a pixel wide its pixel.
+    constexpr float SMOOTH_R = 3.f;  // pixels around each corner of the line whose distance it sets
+    std::vector<float>& near = to_land;
+    std::fill(near.begin(), near.end(), FAR);
+    auto land = [&](int x, int y) { return water[pix(wrap_px(x), y)] == 0; };
+    // cell (cx, cy) spans the centres of pixels cx..cx + 1 and cy..cy + 1; its edges are 0 top, 1 right,
+    // 2 bottom, 3 left, and the line crosses an edge at its middle
+    auto middle = [](int cx, int cy, int e) -> std::array<float, 2> {
+        if (e == 0) return { cx + 1.f, cy + 0.5f };
+        if (e == 1) return { cx + 1.5f, cy + 1.f };
+        if (e == 2) return { cx + 1.f, cy + 1.5f };
+        return { cx + 0.5f, cy + 1.f };
+    };
+    // the other end of the line's segment in the cell from edge e; where water meets only at a corner it
+    // stays joined, as a strait
+    auto partner = [&](int cx, int cy, int e) {
+        const bool a = land(cx, cy), b = land(cx + 1, cy), c = land(cx, cy + 1), d = land(cx + 1, cy + 1);
+        const bool cross[4] = { a != b, b != d, c != d, a != c };
+        if (cross[0] && cross[1] && cross[2] && cross[3]) {
+            if (a) return e == 0 ? 3 : e == 3 ? 0 : e == 1 ? 2 : 1;
+            return e == 0 ? 1 : e == 1 ? 0 : e == 2 ? 3 : 2;
+        }
+        for (int k = 0; k < 4; ++k)
+            if (k != e && cross[k]) return k;
+        return e;
+    };
+    // the B-spline's piece around corner (ax, ay) of the line, between the middles of its two segments
+    auto curve_near = [&](float ax, float ay, std::array<float, 2> prev, std::array<float, 2> next) {
+        constexpr int STEPS = 6;
+        std::array<float, STEPS + 1> px, pz;
+        const float x0 = 0.5f * (prev[0] + ax), z0 = 0.5f * (prev[1] + ay), x2 = 0.5f * (ax + next[0]), z2 = 0.5f * (ay + next[1]);
+        for (int k = 0; k <= STEPS; ++k) {
+            const float t = static_cast<float>(k) / STEPS, u = 1.f - t;
+            px[static_cast<std::size_t>(k)] = u * u * x0 + 2.f * u * t * ax + t * t * x2;
+            pz[static_cast<std::size_t>(k)] = u * u * z0 + 2.f * u * t * ay + t * t * z2;
+        }
+        const int ya = std::max(0, static_cast<int>(std::floor(ay - SMOOTH_R))), yb = std::min(H_ - 1, static_cast<int>(std::ceil(ay + SMOOTH_R)));
+        const int xa = static_cast<int>(std::floor(ax - SMOOTH_R)), xb = static_cast<int>(std::ceil(ax + SMOOTH_R));
+        for (int y = ya; y <= yb; ++y)
+            for (int x = xa; x <= xb; ++x) {
+                const float cx = x + 0.5f, cz = y + 0.5f;
+                float best = FAR;
+                for (std::size_t k = 0; k < STEPS; ++k) {
+                    const float ex = px[k + 1] - px[k], ez = pz[k + 1] - pz[k];
+                    const float t = std::clamp(((cx - px[k]) * ex + (cz - pz[k]) * ez) / std::max(ex * ex + ez * ez, 1e-9f), 0.f, 1.f);
+                    best = std::min(best, std::hypot(cx - px[k] - ex * t, cz - pz[k] - ez * t));
+                }
+                float& slot = near[pix(wrap_px(x), y)];
+                slot = std::min(slot, best);
+            }
+    };
+    for (int y = 0; y < H_; ++y)
+        for (int x = 0; x < W_; ++x) {
+            if (land(x, y) != land(x + 1, y)) {
+                const auto prev = y >= 1 ? middle(x, y - 1, partner(x, y - 1, 2)) : std::array<float, 2>{ x + 1.f, y + 0.5f };
+                const auto next = y + 1 < H_ ? middle(x, y, partner(x, y, 0)) : std::array<float, 2>{ x + 1.f, y + 0.5f };
+                curve_near(x + 1.f, y + 0.5f, prev, next);
+            }
+            if (y + 1 < H_ && land(x, y) != land(x, y + 1)) {
+                const auto prev = middle(x - 1, y, partner(x - 1, y, 1)), next = middle(x, y, partner(x, y, 3));
+                curve_near(x + 0.5f, y + 1.f, prev, next);
+            }
+        }
     sdf_.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
-        const float s = water[i] ? -(to_land[i] - 0.5f) : to_water[i] - 0.5f;
+        float s = sd[i];
+        // beyond a couple of pixels the staircase and the smooth shore are as far, to a pixel's fraction
+        if (near[i] < SMOOTH_R) s += ((water[i] ? -near[i] : near[i]) - s) * (1.f - smoothstep(1.5f, 2.25f, std::fabs(s)));
         sdf_[i] = static_cast<std::int8_t>(std::clamp(std::lround(s * 16.f), -127L, 127L));
     }
 

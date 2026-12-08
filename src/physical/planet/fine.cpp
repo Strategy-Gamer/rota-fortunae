@@ -251,10 +251,14 @@ void Planet::ground(double x, double z, double min_wl, const Params& p, float& h
     const float m = macro_height(x, z);
     const float c = coast_distance(x, z, min_wl, p.coast_wander);
     const float wl0 = water_level_near(x, z);
+    // within a sample's spacing (pages pass twice it as min_wl) of the coast line the depth runs straight
+    // through zero, so a shore drawn between samples follows the line rather than stepping from one to the next
+    const float shore = static_cast<float>(0.5 * min_wl);
     if (c <= 0.f) {
         const float d = -c;
         const float shelf = wl0 - 0.6f - d * 0.012f;
         h = lerp(shelf, std::min(shelf, std::min(m, wl0 - 2.f)), smoothstep(0.f, 4000.f, d));
+        if (d < shore) h = wl0 - (wl0 - h) * d / shore;
         wl = wl0;
         if (river) *river = RiverHit{};
         return;
@@ -268,6 +272,10 @@ void Planet::ground(double x, double z, double min_wl, const Params& p, float& h
     const float land = hl + std::max(0.f, wl0 + 0.6f - hl) * rim;
     h = lerp(wl0 + 0.4f + std::min(c, 3000.f) * 0.002f, land, smoothstep(0.f, ramp, c));
     wl = std::min(wl0, h - 0.05f);
+    if (c < shore) {
+        h = wl0 + std::max(h - wl0, 0.4f) * c / shore;
+        wl = wl0;
+    }
     const RiverHit r = river_near(x, z, min_wl, p);
     if (river) *river = r;
     if (r.dist < r.valley) {
