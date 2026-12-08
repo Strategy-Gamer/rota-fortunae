@@ -19,6 +19,9 @@ const GRID_N := 384            # terrain grid quads per side
 const TILED_RIBBONS := {3: [4096.0, 1], 4: [8192.0, 3]}  # town streets, tracks
 const TREE_PARAMS := ["tree_spacing", "tree_size", "lone_trees", "shrubs", "garden_trees", "hedgerows", "orchard_spacing"]  # backend parameters the ground shader draws trees with
 const NOISE_N := 256           # mirrors rf_terrain.gdshaderinc
+const ZOOM_STEP := 1.25         # per wheel notch
+const ZOOM_EASE_S := 0.07       # time constant of the eased zoom
+const PAN_PX_S := 900.0         # key panning, in screen pixels per second
 
 var world = _make_world()       # the backend: a PhysicalWorld here, a PlanetWorld in PlanetView
 var meta: Dictionary = {}
@@ -82,6 +85,9 @@ var _debug_tex: ImageTexture
 var _max_height := 3000.0
 var _time := 0.0
 var _drag := false
+var _zoom_goal := 0.0          # the mpp an eased zoom heads for; 0 when none is under way
+var _zoom_anchor := Vector2()  # the screen point whose ground stays put while it does
+var _zoom_ground := Vector3.INF  # that ground, as a world position
 var _snap_offset := Vector2()
 var _level := 0
 var _view_rect := Rect2()
@@ -483,6 +489,7 @@ func _process(delta: float) -> void:
 	_handle_keys(delta)
 	if _height_tex == null:
 		return
+	_ease_zoom(delta)
 	_update_camera()
 	_update_light()
 	var season: float = world.get_param("season")
@@ -625,10 +632,26 @@ func _handle_keys(delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): move.x -= 1
 	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): move.x += 1
 	if move != Vector2():
-		pan_screen(move.normalized() * 420.0 * delta / pixel_scale)
+		pan_screen(move.normalized() * PAN_PX_S * delta / pixel_scale)
+
+## Moves an eased zoom on by one frame, keeping the ground under its anchor in place.
+func _ease_zoom(delta: float) -> void:
+	if _zoom_goal <= 0.0:
+		return
+	mpp *= pow(_zoom_goal / mpp, 1.0 - exp(-delta / ZOOM_EASE_S))
+	if absf(log(_zoom_goal / mpp)) < 0.002:
+		mpp = _zoom_goal
+		_zoom_goal = 0.0
+	_update_camera()
+	var now := screen_to_ground(_zoom_anchor)
+	if _zoom_ground != Vector3.INF and now != Vector3.INF:
+		var w := to_world(now)
+		target += Vector2(_zoom_ground.x - w.x, _zoom_ground.z - w.z)
+	view_changed.emit()
 
 ## Centres the view on a world point; an mpp of 0 fits the whole map.
 func frame(p: Vector2, metres_per_pixel: float) -> void:
+	_zoom_goal = 0.0
 	target = p
 	mpp = metres_per_pixel if metres_per_pixel > 0.0 else world.width_m() / maxf(size.x / pixel_scale, 1.0) * 1.02
 	view_changed.emit()
@@ -641,22 +664,16 @@ func pan_screen(d: Vector2) -> void:
 	target += (right * d.x + down * d.y) * mpp
 	view_changed.emit()
 
-func zoom_at(factor: float, screen_pos: Vector2) -> void:
-	var before := screen_to_ground(screen_pos)
-	mpp = clampf(mpp * factor, min_mpp, max_mpp)
-	_update_camera()
-	var after := screen_to_ground(screen_pos)
-	if before != Vector3.INF and after != Vector3.INF:
-		target += Vector2(before.x - after.x, before.z - after.z)
-	view_changed.emit()
-
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			zoom_at(1.0 / 1.15, mb.position)
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			zoom_at(1.15, mb.position)
+		if mb.pressed and (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+			var from := _zoom_goal if _zoom_goal > 0.0 else mpp
+			var step := 1.0 / ZOOM_STEP if mb.button_index == MOUSE_BUTTON_WHEEL_UP else ZOOM_STEP
+			_zoom_goal = clampf(from * pow(step, mb.factor if mb.factor > 0.0 else 1.0), min_mpp, max_mpp)
+			_zoom_anchor = mb.position
+			var g := screen_to_ground(mb.position)
+			_zoom_ground = to_world(g) if g != Vector3.INF else Vector3.INF
 		elif mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_drag = mb.pressed
 		elif mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:

@@ -116,6 +116,7 @@ func _exit_tree() -> void:
 
 ## Centres the view on a world point; an mpp of 0 fits the whole map.
 func frame_world(x: float, z: float, metres_per_pixel: float) -> void:
+	_zoom_goal = 0.0
 	_set_origin(floorf(x / ORIGIN_TILE) * ORIGIN_TILE, floorf(z / ORIGIN_TILE) * ORIGIN_TILE)
 	target = Vector2(x - origin_x, z - origin_z)
 	mpp = metres_per_pixel if metres_per_pixel > 0.0 else world.width_m() / maxf(size.x / pixel_scale, 1.0) * 1.02
@@ -166,6 +167,7 @@ func _process(delta: float) -> void:
 	_handle_keys(delta)
 	if not loaded:
 		return
+	_ease_zoom(delta)
 	if _regen_at >= 0 and Time.get_ticks_msec() >= _regen_at:
 		_apply_queued()
 	_rebase()
