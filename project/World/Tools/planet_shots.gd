@@ -4,7 +4,9 @@ extends SceneTree
 ## ribbon tile it wants is on screen, then saves a PNG and prints how long that took. Needs a real window.
 ##
 ## godot --path project -s res://World/Tools/planet_shots.gd -- out=C:/tmp/shots [size=1600x900]
-##     [views=world@0,Tirol@600,Tirol@24] [scale=1] [hour=14] [debug=0|1|2]
+##     [views=world@0,Tirol@600,Tirol@24] [scale=1] [hour=14] [debug=0|1|2] [overlay=0|1]
+##
+## overlay=1 saves the window instead of the 3D view, with the labels drawn over it.
 ##
 ## A view is Location@mpp[/yaw/pitch], with Location a name from the sim's map; world@0 fits the map.
 
@@ -55,7 +57,12 @@ func _run() -> void:
 			view.pitch = nums[2]
 		var ms := await settle(view)
 		var path := "%s/%s_%s.png" % [out, parts[0], parts[1].replace("/", "_")]
-		view.capture().save_png(path)
+		if args.get("overlay", "0") == "1":
+			await create_timer(PlanetView.LABEL_FADE_S + PlanetView.LABEL_SECONDS).timeout
+			await process_frame
+			root.get_texture().get_image().save_png(path)
+		else:
+			view.capture().save_png(path)
 		print("saved %s settled in %.0f ms %s" % [path, ms, view.render_stats()])
 	print("backend: ", view.world.stats())
 	quit(0)
