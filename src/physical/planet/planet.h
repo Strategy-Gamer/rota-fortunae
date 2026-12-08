@@ -27,7 +27,7 @@ namespace rota::physical::planet {
 // one seat per location) stays resident; everything finer is generated on demand, page by page and
 // chunk by chunk, so memory follows the view, not the map. See docs/WORLD_RENDERER.md.
 
-constexpr double PIXEL_M = 6144.0;        // render metres per sim map pixel
+constexpr double PIXEL_M = 4096.0;        // render metres per sim map pixel; the world must be a whole number of level 10 pages wide
 constexpr double BORDER_WANDER = 0.5 * PIXEL_M; // farther than a roughened border or a road's border crossing strays
 constexpr double TEXEL0_M = 16.0;         // ground texel at page level 0
 constexpr int PAGE_DATA = 64;             // data texels per page side

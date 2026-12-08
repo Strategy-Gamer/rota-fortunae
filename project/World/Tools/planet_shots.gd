@@ -4,7 +4,7 @@ extends SceneTree
 ## ribbon tile it wants is on screen, then saves a PNG and prints how long that took. Needs a real window.
 ##
 ## godot --path project -s res://World/Tools/planet_shots.gd -- out=C:/tmp/shots [size=1600x900]
-##     [views=world@0,Tirol@600,Tirol@24] [scale=1] [hour=14] [debug=0|1|2] [overlay=0|1]
+##     [views=world@0,Innsbruck@600,Innsbruck@100] [scale=1] [hour=14] [debug=0|1|2] [overlay=0|1]
 ##
 ## overlay=1 saves the window instead of the 3D view, with the labels drawn over it.
 ##

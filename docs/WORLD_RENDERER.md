@@ -39,7 +39,7 @@ The data needs credits; see [`tools/world_import/ATTRIBUTION.md`](../tools/world
 | Tool | Command | What it's for |
 |---|---|---|
 | **Rota World Studio** | `<godot> --path project res://World/studio.tscn` | "Rota world" (the planet) or a region. Every backend parameter live, the mock sim, go-to by location name, the "why" inspector, debug layers, streaming and change diagnostics with a frame-time graph, map-style sliders, archetype previews, A/B, screenshots, benchmarks |
-| **Planet shots** | `<godot> --path project -s res://World/Tools/planet_shots.gd -- out=<dir> [views=world@0,Tirol@400,Tirol@100] [debug=0\|1\|2] [overlay=0\|1]` | Screenshots along a camera path of `Location@mpp[/yaw/pitch]`; each waits until the view is complete and prints how long that took. `overlay=1` saves the window, labels included |
+| **Planet shots** | `<godot> --path project -s res://World/Tools/planet_shots.gd -- out=<dir> [views=world@0,Innsbruck@400,Innsbruck@100] [debug=0\|1\|2] [overlay=0\|1]` | Screenshots along a camera path of `Location@mpp[/yaw/pitch]`; each waits until the view is complete and prints how long that took. `overlay=1` saves the window, labels included |
 | **Planet benchmark** | `<godot> --path project -s res://World/Tools/planet_bench.gd -- out=<dir> [scenarios=europe,continents,zoom,unseen,revisit,terrain,change,dateline]` | Scripted camera paths over the gameplay zoom range at a player's speed: frame times, late frames and hitches, how much of the view's ground is at full detail and how long new ground takes to get there, generation work and memory per leg; CSV and JSON. With `region=olympus` it measures the region renderer's load and change instead |
 | **Region shots** | `<godot> --path project -s res://World/Tools/world_shots.gd -- out=<dir> [region=olympus \| procedural=7 climate=arid] [views=a,b] [set=key:value,...]` | Repeatable screenshots of a region's named views or `name@lon/lat/mpp[/yaw/pitch]`; prints the content hash |
 | **Region benchmark** | `<godot> --path project -s res://World/Tools/world_bench.gd -- out=<dir> [region=… \| procedural=…] [settings=low,medium,high,native] [views=…]` | Frame times, GPU time, primitives and draw calls per setting and view, still and panning |
@@ -153,9 +153,9 @@ These live in two places and must change together:
 ## 4. The planet
 
 The planet ([`src/physical/planet`](../src/physical/planet/planet.h), `PlanetView` in GDScript)
-draws the sim's whole map, about 34,600 × 12,600 km, wrapping east to west. It is a strategy map:
+draws the sim's whole map, about 33,600 × 16,800 km, wrapping east to west. It is a strategy map:
 the view runs from the whole map in to about 100 m/px, where a province fills the screen and a
-town is a symbol. Its rendering resolution is decoupled from the sim's: a sim pixel is about 6 km
+town is a symbol. Its rendering resolution is decoupled from the sim's: a sim pixel is about 4 km
 of ground, and at the closest zoom the ground is drawn from 256 m texels with procedural detail
 inside them. Everything finer than the sim map is a pure function of position and state, generated
 where the camera looks. The planet that zoomed in to single buildings and streets is in the
@@ -166,7 +166,7 @@ history up to `f4ebe29`.
 Built once at load from the sim map, `height.png` and `locations.csv`, and kept resident: macro
 elevation and relief, distance to the coast, a climate field, drainage (a river network routed
 over the whole map), one seat per land location, and one trunk road per pair of neighbouring
-seats. It takes about 4 s and 160 MB. This is the only part whose memory grows with the map.
+seats. It takes about 15 s and 450 MB. This is the only part whose memory grows with the map.
 
 Location borders follow the sim's pixels, roughened by noise so the pixel staircase never shows,
 and a location's vegetation and topography blend into its neighbours' near the border. Each
@@ -273,7 +273,7 @@ every linear feature is a whole object that any piece can ask for:
 
 | What | Kept | Bound |
 |---|---|---|
-| Macro layer | always | grows with the sim map (160 MB) |
+| Macro layer | always | grows with the sim map (450 MB) |
 | Page virtual texture (GPU) | the view's pages, two coarser levels and the base level | 1,024 pages (86 MB) |
 | Generated pages (CPU) | LRU, and the base level | 1,536 pages (128 MB) |
 | Physical ground under pages | LRU, survives state changes | 1,024 pages (53 MB) |
@@ -381,9 +381,8 @@ The sim doesn't yet store what the renderer needs per location, so the planet fi
 it is replaceable by real sim data without touching the renderer:
 
 - **`locations.csv`** (from `build_planet.py`): each location's Köppen class (majority of the
-  Köppen–Geiger raster over its pixels) and climate group; topography from the sim's terrain and
-  measured relief; vegetation from the sim's terrain and climate; mean height, relief, lake level
-  and whether it is coastal. This follows `Planning/Rota Fortunae_ Civilizations.txt`: one
+  Köppen–Geiger raster over its pixels); climate group, vegetation and topography from the map's
+  `provinces_terrain.txt`; mean height, relief, lake level and whether it is coastal. This follows `Planning/Rota Fortunae_ Civilizations.txt`: one
   climate, one vegetation and one topography per location.
 - **People** (`Planet::mock_state`): a density per climate, vegetation and topography, ×1.25 on
   the coast, with a hashed jitter per location. Agriculture, forestry, infrastructure and wealth
@@ -437,6 +436,8 @@ Over all scenarios: 2,137 of 5,038 frames late and 79 hitches before; 13 of 15,3
 after. The GPU takes 2.4–7.9 ms a frame, down from 6.8–25.6. Memory: page cache at its 128 MB
 bound, ground cache 53 MB, virtual texture 86 MB, macro layer 160 MB, Godot's own memory
 188–200 MB, video memory 395–454 MB (before 427–484). None of it grows with repeated traversal.
+These runs were on the EU4 map. On the EU5 map, with 2.9 times the pixels, the same scenarios ran
+1 of 16,424 frames late with no hitches; the macro layer is 450 MB and video memory 446–553 MB.
 
 **What made the difference.**
 - Crowns were most of the ground shader's cost: the flat canopy took the ground's GPU time from
@@ -487,7 +488,7 @@ Nothing here is built yet. This is the proposed path, and it keeps the boundary 
 
 **Correspondence.** The planet already uses the sim's own location IDs: it draws the sim map's
 pixels, so a location in the renderer is a location in the sim. (Regions are separate
-partitions; mapping them would need control points, since the sim map carries no coordinates.)
+partitions; the map's projection gives every sim pixel a latitude and longitude to place them by.)
 
 **Mapping** (from `rota::core::World` to `WorldState::Location`). These are proposals, so tune
 them against how a cycle should look:

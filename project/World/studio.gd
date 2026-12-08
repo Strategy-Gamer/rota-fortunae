@@ -354,7 +354,7 @@ func _build_simulation(box: VBoxContainer) -> void:
 func _build_planet(box: VBoxContainer) -> void:
 	box.add_child(_label("Go to a location"))
 	_goto = LineEdit.new()
-	_goto.placeholder_text = "name, e.g. Tirol"
+	_goto.placeholder_text = "name, e.g. Innsbruck"
 	_goto.text_changed.connect(_filter_locations)
 	_goto.text_submitted.connect(func(t): _go_to(t))
 	box.add_child(_goto)

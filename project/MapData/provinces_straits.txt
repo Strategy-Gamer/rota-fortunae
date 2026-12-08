@@ -1,108 +1,185 @@
 from;to;name
-#af3ac0;#003f8c;Majorca-Minorca
-#76f14e;#af3ac0;Ibiza-Majorca
-#347c40;#e3107c;Canaries
-#002c40;#013880;Skåne-Sjaelland
-#013880;#023cff;Sjaelland-Fyn
-#023cff;#c6db39;Fyn-Aarhus
-#023cff;#2cb82c;Fyn-Kolding
-#023cff;#6400e8;Fyn-Lolland
-#013880;#6400e8;Sjaelland-Lolland
-#9196c0;#1198ff;Calabria-Messina
-#954e40;#2d9840;Thrace-Bithynia
-#8b3a4f;#8f7ead;Menominee-Michigan
-#802240;#ed9a4f;Stockholm-Åland
-#ed9a4f;#835680;Åland-Finland
-#143c80;#1440ff;Janina-Corfu
-#a4302f;#c7824f;Janina-Achaea
-#144440;#1768ff;Athens-Naxos
-#7c0aa2;#d14499;Gallipoli-Biga
-#e77f2b;#a49ac0;Sutherland-Western Isles
-#eccb16;#a49ac0;Inner Hebrides-Outer Hebrides
-#eccb16;#e77f2b;Inner Hebrides-Sutherland
-#eccb16;#d47638;Inner Hebrides-Argyll
-#e77f2b;#b482ff;Sutherland-Orkney
-#8d6280;#0e6800;Holland-Friesland
-#0d6040;#543c7e;Zeeland-Gent
-#9a8ead;#cd5ead;Suo-Chikuzen
-#198820;#a4d39c;Bungo-Iyo
-#a4d39c;#4e6c7e;Aki-Iyo
-#402ca0;#5f5440;Jiangmen-Hainan
-#056840;#856600;Estland-Ösel
-#856600;#856eff;Ösel-Kurland
-#d54a80;#587800;Johor-Siak
-#de46ff;#30377f;Riau-Palembang
-#13347e;#057020;Nootka-Salish
-#13347e;#9336ad;Nootka-Squamish
-#13347e;#143820;Nootka-Kwakiutl
-#aa1fc4;#154820;Acadia-Unamakik
-#205ae1;#954a4f;Piktuk-Epagoitgnag
-#9766ad;#9546ad;Chisedek-Taqamkuk
-#1e5020;#f57806;Deren-Nanghaer
-#b69a4f;#b72680;Tajura-Mocha
-#108080;#47847e;Venice-Treviso
-#078cff;#cf2a13;Stade-Dithmarschen
-#cd624f;#9a96ad;Awa-Settsu
-#e33636;#66b391;Oshima-Mutsu
-#1c2c7e;#d2224f;Kurils-Tokachi
-#b47a4f;#b47ead;Bagamoyo-Zanzibar
-#bb5a4f;#929e80;Corsica-Sardinia
-#3834ff;#383840;Al Hasa-Bahrain
-#b83600;#383840;Qatar-Bahrain
-#874d7d;#68c498;Zamboanga-Buglas
-#5d3cff;#ff4b42;Samar-Bikol
-#5c30c0;#dc32ff;Halmahera-Ternate
-#5c30c0;#5c3400;Halmahera-Tidore
-#a7424f;#ba8b00;Taranaki-Waitaha
-#6c9d40;#2d9cc0;Chios-Sugla
-#89160c;#d14499;Lesbos-Biga
-#a85a00;#e42b2b;Kaffa-Mapa
-#9b0578;#143c7e;Haida-Tlingit
-#c5c52e;#b2035f;Odawa-Okouara
-#c5c52e;#976ead;Odawa-Soto
-#1a035f;#5979f6;Mingan-Anticosti
-#a392ff;#b9f1ca;Ayrshire-Ulster
-#4c5040;#c37b79;Madurai-Vanni
-#c2eb00;#478c80;Orinoco Delta-Trinidad
-#478800;#c786ff;St Vincent-St Lucia
-#c786ff;#4784c0;St Lucia-Martinique
-#4784c0;#c78280;Martinique-Dominica
-#468040;#c67e00;Guadalupe-Antigua
-#c67e00;#467cff;Antigua-St Kits
-#5988c0;#d843c9;Surabaya-Madura
-#da8e40;#68105b;Bali-Lombok
-#68105b;#5a9080;Lombok-Sumbawa
-#5a9080;#da92c0;Sumbawa-Flores
-#da92c0;#6b4264;Flores-East Timor
-#89ff7c;#ed6351;Buton-Kendari
-#c5ff35;#68c498;Cebu-Panay
-#592391;#f8f5ac;Leyte-Caraga
-#c5ff35;#9a56d4;Panay-Mindoro
-#c9a71d;#9a56d4;Taytay-Mindoro
-#5c2c40;#dc2e80;Ambom-Ceram
-#d67183;#587c80;Banka-Palembang
-#2cd638;#96288e;Bintan-Johor
-#a6133c;#b82cdb;Para-Marajo
-#6a78c0;#b82cdb;Belem-Marajo
-#8b3a4f;#c5c52e;Belem-Marajo
-#1d3b9f;#b262c0;Djerba-Tataouine
-#bd7e40;#ff5acb;Mogostan-Hormuz
-#383cc0;#ff5acb;Qawasim-Hormuz
-#144440;#bc6edc;Athens - Euboea
-#bc6edc;#1768ff;Euboea - Cyclades
-#845e40;#719900;Savolax - Kuusamo
-#c356ad;#206440;Ceuta-Gibraltar
-#592391;#dba858;Leyte-Cebu
-#68c498;#dba858;Buglas-Cebu
-#a4302f;#df0099;Arta-Cephalonia
-#56c261;#867e80;Rügen-Stralsund
-#f8f59d;#0680c0;Wolgast-Kolberg
-#5d6b25;#e58b61;Tiwi-Woolna
-#3a4c7e;#d20a01;Hawaii-Maui
-#d20a01;#d22829;Maui-Oahu
-#d22829;#d24651;Oahu-Kauai
-#d232a1;#d21479;Vanua Levu-Lau
-#d21479;#3ab420;Lau-Viti Levu
-#3ab420;#d232a1;Vitu Levu-Vanua Levu
-#a49a4f;#381453;Wurundjeri-Peerapper
-#da8e40;#d98680;Bali-Blambangan
+#995d8d;#5549f1;Strait of Messina
+#448529;#775c6f;Kvarner Gulf
+#227ac4;#11b629;Kvarner Gulf
+#227ac4;#dd837e;Kvarner Gulf
+#227ac4;#113ace;Kvarner Gulf
+#3368e7;#bbd35b;Korčula Strait
+#4498e7;#1151d3;Coast of Corfu
+#5545ec;#993956;Ambracian Gulf
+#77bc29;#66e179;Gulf of Corinth
+#3339e2;#ee9ff1;Ceramic Gulf
+#4438bf;#889ff6;Gulf of Kuşadası
+#11a938;#115033;West Cyclades
+#ee9310;#882938;Petalion Gulf
+#dd3883;#662e7e;Euboic Sea
+#dd3883;#cc53ce;Euboic Sea
+#dd3883;#ee8542;Euboic Sea
+#ee8542;#aa2924;Gulf of Kymi
+#66292e;#cc9f10;Dardanelles
+#66292e;#aa9f15;Dardanelles
+#66ed29;#dd9ffb;Gulf of Smyrna
+#113f01;#999de7;Sea of Marmara
+#1139e2;#66a32e;Dniester Estuary
+#888f42;#889883;Gulf of Gabes
+#888f42;#ee67d3;Gulf of Gabes
+#aa9d47;#bb4fe7;Gambia River Mouth
+#558342;#bb4fe7;Gambia River Mouth
+#446c01;#ee296a;Geba Estuary
+#772947;#dd98c9;Lagos Lagoon
+#997565;#bbc42e;Strait of Hormuz
+#cc8129;#88ad01;Iranian Bay
+#11b624;#668606;Tetulia Mouth
+#ee6dd3;#aa34a1;Phuket Coast
+#228956;#ddafb5;Eastern Singapore Strait
+#11621a;#8878e2;Western Singapore Strait
+#11621a;#cc8765;Inner Strait of Malacca
+#336633;#77e37e;Bangka Strait
+#cc893d;#ee8333;Bali Strait
+#eeb7dd;#eea26a;Madura Strait
+#eeb7dd;#003556;Madura Strait
+#eeb7dd;#bbe8dd;Madura Strait
+#667601;#11e583;Alor Strait
+#dd820b;#bb8133;Digul Mouth
+#dd820b;#eec388;Digul Mouth
+#44311a;#bb6601;Purutu Island
+#eeae42;#996c1f;Goodenough Bay
+#bb872e;#996c1f;Fergusson Island
+#eea524;#aa781f;Matchin Bay
+#995633;#ddb097;Vella Gulf
+#bbb22e;#aa86f6;Lasenuwei Bay
+#22892e;#33c024;Laut Strait
+#22892e;#00bb10;Laut Strait
+#6686b0;#cc7224;Leyte Gulf
+#6686b0;#aaecba;Leyte Gulf
+#006660;#88908d;Sanmen Bay
+#33ae7e;#773083;Sansha Bay
+#88e942;#ee70dd;Xinghua Bay
+#00ba38;#44d624;Hangzhou Bay
+#ee327e;#dd3156;Yantze Estuary
+#443283;#bb3156;Yantze Estuary
+#443283;#aa3156;Yantze Estuary
+#11da1a;#bb936f;Jiaozhou Bay
+#99a26a;#cc30dd;Daqiao Bay
+#7747fb;#bb4901;Kanghwa Bay
+#aa41dd;#eecbab;Cheonsu Bay
+#cc57a6;#ee3106;Yangsan Bay
+#442f65;#cc57a6;Yangsan Bay
+#bb311f;#ee579c;Sacheon Bay
+#55312e;#ee579c;Sacheon Bay
+#55312e;#dd579c;Masan Bay
+#ddc260;#662924;Vestfjord
+#776233;#eee224;Trondheim Fjord
+#666201;#cc2a83;Sogne Fjord
+#cc9083;#ee3ab0;Sogne Fjord
+#ee2d1a;#666201;Fens Fjord
+#006a1a;#5555f1;Hardanger Fjord
+#ac8077;#f11745;Øresund
+#aa8b7e;#eeb49c;Storebælt
+#aa8b7e;#876882;Storebælt
+#ae87b0;#828571;Storebælt
+#542406;#ddb43d;Bråviken
+#cc94e7;#887d3d;Pomeranian Coast
+#cc94e7;#bba733;Pomeranian Coast
+#ddc383;#00290b;Limfjorden
+#ddc383;#7b6876;Limfjorden
+#cc6433;#be29c6;Limfjorden
+#cd8dc3;#be29c6;Limfjorden
+#986d8d;#be29c6;Limfjorden
+#cce6ce;#998410;Elbe Estuary
+#77a8b5;#0073a1;Jade Bay
+#885fc4;#6659bf;Emms Estuary
+#337b6a;#555c6f;Rhine Estuary
+#44cc3d;#337b6a;Scheldt Estuary
+#cc4b06;#337b6a;Scheldt Estuary
+#999701;#dd41f6;Ushant
+#ba5700;#eea05b;Île de Ré
+#ba5700;#007b3d;Île de Ré
+#aa9a6f;#7761b5;Gironde
+#bb8897;#cc292e;Rías Altas
+#993eb0;#cc2dfb;Bay of Cadiz
+#716c5d;#66d1ab;Solent
+#716c5d;#8d7632;Solent
+#62efef;#568d55;Thames
+#9f7c6d;#498929;Firth of $firth_of_tay_SHORT$
+#85a0c8;#258d8d;North Minch
+#4c70a5;#258d8d;Firth of $firth_of_lorne_SHORT$
+#304a71;#e59a77;Firth of $firth_of_lorne_SHORT$
+#66868f;#6d9ee7;Clyde Firth
+#66868f;#c7a99b;Clyde Firth
+#d7739d;#76b097;Solway Firth
+#a3a518;#22a900;Liverpool Bay
+#915d5d;#ee3b3d;Liverpool Bay
+#915d5d;#d9b9b9;Dublin Bay
+#67df61;#e35858;Cardigan Bay
+#40b83a;#305862;Severn
+#e36315;#ad532f;Shannon Estuary
+#906022;#e36315;Shannon Estuary
+#735d12;#ab8a1a;Lough Foyle
+#67de99;#919352;Dundalk Bay
+#445a10;#ee5906;Lopatka Cape
+#dd4065;#cc41ce;East Seto Sea
+#994dfb;#cc41ce;East Seto Sea
+#555492;#cc41ce;East Seto Sea
+#773d24;#aa4333;Central Seto Sea
+#ee3c74;#aad82e;Shimonoseki Strait
+#6638bf;#223906;Sata Cape
+#bb369c;#22374c;Amakusa Sea
+#bb369c;#8837e7;Shimabara Bay
+#bb369c;#993692;Shimabara Bay
+#228f33;#cc3679;Ōmura Bay
+#993be2;#44ea10;Hotham Inlet
+#aab46a;#ee3501;Kvichak Bay
+#aaa52e;#88af2e;Hinchinbrook Bay
+#88af2e;#88390b;Hinchinbrook Bay
+#99ed5b;#eecf97;Yakutat Bay
+#cccbc9;#aa7565;Funter Bay
+#bbc58d;#99eb38;Lax'kw'alaams
+#bbc58d;#99be6a;Lax'kw'alaams
+#cc6c29;#223515;Hakai Coast
+#999742;#99893d;Beaver Cove
+#999742;#ddd56a;Haro Strait
+#ddd56a;#cc7abf;Haro Strait
+#ddd56a;#eee2bf;Haro Strait
+#777415;#88570b;Kitsap Bay
+#bb35ec;#cc5624;San Francisco Bay
+#eedf47;#bbb47e;Huancavilca Gulf
+#eedf47;#aac242;Huancavilca Gulf
+#ddb656;#eecf83;Coronado Gulf
+#ddd556;#55511a;Fajokstai Channel
+#bb8c01;#999110;Concepcion Channel
+#ccb04c;#777965;Lomas Bay
+#997206;#dda710;Uruguay River
+#997206;#bb9924;Uruguay River
+#993b01;#88605b;Patos Lagoon
+#aa7351;#99491a;Patos Lagoon
+#cc9138;#dd3910;Vieira Grande Bay
+#aa8d42;#dd3910;Vieira Grande Bay
+#bb3129;#cc9138;Santana Island
+#ddb29c;#aa8d42;Fura Dos Araiolos
+#775860;#55353d;Nipe Bay
+#ddb629;#667997;Port Royal Sound
+#eec851;#bbe73d;Lower Chesapeake Bay
+#bbeb24;#bbcdb5;Lower Chesapeake Bay
+#cc8aba;#004c5b;Delaware Bay
+#cc8aba;#44c801;Delaware Bay
+#dddda6;#ccd051;Raritan Bay
+#ee34d3;#cccf97;Schooding Ridge
+#dd94d8;#aa7a1a;Grand Manan Basin
+#aae983;#664fbf;Chignecto Bay
+#dde815;#664fbf;Minas Basin
+#77838d;#aa951f;Strait of Canso
+#77838d;#dddaf6;Strait of Canso
+#dd5256;#dddaf6;Strait of Canso
+#22715b;#dd7e06;Chaleur Bay
+#88b301;#998133;Mouth of the Saint-Lawrence
+#88b301;#eee22e;Mouth of the Saint-Lawrence
+#88b301;#77a510;Mouth of the Saint-Lawrence
+#997cce;#55e942;Bay of Quinte
+#99cd6f;#eead01;Northern Lake Huron
+#bb348d;#eead01;Cunningham Point
+#876882;#ee6a2e;Lillebælt
+#bb9124;#55702e;Pomeranian Coast
+#55702e;#999374;Pomeranian Coast
+#5544a1;#5592a6;Gulf of Venice
+#882edd;#ee30a6;Senja Island

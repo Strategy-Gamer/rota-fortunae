@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
     }
 
     // a journey: the whole world, down to a province, across the world to another, and back
-    std::string path = kv.count("path") ? kv["path"] : "world@20000,Tirol@2500,Tirol@400,Tirol@100,Yunnan@400,Yunnan@100,Tirol@400,Tirol@100";
+    std::string path = kv.count("path") ? kv["path"] : "world@20000,Innsbruck@2500,Innsbruck@400,Innsbruck@100,Kūnmíng@400,Kūnmíng@100,Innsbruck@400,Innsbruck@100";
     std::vector<View> views;
     {
         std::stringstream ss(path);

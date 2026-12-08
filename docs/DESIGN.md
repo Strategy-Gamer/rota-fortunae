@@ -280,11 +280,11 @@ Choose the lightest storage that fits each store's churn (design-notes/05):
 
 - **Locations: stable, never deleted.** A plain SoA vector indexed by `LocationID`. They come
   from the map image, and two files beside it (`<map>_locations.txt`, `<map>_straits.txt`) give
-  each one's kind, terrain and scale, and the strait crossings. **The EU4 map has no consistent
-  projection** (Europe is drawn large, South America squished), so each location carries its own
-  metres per pixel in x and y, estimated from a local fit to known places; adjacency edges are in
-  km from those. [`tools/eu4_import`](../tools/eu4_import/) writes both files from an EU4 install;
-  it and the EU4-derived data are temporary and go before release. **Only land is ever owned.** Sea is crossed, never
+  each one's kind, terrain and scale, and the strait crossings. The map is EU5's at half size, in its
+  Gall stereographic projection, so each location's metres per pixel in x and y follow from its
+  latitude; adjacency edges are in km from those. [`tools/eu5_import`](../tools/eu5_import/) writes
+  the files from an EU5 install, with a fourth giving each location's climate, vegetation and
+  topography for the renderer; it and the EU5-derived data are temporary and go before release. **Only land is ever owned.** Sea is crossed, never
   held, and it stays in the adjacency graph so routes and fronts can cross water (Ireland, Corsica);
   impassable land is neither owned nor crossed. The world wraps east-west. Adjacency and kinds are
   map input like geometry (§6): not hashed, built in a fixed order.
@@ -546,7 +546,7 @@ collapse mechanic is core, not stretch**.
    showing the selected state's trajectory.
 5. The player can issue **2–3 real commands** that visibly nudge the cycle.
 
-**Done:** the cycle (§10) in every country, map modes and the trajectory panel, the EU4-based map
+**Done:** the cycle (§10) in every country, map modes and the trajectory panel, the EU5-based map
 with adjacency and routes across the sea (§9), control from the capital, civil wars on the map
 (§10), the cycle harness and ledger (§5), satisfaction and radicalism in place of unrest (§10), and
 domestic factions with exclusive local support, exhaustion waves, minimal concessions, coups, and

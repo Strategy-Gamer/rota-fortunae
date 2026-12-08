@@ -306,8 +306,8 @@ float Planet::water_at(double x, double z) const {
 
 std::uint32_t Planet::location_at(double x, double z) const {
     // borders roughened below the map's resolution, so locations don't meet along pixel edges
-    const double ux = x / PIXEL_M + 0.3 * lattice(x, z, 6144.0, width_m(), SALT_TERRAIN + 70, 0.0, 0.0) + 0.12 * lattice(x, z, 1536.0, width_m(), SALT_TERRAIN + 71, 0.0, 0.0);
-    const double uz = z / PIXEL_M + 0.3 * lattice(x, z, 6144.0, width_m(), SALT_TERRAIN + 72, 0.0, 0.0) + 0.12 * lattice(x, z, 1536.0, width_m(), SALT_TERRAIN + 73, 0.0, 0.0);
+    const double ux = x / PIXEL_M + 0.3 * lattice(x, z, PIXEL_M, width_m(), SALT_TERRAIN + 70, 0.0, 0.0) + 0.12 * lattice(x, z, PIXEL_M / 4.0, width_m(), SALT_TERRAIN + 71, 0.0, 0.0);
+    const double uz = z / PIXEL_M + 0.3 * lattice(x, z, PIXEL_M, width_m(), SALT_TERRAIN + 72, 0.0, 0.0) + 0.12 * lattice(x, z, PIXEL_M / 4.0, width_m(), SALT_TERRAIN + 73, 0.0, 0.0);
     const int ix = wrap_px(static_cast<int>(std::floor(ux)));
     const int iz = std::clamp(static_cast<int>(std::floor(uz)), 0, H_ - 1);
     return geo_.pixel_location[pix(ix, iz)];

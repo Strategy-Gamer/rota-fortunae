@@ -82,12 +82,12 @@ func _scenario_europe() -> void:
 	await _start_at(_place("Lisboa"), 400.0)
 	await _leg("europe", "Lisboa to Moskva @400", _pan(_place("Moskva"), FAST_PAN_PX_S))
 	await _start_at(_place("Wien"), CLOSEST)
-	await _leg("europe", "Wien to Roma @100", _pan(_place("Roma"), FAST_PAN_PX_S))
+	await _leg("europe", "Wien to Rome @100", _pan(_place("Rome"), FAST_PAN_PX_S))
 
 func _scenario_continents() -> void:
 	await _start_at(_place("London"), 1200.0)
 	await _leg("continents", "zoom out", _zoom(8000.0))
-	for to in ["Delhi", "Kyoto", "Kentucky"]:
+	for to in ["Delhi", "Kyōto", "Kentucky"]:
 		await _leg("continents", "to " + to, _pan(_place(to), FAST_PAN_PX_S))
 	await _leg("continents", "zoom in", _zoom(400.0))
 
@@ -98,18 +98,18 @@ func _scenario_zoom() -> void:
 		await _leg("zoom", "in %d" % (i + 1), _zoom(CLOSEST), i == 2)
 
 func _scenario_unseen() -> void:
-	var p := _place("Manaus")
+	var p := _place("Manaos")
 	await _start_at(p, CLOSEST)
 	await _leg("unseen", "Amazon east @100", _pan(p + Vector2(2.0e6, 0.0), FAST_PAN_PX_S))
 
 func _scenario_revisit() -> void:
 	await _start_at(_place("Wien"), CLOSEST)
 	for i in 3:
-		await _leg("revisit", "to Roma %d" % (i + 1), _pan(_place("Roma"), FAST_PAN_PX_S))
+		await _leg("revisit", "to Rome %d" % (i + 1), _pan(_place("Rome"), FAST_PAN_PX_S))
 		await _leg("revisit", "to Wien %d" % (i + 1), _pan(_place("Wien"), FAST_PAN_PX_S))
 
 func _scenario_terrain() -> void:
-	var stops := ["Bergslagen", "Holland", "Tirol", "Lombardia", "Palermo", "Tunis"]
+	var stops := ["Falun", "Leiden", "Innsbruck", "Milan", "Palermo", "Tunis"]
 	await _start_at(_place(stops[0]), 200.0)
 	for i in range(1, stops.size()):
 		await _leg("terrain", "to " + stops[i], _pan(_place(stops[i]), PAN_PX_S))
@@ -117,10 +117,10 @@ func _scenario_terrain() -> void:
 
 ## A slow pan over northern Italy while, twice a second, the people of a location in view triple or go back.
 func _scenario_change() -> void:
-	var names := ["Lombardia", "Venezia", "Romagna", "Tirol"]
+	var names := ["Milan", "Venice", "Ravenna", "Bolzano"]
 	var ids: Array = names.map(func(n): return _view.world.find_location(n))
 	var before: Array = ids.map(func(id): return _view.world.location_state(id))
-	await _start_at(_place("Lombardia"), 200.0)
+	await _start_at(_place("Milan"), 200.0)
 	var k := [0]
 	var change := func() -> void:
 		var i: int = k[0] % ids.size()
@@ -129,7 +129,7 @@ func _scenario_change() -> void:
 			s.population *= 3.0
 		_view.set_location_state(ids[i], s)
 		k[0] += 1
-	await _leg("change", "pan east, a change every 0.5 s", _pan(_place("Lombardia") + Vector2(3.0e5, 0.0), 150.0), true, change, 500)
+	await _leg("change", "pan east, a change every 0.5 s", _pan(_place("Milan") + Vector2(3.0e5, 0.0), 150.0), true, change, 500)
 	for i in ids.size():
 		_view.set_location_state(ids[i], before[i])
 	await _settle()
