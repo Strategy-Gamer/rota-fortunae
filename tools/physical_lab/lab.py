@@ -1,7 +1,7 @@
 """Builds and runs the physical-world lab: the renderer's backend without Godot.
 
     py tools/physical_lab/lab.py <region|procedural:SEED> <out_dir> [key=value ...]
-    py tools/physical_lab/lab.py planet <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR]
+    py tools/physical_lab/lab.py planet <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR] [consistency=NAME,... box=M]
 
 <region> is a folder under project/World/Regions. The lab converts its height.png and region.json
 into plain files in <out_dir>/input, compiles tools/physical_lab/lab.cpp with every source in

@@ -1,10 +1,12 @@
 // Runs the planet backend without Godot over camera paths on the real map, and reports generation
-// work, cache behaviour, memory and the cost of a localized change. Built and driven by lab.py:
-//     py tools/physical_lab/lab.py planet <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR]
+// work, cache behaviour, memory and the cost of a localized change, or how consistent the page
+// levels' land use is. Built and driven by lab.py:
+//     py tools/physical_lab/lab.py planet <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR] [consistency=NAME,... box=M]
 #include "physical/planet/planet.h"
 #include "physical/meshgen.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -156,9 +158,85 @@ static Content generate(Planet& P, const Item& it, double& ms, std::size_t& byte
     return c;
 }
 
+// The page layers as the GPU filters them at one level: bilinear between texel centres.
+static std::array<float, 8> page_sample(Planet& P, int level, double x, double z) {
+    const double t = texel_size(level), s = page_size(level);
+    const int px = static_cast<int>(std::floor(x / s)), pz = static_cast<int>(std::floor(z / s));
+    const std::shared_ptr<const PageData> pg = P.page(level, px, pz);
+    const double u = (x - px * s) / t + 0.5, v = (z - pz * s) / t + 0.5; // gutter texel 0 is centred half a texel outside
+    const int i = static_cast<int>(std::floor(u)), j = static_cast<int>(std::floor(v));
+    const float fu = static_cast<float>(u - i), fv = static_cast<float>(v - j);
+    std::array<float, 8> r{};
+    for (int c = 0; c < 8; ++c) {
+        const std::vector<std::uint8_t>& L = c < 4 ? pg->a : pg->b;
+        auto at = [&](int a, int b) { return L[static_cast<std::size_t>((b * PAGE_SIDE + a) * 4 + c % 4)] / 255.f; };
+        r[static_cast<std::size_t>(c)] = (at(i, j) * (1 - fu) + at(i + 1, j) * fu) * (1 - fv) + (at(i, j + 1) * (1 - fu) + at(i + 1, j + 1) * fu) * fv;
+    }
+    return r;
+}
+
+// Zoom consistency of the pages: the mean of each land-use layer over a box around each place, as
+// every level draws it. A coarse level that agrees with the fine ones keeps an area's colour as the
+// view zooms.
+static void consistency(Planet& P, const std::string& names, double box) {
+    std::stringstream ss(names);
+    std::string name;
+    static const char* LAYERS[] = { "cultivated", "forest", "urban", "pasture", "rock" };
+    while (std::getline(ss, name, ',')) {
+        const std::uint32_t l = P.find_location(name);
+        if (l >= P.location_count()) {
+            std::fprintf(stderr, "no location %s\n", name.c_str());
+            continue;
+        }
+        const LocationGeo& g = P.location(l);
+        std::printf("\n%s, %.0f km box   level:", name.c_str(), box / 1000.0);
+        for (int L = 0; L < PAGE_LEVELS; ++L) std::printf(" %6d", L);
+        std::printf("\n");
+        constexpr int N = 192;
+        std::array<std::array<double, 5>, PAGE_LEVELS> mean{};
+        for (int L = 0; L < PAGE_LEVELS; ++L)
+            for (int j = 0; j < N; ++j)
+                for (int i = 0; i < N; ++i) {
+                    const auto s = page_sample(P, L, g.seat_x + ((i + 0.5) / N - 0.5) * box, g.seat_z + ((j + 0.5) / N - 0.5) * box);
+                    for (int c = 0; c < 4; ++c) mean[static_cast<std::size_t>(L)][static_cast<std::size_t>(c)] += s[static_cast<std::size_t>(c)] / (N * N);
+                    mean[static_cast<std::size_t>(L)][4] += s[7] / (N * N);
+                }
+        for (int c = 0; c < 5; ++c) {
+            std::printf("  %-26s", LAYERS[c]);
+            for (int L = 0; L < PAGE_LEVELS; ++L) std::printf(" %6.3f", mean[static_cast<std::size_t>(L)][static_cast<std::size_t>(c)]);
+            std::printf("\n");
+        }
+        // the slope each level's land use sees: central differences between its texels
+        std::string relief = "?";
+        for (const auto& [k, v] : P.inspect(g.seat_x, g.seat_z))
+            if (k == "relief below the map") relief = v;
+        std::printf("  %-26s", ("rms slope, relief " + relief).c_str());
+        for (int L = 0; L < PAGE_LEVELS; ++L) {
+            const double t = texel_size(L), s = page_size(L);
+            double sum = 0.0;
+            int n = 0;
+            for (int pz = static_cast<int>(std::floor((g.seat_z - box / 2) / s)); pz <= static_cast<int>(std::floor((g.seat_z + box / 2) / s)); ++pz)
+                for (int px = static_cast<int>(std::floor((g.seat_x - box / 2) / s)); px <= static_cast<int>(std::floor((g.seat_x + box / 2) / s)); ++px) {
+                    const std::shared_ptr<const PageData> pg = P.page(L, px, pz);
+                    for (int j = 1; j <= PAGE_DATA; ++j)
+                        for (int i = 1; i <= PAGE_DATA; ++i) {
+                            const double x = px * s + (i - 0.5) * t, z = pz * s + (j - 0.5) * t;
+                            if (std::fabs(x - g.seat_x) > box / 2 || std::fabs(z - g.seat_z) > box / 2) continue;
+                            auto h = [&](int a, int b) { return pg->hw[static_cast<std::size_t>((b * PAGE_SIDE + a) * 2)]; };
+                            const double gx = (h(i + 1, j) - h(i - 1, j)) / (2 * t), gz = (h(i, j + 1) - h(i, j - 1)) / (2 * t);
+                            sum += gx * gx + gz * gz;
+                            ++n;
+                        }
+                }
+            std::printf(" %6.3f", n ? std::sqrt(sum / n) : 0.0);
+        }
+        std::printf("\n");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "planet_lab <input_dir> <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR]\n");
+        std::fprintf(stderr, "planet_lab <input_dir> <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR] [consistency=NAME,... box=M]\n");
         return 2;
     }
     const std::string in = argv[1];
@@ -187,6 +265,10 @@ int main(int argc, char** argv) {
     std::printf("map %d x %d px = %.0f x %.0f km; macro layer %.1f MB; %zu river nodes, %zu trunk edges, %u locations\n", W, H, P.width_m() / 1000.0, P.depth_m() / 1000.0,
         P.macro_bytes() / 1048576.0, P.river_node_count(), P.trunk_edge_count(), P.location_count());
     if (kv.count("era")) P.set_era(std::stof(kv["era"]));
+    if (kv.count("consistency")) {
+        consistency(P, kv["consistency"], kv.count("box") ? std::stod(kv["box"]) : 16000.0);
+        return 0;
+    }
 
     // a journey: the whole world, down to a valley town, across the world to another, and back
     std::string path = kv.count("path") ? kv["path"]

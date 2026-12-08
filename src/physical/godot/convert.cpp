@@ -73,9 +73,9 @@ Dictionary archetype_info_dict(int archetype) {
     return d;
 }
 
-Array archetype_mesh_arrays(int archetype, int seed, float detail) {
+Array archetype_mesh_arrays(int archetype, int seed) {
     ERR_FAIL_INDEX_V(archetype, rp::A_COUNT, Array());
-    const rp::MeshData m = rp::build_archetype_mesh(archetype, static_cast<std::uint32_t>(seed), detail);
+    const rp::MeshData m = rp::build_archetype_mesh(archetype, static_cast<std::uint32_t>(seed));
     const int64_t n = m.vertex_count();
     if (n == 0) return Array();
     PackedVector3Array pos, nrm;

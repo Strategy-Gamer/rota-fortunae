@@ -1,7 +1,6 @@
 #include "meshgen.h"
 
 #include "core/hash.h"
-#include "ecology.h"
 #include "human.h"
 
 #include <cmath>
@@ -160,9 +159,8 @@ struct Builder {
         }
     }
 
-    // A lumpy ellipsoid of foliage. Normals radiate from `centre` (usually the whole crown's centre)
-    // mixed with the blob's own, which gives the soft, clumped shading of painted trees.
-    void blob(V3 c, V3 r, int subdiv, float jitter, std::uint32_t seed, const C4& col, V3 centre, float fluff) {
+    // A lumpy ellipsoid. Normals radiate from `centre` mixed with the blob's own, which softens its shading.
+    void blob(V3 c, V3 r, float jitter, std::uint32_t seed, const C4& col, V3 centre, float fluff) {
         static const V3 ico[12] = { { -1, 1.618f, 0 }, { 1, 1.618f, 0 }, { -1, -1.618f, 0 }, { 1, -1.618f, 0 }, { 0, -1, 1.618f }, { 0, 1, 1.618f },
             { 0, -1, -1.618f }, { 0, 1, -1.618f }, { 1.618f, 0, -1 }, { 1.618f, 0, 1 }, { -1.618f, 0, -1 }, { -1.618f, 0, 1 } };
         static const int faces[20][3] = { { 0, 11, 5 }, { 0, 5, 1 }, { 0, 1, 7 }, { 0, 7, 10 }, { 0, 10, 11 }, { 1, 5, 9 }, { 5, 11, 4 }, { 11, 10, 2 },
@@ -170,17 +168,6 @@ struct Builder {
             { 8, 6, 7 }, { 9, 8, 1 } };
         std::vector<std::array<V3, 3>> tris;
         for (const auto& f : faces) tris.push_back({ norm(ico[f[0]]), norm(ico[f[1]]), norm(ico[f[2]]) });
-        for (int s = 0; s < subdiv; ++s) {
-            std::vector<std::array<V3, 3>> next;
-            for (const auto& t : tris) {
-                const V3 ab = norm(t[0] + t[1]), bc = norm(t[1] + t[2]), ca = norm(t[2] + t[0]);
-                next.push_back({ t[0], ab, ca });
-                next.push_back({ t[1], bc, ab });
-                next.push_back({ t[2], ca, bc });
-                next.push_back({ ab, bc, ca });
-            }
-            tris.swap(next);
-        }
         auto displace = [&](const V3& d) {
             // jitter keyed by direction so shared vertices move together
             const std::uint32_t h = hash3(static_cast<int>(d.x * 1000.f), static_cast<int>(d.y * 1000.f), static_cast<int>(d.z * 1000.f), seed);
@@ -195,9 +182,6 @@ struct Builder {
     }
 };
 
-const C4 FOLIAGE{ 1.f, 1.f, 1.f, SLOT_TINT };
-const C4 TRUNK = rgb(0x5a4030, SLOT_FIXED);
-const C4 DARK_TRUNK = rgb(0x3d3028, SLOT_FIXED);
 const C4 WALL{ 1.f, 1.f, 1.f, SLOT_WALL };
 const C4 ROOF{ 1.f, 1.f, 1.f, SLOT_TINT };
 const C4 STONE = rgb(0x9c948a, SLOT_FIXED);
@@ -207,131 +191,6 @@ const C4 DARK_WOOD = rgb(0x4e3a2a, SLOT_FIXED);
 const C4 BRICK = rgb(0x8e4a36, SLOT_FIXED);
 const C4 IRON = rgb(0x3c3f44, SLOT_FIXED);
 const C4 WHITE = rgb(0xece6da, SLOT_FIXED);
-
-// The far variant: one crown and a three-sided trunk, for symbol levels where a tree is a few pixels.
-bool far_tree(Builder& B, int species, std::uint32_t seed) {
-    const auto crown = [&](V3 c, V3 r, float trunk_h, const C4& trunk) {
-        if (trunk_h > 0.f) B.cylinder({ 0, 0, 0 }, 0.07f, trunk_h, 3, trunk, false);
-        B.blob(c, r, 0, 0.2f, seed, FOLIAGE, c, 0.75f);
-    };
-    switch (species) {
-    case SP_BROADLEAF: crown({ 0, 0.7f, 0 }, { 0.48f, 0.36f, 0.48f }, 0.45f, TRUNK); return true;
-    case SP_FIR:
-        B.cylinder({ 0, 0, 0 }, 0.06f, 0.25f, 3, DARK_TRUNK, false);
-        B.cone({ 0, 0.15f, 0 }, 0.42f, 0.7f, 5, FOLIAGE, 0.7f);
-        B.cone({ 0, 0.55f, 0 }, 0.28f, 0.75f, 5, FOLIAGE, 0.7f);
-        return true;
-    case SP_PINE: crown({ 0, 0.82f, 0 }, { 0.47f, 0.2f, 0.44f }, 0.75f, TRUNK); return true;
-    case SP_OLIVE: crown({ 0, 0.5f, 0 }, { 0.42f, 0.27f, 0.38f }, 0.3f, DARK_TRUNK); return true;
-    case SP_JUNGLE: crown({ 0, 0.92f, 0 }, { 0.56f, 0.36f, 0.56f }, 0.6f, TRUNK); return true;
-    default: return false;
-    }
-}
-
-void tree(Builder& B, int species, std::uint32_t seed, float detail) {
-    if (detail < 0.f && far_tree(B, species, seed)) return;
-    const int sub = detail > 0.5f ? 1 : 0;
-    switch (species) {
-    case SP_BROADLEAF: {
-        B.cylinder({ 0, 0, 0 }, 0.06f, 0.45f, 5, TRUNK, false, 0.7f);
-        const V3 centre{ 0, 0.72f, 0 };
-        const int blobs = 4 + static_cast<int>(seed % 2U);
-        B.blob(centre, { 0.36f, 0.3f, 0.36f }, sub, 0.25f, seed, FOLIAGE, centre, 0.75f);
-        for (int i = 0; i < blobs; ++i) {
-            const std::uint32_t h = rehash(seed, static_cast<std::uint32_t>(i));
-            const float a = 2.f * PI * (static_cast<float>(i) + unit(h) * 0.6f) / static_cast<float>(blobs);
-            const float rr = 0.22f + 0.08f * unit(rehash(h, 1));
-            B.blob({ std::cos(a) * 0.24f, 0.62f + 0.18f * unit(rehash(h, 2)), std::sin(a) * 0.24f }, { rr, rr * 0.85f, rr }, sub, 0.3f, h, FOLIAGE, centre, 0.8f);
-        }
-        break;
-    }
-    case SP_FIR: {
-        B.cylinder({ 0, 0, 0 }, 0.05f, 0.25f, 5, DARK_TRUNK, false);
-        B.cone({ 0, 0.15f, 0 }, 0.42f, 0.62f, 7, FOLIAGE, 0.7f);
-        B.cone({ 0, 0.48f, 0 }, 0.32f, 0.55f, 7, FOLIAGE, 0.7f);
-        B.cone({ 0, 0.8f, 0 }, 0.2f, 0.5f, 6, FOLIAGE, 0.7f);
-        break;
-    }
-    case SP_PINE: {
-        B.cylinder({ 0, 0, 0 }, 0.05f, 0.75f, 5, TRUNK, false, 0.8f);
-        const V3 centre{ 0, 0.82f, 0 };
-        B.blob(centre, { 0.45f, 0.17f, 0.42f }, sub, 0.3f, seed, FOLIAGE, centre + V3{ 0, -0.3f, 0 }, 0.75f);
-        B.blob({ 0.18f, 0.9f, 0.05f }, { 0.25f, 0.12f, 0.25f }, 0, 0.3f, seed + 1, FOLIAGE, centre + V3{ 0, -0.3f, 0 }, 0.75f);
-        break;
-    }
-    case SP_CYPRESS: {
-        B.cylinder({ 0, 0, 0 }, 0.04f, 0.12f, 4, DARK_TRUNK, false);
-        const V3 centre{ 0, 0.85f, 0 };
-        B.blob(centre, { 0.22f, 0.82f, 0.22f }, sub, 0.15f, seed, FOLIAGE, centre, 0.55f);
-        break;
-    }
-    case SP_OLIVE: {
-        B.cylinder({ 0, 0, 0 }, 0.08f, 0.3f, 5, DARK_TRUNK, false, 0.6f);
-        const V3 centre{ 0, 0.48f, 0 };
-        B.blob(centre, { 0.4f, 0.24f, 0.36f }, sub, 0.4f, seed, FOLIAGE, centre, 0.75f);
-        B.blob({ -0.15f, 0.55f, 0.1f }, { 0.22f, 0.16f, 0.22f }, 0, 0.4f, seed + 3, FOLIAGE, centre, 0.75f);
-        break;
-    }
-    case SP_PALM: {
-        // a gently leaning trunk and drooping fronds
-        for (int i = 0; i < 4; ++i) {
-            const float y0 = static_cast<float>(i) * 0.28f;
-            B.cylinder({ 0.02f * static_cast<float>(i * i), y0, 0 }, 0.045f, 0.29f, 5, TRUNK, false);
-        }
-        const V3 top{ 0.18f, 1.12f, 0 };
-        for (int i = 0; i < 7; ++i) {
-            const float a = 2.f * PI * static_cast<float>(i) / 7.f + 0.3f;
-            const V3 dir{ std::cos(a), 0, std::sin(a) };
-            const V3 side{ -dir.z, 0, dir.x };
-            const V3 mid = top + dir * 0.3f + V3{ 0, 0.05f, 0 };
-            const V3 tip = top + dir * 0.55f + V3{ 0, -0.22f, 0 };
-            B.tri(top, mid + side * 0.09f, mid - side * 0.09f, { 0, 1, 0 }, { 0, 1, 0 }, { 0, 1, 0 }, FOLIAGE, nullptr, nullptr);
-            B.tri(top, mid - side * 0.09f, mid + side * 0.09f, { 0, 1, 0 }, { 0, 1, 0 }, { 0, 1, 0 }, FOLIAGE, nullptr, nullptr);
-            B.tri(mid + side * 0.09f, tip, mid - side * 0.09f, { 0, 1, 0 }, { 0, 1, 0 }, { 0, 1, 0 }, FOLIAGE, nullptr, nullptr);
-            B.tri(mid - side * 0.09f, tip, mid + side * 0.09f, { 0, 1, 0 }, { 0, 1, 0 }, { 0, 1, 0 }, FOLIAGE, nullptr, nullptr);
-        }
-        break;
-    }
-    case SP_SHRUB: {
-        const V3 centre{ 0, 0.18f, 0 };
-        B.blob(centre, { 0.42f, 0.22f, 0.42f }, sub, 0.35f, seed, FOLIAGE, centre + V3{ 0, -0.1f, 0 }, 0.8f);
-        break;
-    }
-    case SP_POPLAR: {
-        B.cylinder({ 0, 0, 0 }, 0.05f, 0.25f, 5, TRUNK, false);
-        const V3 centre{ 0, 0.85f, 0 };
-        B.blob(centre, { 0.22f, 0.66f, 0.22f }, sub, 0.25f, seed, FOLIAGE, centre, 0.7f);
-        break;
-    }
-    case SP_JUNGLE: {
-        B.cylinder({ 0, 0, 0 }, 0.07f, 0.6f, 5, TRUNK, false, 0.7f);
-        const V3 centre{ 0, 0.9f, 0 };
-        for (int i = 0; i < 5; ++i) {
-            const std::uint32_t h = rehash(seed, static_cast<std::uint32_t>(i) + 40U);
-            const float a = 2.f * PI * static_cast<float>(i) / 5.f;
-            B.blob({ std::cos(a) * 0.28f, 0.85f + 0.15f * unit(h), std::sin(a) * 0.28f }, { 0.3f, 0.24f, 0.3f }, sub, 0.3f, h, FOLIAGE, centre, 0.8f);
-        }
-        B.blob(centre + V3{ 0, 0.12f, 0 }, { 0.34f, 0.28f, 0.34f }, sub, 0.25f, seed, FOLIAGE, centre, 0.8f);
-        break;
-    }
-    case SP_ACACIA: {
-        B.cylinder({ 0, 0, 0 }, 0.05f, 0.55f, 5, TRUNK, false, 0.7f);
-        const V3 centre{ 0, 0.66f, 0 };
-        B.blob(centre, { 0.55f, 0.1f, 0.5f }, sub, 0.25f, seed, FOLIAGE, centre + V3{ 0, -0.4f, 0 }, 0.6f);
-        break;
-    }
-    case SP_CACTUS: {
-        B.box({ -0.07f, 0, -0.07f }, { 0.07f, 0.8f, 0.07f }, FOLIAGE);
-        B.box({ 0.07f, 0.35f, -0.05f }, { 0.25f, 0.45f, 0.05f }, FOLIAGE);
-        B.box({ 0.17f, 0.45f, -0.05f }, { 0.25f, 0.68f, 0.05f }, FOLIAGE);
-        B.box({ -0.22f, 0.25f, -0.05f }, { -0.07f, 0.33f, 0.05f }, FOLIAGE);
-        B.box({ -0.22f, 0.33f, -0.05f }, { -0.14f, 0.52f, 0.05f }, FOLIAGE);
-        break;
-    }
-    default:
-        break;
-    }
-}
 
 void chimney(Builder& B, float x, float z, float y0, float h) {
     B.box({ x - 0.05f, y0, z - 0.05f }, { x + 0.05f, y0 + h, z + 0.05f }, BRICK);
@@ -482,7 +341,7 @@ void prop(Builder& B, int a, std::uint32_t seed) {
         break;
     case A_ROCK: {
         const V3 c{ 0, 0.15f, 0 };
-        B.blob(c, { 0.5f, 0.32f, 0.45f }, 0, 0.45f, seed, { 1, 1, 1, SLOT_TINT }, c, 0.2f);
+        B.blob(c, { 0.5f, 0.32f, 0.45f }, 0.45f, seed, { 1, 1, 1, SLOT_TINT }, c, 0.2f);
         break;
     }
     case A_SHEEP:
@@ -491,7 +350,7 @@ void prop(Builder& B, int a, std::uint32_t seed) {
         break;
     case A_SMOKE: {
         const V3 c{ 0, 0, 0 };
-        B.blob(c, { 0.5f, 0.45f, 0.5f }, 0, 0.3f, seed, { 0.92f, 0.92f, 0.92f, SLOT_FIXED }, c, 0.9f);
+        B.blob(c, { 0.5f, 0.45f, 0.5f }, 0.3f, seed, { 0.92f, 0.92f, 0.92f, SLOT_FIXED }, c, 0.9f);
         break;
     }
     case A_SHIP: {
@@ -539,9 +398,6 @@ void prop(Builder& B, int a, std::uint32_t seed) {
 const ArchetypeInfo& archetype_info(int a) {
     static const std::vector<ArchetypeInfo> table = [] {
         std::vector<ArchetypeInfo> t(A_COUNT);
-        const char* trees[] = { "broadleaf", "fir", "pine", "cypress", "olive", "palm", "shrub", "poplar", "jungle", "acacia", "cactus" };
-        const float tree_size[] = { 13.f, 10.f, 12.f, 5.f, 8.f, 9.f, 5.f, 6.f, 16.f, 12.f, 4.f };
-        for (int i = 0; i < SP_COUNT; ++i) t[static_cast<std::size_t>(i)] = { trees[i], MAT_FOLIAGE, tree_size[i], true };
         const char* builds[] = { "cottage", "house", "townhouse", "villa", "barn", "church", "tower", "wall", "warehouse", "factory",
             "apartment", "windmill", "mine", "pier", "crane", "temple", "station", "lighthouse" };
         for (int i = 0; i < B_COUNT; ++i) t[static_cast<std::size_t>(A_BUILDING_FIRST + i)] = { builds[i], MAT_BUILDING, 12.f, true };
@@ -560,10 +416,9 @@ const ArchetypeInfo& archetype_info(int a) {
     return table[static_cast<std::size_t>(std::clamp(a, 0, A_COUNT - 1))];
 }
 
-MeshData build_archetype_mesh(int a, std::uint32_t seed, float detail) {
+MeshData build_archetype_mesh(int a, std::uint32_t seed) {
     Builder B;
-    if (a < A_BUILDING_FIRST) tree(B, a, seed, detail);
-    else if (a < A_BUILDING_FIRST + B_COUNT) building(B, a - A_BUILDING_FIRST);
+    if (a < A_BUILDING_FIRST + B_COUNT) building(B, a - A_BUILDING_FIRST);
     else prop(B, a, seed);
     return std::move(B.m);
 }

@@ -12,11 +12,13 @@ signal view_changed
 
 const MIN_MPP := 0.25
 const MAX_MPP := 600.0
-const SYMBOL_BASE_MPP := 1.5   # metres per pixel at which level-0 objects are drawn at their size
+const SYMBOL_BASE_MPP := 3.0   # metres per pixel at which level-0 objects are drawn at their size
 const GRID_N := 384            # terrain grid quads per side
 # Ribbons seen only close up, cut into tiles that are culled one by one and hidden when zoomed out:
 # what -> [tile metres, highest symbol level drawn]. ribbon.gdshader hides them above these levels.
 const TILED_RIBBONS := {3: [4096.0, 1], 4: [8192.0, 3]}  # town streets, tracks
+const TREE_PARAMS := ["tree_spacing", "tree_size", "lone_trees", "shrubs", "garden_trees", "hedgerows", "orchard_spacing"]  # backend parameters the ground shader draws trees with
+const NOISE_N := 256           # mirrors rf_terrain.gdshaderinc
 
 var world = _make_world()       # the backend: a PhysicalWorld here, a PlanetWorld in PlanetView
 var meta: Dictionary = {}
@@ -63,7 +65,6 @@ var _ribbon_tiles_visible := {}  # what -> bool
 var _materials: Array = []
 var _family_mats := {}
 var _archetype_meshes: Array = []
-var _archetype_far: Array = []
 var _traffic := {}
 var _outline: MeshInstance3D
 var _outline_mat: ShaderMaterial
@@ -182,6 +183,7 @@ func _build_materials() -> void:
 	_terrain_mat = ShaderMaterial.new()
 	_terrain_mat.shader = _shader("terrain")
 	_terrain.material_override = _terrain_mat
+	_terrain_mat.set_shader_parameter("rf_noise", _noise_texture())
 	_materials.append(_terrain_mat)
 	for i in 3:
 		var m := ShaderMaterial.new()
@@ -190,8 +192,6 @@ func _build_materials() -> void:
 		_ribbons[i].material_override = m
 		_ribbon_mats.append(m)
 		_materials.append(m)
-	var foliage := ShaderMaterial.new()
-	foliage.shader = _shader("foliage")
 	var building := ShaderMaterial.new()
 	building.shader = _shader("object")
 	var prop := ShaderMaterial.new()
@@ -199,43 +199,39 @@ func _build_materials() -> void:
 	prop.set_shader_parameter("windows", false)
 	var smoke := ShaderMaterial.new()
 	smoke.shader = _shader("smoke")
-	_family_mats = {0: foliage, 1: building, 2: smoke, 3: prop}
-	_materials.append_array([foliage, building, prop, smoke])
+	_family_mats = {0: building, 1: smoke, 2: prop}
+	_materials.append_array([building, prop, smoke])
 	_outline_mat = ShaderMaterial.new()
 	_outline_mat.shader = _shader("outline")
 	_outline.material_override = _outline_mat
 
+## Random bytes the ground shader reads its land noise from: a lookup costs less than hashing per pixel.
+static func _noise_texture() -> ImageTexture:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1
+	var bytes := PackedByteArray()
+	bytes.resize(NOISE_N * NOISE_N * 4)
+	for i in NOISE_N * NOISE_N:
+		bytes.encode_u32(i * 4, rng.randi())
+	return ImageTexture.create_from_image(Image.create_from_data(NOISE_N, NOISE_N, false, Image.FORMAT_RGBA8, bytes))
+
 ## Builds one mesh per archetype from the backend's procedural assets.
-func build_archetypes(seed := 1, detail := 0.0) -> void:
+func build_archetypes(seed := 1) -> void:
 	_archetype_meshes.clear()
-	_archetype_far.clear()
 	var shadows: Array = []
-	var footprints: Array = []
-	var swappable: Array = []
 	for a in world.archetype_count():
 		var info: Dictionary = world.archetype_info(a)
-		var near := _archetype_mesh(a, seed, detail, info.family)
-		var far := _archetype_mesh(a, seed, -1.0, info.family)
-		_archetype_meshes.append(near)
-		_archetype_far.append(far)
+		var arrays: Array = world.archetype_arrays(a, seed)
+		var mesh := ArrayMesh.new()
+		if not arrays.is_empty():
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			mesh.surface_set_material(0, _family_mats[info.family])
+		_archetype_meshes.append(mesh)
 		shadows.append(info.casts_shadow)
-		footprints.append(info.footprint)
-		swappable.append(info.family == 0 and near.get_surface_count() > 0
-			and far.surface_get_array_len(0) < near.surface_get_array_len(0))
-	chunks.setup(world, _viewport.find_world_3d().scenario, _archetype_meshes.map(func(m): return m.get_rid()),
-		_archetype_far.map(func(m): return m.get_rid()), shadows, footprints, swappable)
+	chunks.setup(world, _viewport.find_world_3d().scenario, _archetype_meshes.map(func(m): return m.get_rid()), shadows)
 
-func _archetype_mesh(a: int, seed: int, detail: float, family: int) -> ArrayMesh:
-	var arrays: Array = world.archetype_arrays(a, seed, detail)
-	var mesh := ArrayMesh.new()
-	if not arrays.is_empty():
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		mesh.surface_set_material(0, _family_mats[family])
-	return mesh
-
-## The mesh an archetype is drawn with at symbol level 0, or at coarser levels when far is set.
-func archetype_mesh(a: int, far := false) -> ArrayMesh:
-	return _archetype_far[a] if far else _archetype_meshes[a]
+func archetype_mesh(a: int) -> ArrayMesh:
+	return _archetype_meshes[a]
 
 func family_material(family: int) -> ShaderMaterial:
 	return _family_mats[family]
@@ -447,6 +443,8 @@ func _set_world_uniforms() -> void:
 	set_uniform("rf_fine_spacing", world.fine_spacing())
 	set_uniform("rf_sea_level", world.get_param("sea_level"))
 	set_uniform("rf_field_size", world.get_param("field_size"))
+	for key in TREE_PARAMS:
+		set_uniform("rf_" + key, world.get_param(key))
 	set_uniform("rf_drought", world.get_param("summer_drought"))
 	set_uniform("rf_era", world.get_param("era"))
 
@@ -491,7 +489,6 @@ func _process(delta: float) -> void:
 	set_uniform("rf_mpp", mpp)
 	set_uniform("rf_exag", exaggeration())
 	_level = symbol_level()
-	set_uniform("rf_level_scale", float(1 << _level))
 	set_uniform("rf_symbol_level", float(_level))
 	_outline_mat.set_shader_parameter("strength", outline_strength)
 	_outline_mat.set_shader_parameter("threshold", 2.5 * float(1 << _level) + mpp * 2.0)
@@ -504,7 +501,7 @@ func _process(delta: float) -> void:
 				RenderingServer.instance_set_visible(t[1], on)
 
 	if show_objects:
-		chunks.set_view(_level, _view_rect, mpp)
+		chunks.set_view(_level, _view_rect)
 		chunks.update(delta)
 	elif chunks.chunk_count() > 0:
 		chunks.clear()

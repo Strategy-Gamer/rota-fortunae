@@ -43,7 +43,7 @@ The data needs credits; see [`tools/world_import/ATTRIBUTION.md`](../tools/world
 | **Region shots** | `<godot> --path project -s res://World/Tools/world_shots.gd -- out=<dir> [region=olympus \| procedural=7 climate=arid] [views=a,b] [set=key:value,...]` | Repeatable screenshots of a region's named views or `name@lon/lat/mpp[/yaw/pitch]`; prints the content hash |
 | **Region benchmark** | `<godot> --path project -s res://World/Tools/world_bench.gd -- out=<dir> [region=… \| procedural=…] [settings=low,medium,high,native] [views=…]` | Frame times, GPU time, primitives and draw calls per setting and view, still and panning |
 | **Lab** | `py tools/physical_lab/lab.py <region \| procedural:SEED> <out_dir> [key=value ...]` | The region backend without Godot, built with g++ `-Wall -Wextra`: stage timings, content hash, a PNG per layer |
-| **Planet lab** | `py tools/physical_lab/lab.py planet <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR]` | The planet backend without Godot: what each view along a path generates and what it costs. `change` scales the last view's location's people and checks localized regeneration against a full one (§4.6) |
+| **Planet lab** | `py tools/physical_lab/lab.py planet <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR] [consistency=NAME,... box=M]` | The planet backend without Godot: what each view along a path generates and what it costs. `change` scales the last view's location's people and checks localized regeneration against a full one (§4.6). `consistency` prints every page level's mean land use and slope around each place (§4.2) |
 
 Shots and benchmarks need a window. Under `--headless` nothing renders and they never settle.
 
@@ -94,23 +94,45 @@ it back must restore the original.
   town's layout bit-identical.
 
 **Symbol levels bound detail by the screen, not the world.**
-- Level *k* = round(log2(metres per pixel / 1.5)). Level-*k* chunks are 512·2^k m across.
-- At level *k* an object stands for 2^k of its kind: trees thin out and grow, and buildings
-  merge into representatives. A settlement keeps a symbol only while it's large enough for the
-  level.
-- Instance counts per screen stay roughly flat from a village to a continent.
-- Levels 1 and up use far meshes with fewer triangles, and chunks crossfade (dithered) across a
-  level change. At level 0 a tree switches to its far mesh once it is only a few pixels wide
-  (`ObjectChunks.FAR_TREE_PX`, with hysteresis); over dense forest at 1.8 m/px that halves the frame
-  (25 ms to 12 ms on an RTX 3060 at 1080p) and the canopy looks the same.
+- Level *k* = round(log2(metres per pixel / 3)). Level-*k* chunks are 1024·2^k m across. A
+  building is a few pixels at every level: at 6 m/px a town shows its streets of houses and at
+  40 m/px a town is many roofs and a village one or two.
+- At level *k* an object stands for 2^k of its kind: buildings merge into representatives, one per
+  cell of their place's own layout. A settlement keeps a symbol only while it's large enough for
+  the level.
+- Past the village tier, places are larger than life, for a game map's readability: a seat is
+  drawn as it is at that tier, magnified about a point so it keeps its size on screen (a dozen
+  buildings for a modest seat at 400 m/px, dozens for a great city). The object shader makes the
+  magnification continuous between levels and keeps each building on the drawn ground. A place on
+  the sea grows from its shore, so it spreads along the coast and inland rather than over the
+  water. Villages are drawn true to size and only up to the village tier.
+- Instance counts per screen stay roughly flat from a village to a continent, and chunks
+  crossfade (dithered) across a level change.
+
+**The ground keeps its look as the view zooms.**
+- Each land use covers the share of the ground its layer gives it, in patches of a noise fixed in
+  the world and uniform over 0..1, so the same places are wooded or farmed at every zoom. An
+  octave of the noise fades out smoothly as it shrinks towards a pixel, instead of aliasing, and
+  each octave is warped by a noise of its own size so patch edges stay organic. The noise comes
+  from a texture of random bytes, which costs far less than hashing per pixel.
+- Every pattern (field strips, crowns, hedges, rows) is drawn at its own size, or at the power of
+  two of it that spans a few pixels, so an area keeps its mean colour. Over the second half of each
+  octave of zoom the finer layout takes over element by element (parcel by parcel, crown by
+  crown), so a small zoom step changes little.
+- Trees are part of the ground: crowns on a jittered lattice seen from above, each a species the
+  climate favours, with their shadows. Meshes for them were noisy, hid roads and rivers, and cost
+  more than the shader does.
 
 **Rendering.**
 - 3D is drawn into a low-resolution viewport and upscaled with nearest filtering. The
   orthographic camera snaps to that viewport's texels, so panning doesn't shimmer.
-- Lighting is toon-banded in `light()`, with a one-sided outline pass.
+- Lighting is toon-banded in `light()`, with a one-sided outline pass. The bands light every slope
+  that faces the sun like the plain, so the ground also carries a banded hillshade in its colour,
+  from the same exaggerated relief, or mountains would show only as rock and snow.
 - Terrain is one camera-following grid displaced in its vertex shader; water is drawn in the
   same shader. Rivers, roads and rails are ribbons draped on the drawn ground, each with a
-  minimum width in pixels while it matters at the current zoom.
+  minimum width in pixels while it matters at the current zoom. A river is a pixel wider for every
+  threefold of the area it drains, and roads reach the valley tier.
 - Tracks and town streets only show close up. They are tiled, culled tile by tile, and hidden
   outright above their level.
 - Chunks, ribbon tiles and traffic sit directly on the RenderingServer, so the scene tree stays
@@ -123,15 +145,16 @@ it back must restore the original.
 
 These live in two places and must change together:
 
-- The parcel function and lane width: [`human.cpp`](../src/physical/human.cpp) `parcel_at` and
-  `LANE_HALF_WIDTH` ↔ `terrain.gdshader`.
 - Ribbon kinds (streets are kinds 5–7, `ROUTE_STREET_KIND`), and the levels at which tracks and
   streets vanish ↔ `ribbon.gdshader`, `TILED_RIBBONS` in `world_view.gd` and the limits in
   `planet_ribbons.gd`.
-- The 16-float instance layout ↔ `object.gdshader`, `foliage.gdshader` and `object_chunks.gd`.
+- The 16-float instance layout ↔ `rf_object.gdshaderinc` and `object_chunks.gd`; how magnified
+  places pack their buildings (`TRUE_LEVEL`, `ANCHOR_M` in `chunk.cpp`) ↔ `rf_object.gdshaderinc`.
 - Ground-layer packing ↔ `terrain.gdshader` and `rf_ground.gdshaderinc` (the planet's pages).
 - The planet's page geometry, origin tile and detail period ↔ `rf_ground.gdshaderinc` and
   `planet_view.gd`.
+- Which page level a symbol level draws on: `page_level_for_symbol` in `planet.h` ↔ `PAGE_BASE_MPP`
+  and `SYMBOL_BASE_MPP` in the views (and `rf_object.gdshaderinc`).
 
 ---
 
@@ -169,9 +192,16 @@ survives every state and era change. **Land use** (fields, pasture, forest, town
 top from the location's state and the settlements near the page, and is what a state change
 remakes.
 
+A coarse page draws what its finer pages average to, so an area keeps its colour as the view
+zooms. Its texels are wider than what shapes the fine land use, so they average over it instead
+of sampling it at their centres: the relief octaves too fine for the page (which steepen the
+ground, and so thin fields and thicken woods), villages smaller than the texels (by their expected
+nearness and built-up share), and seats across the texel. `lab.py planet ... consistency=NAMES`
+prints every level's mean land use around each place.
+
 ### 4.3 Objects and ribbons
 
-Object chunks (trees, buildings, rocks, animals) are generated per symbol level from the pages
+Object chunks (buildings, rocks, animals) are generated per symbol level from the pages
 under them (at the page level the view draws at that zoom, so objects sit on the drawn ground),
 the towns that reach them and the roads beside them. Rivers, roads, railways, tracks and streets
 are ribbon tiles in five bands of size, each drawn only at the zooms that suit it.
@@ -190,8 +220,8 @@ every linear feature is a whole object that any piece can ask for:
 - **Village tracks** link a village to a neighbour nearer its seat, chosen from a global hashed
   village lattice. A track depends only on its own location's state.
 
-Bridges and tree clearing come from the roads within a margin of each chunk, so a road crossing a
-chunk border clears both sides.
+Bridges come from the roads within a margin of each chunk, so a road crossing a chunk border is
+bridged on both sides.
 
 ### 4.5 Streaming, caches and the floating origin
 
@@ -448,6 +478,11 @@ them against how a cycle should look:
   compilation and instance-buffer uploads are the suspects. Not investigated further.
 - **Street-zoom chunks are the costliest work** (tens of ms each on a worker), so a fast pan at
   village zoom settles about a second after it stops.
+- **Great cities are laid out as soon as they are in view**, at any zoom, since magnified places
+  draw from their own layout. A city of a hundred thousand takes about 0.2 s on a worker, so the
+  first zoom into populous land settles more slowly (Yunnan: 3.2 s instead of 1.4 s).
+- **A magnified building can stand on a road or a river**: the place grows over ground its layout
+  never saw. Only water under a building's own position drops it.
 - **Seams.** Procedural ground detail repeats every 2^20 m (float precision in the shaders), and
   the village lattice has a seam at the date line.
 - **Long tracks can be cut.** A village's track can reach farther than villages are gathered

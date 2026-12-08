@@ -22,23 +22,21 @@ float temp_code(float t);
 void push_instance(std::vector<float>& buf, float x, float y, float z, float yaw, float sx, float sy, float sz, int id, float hash, float scale, Rgb a,
     float extra_a, Rgb b = { 0.f, 0.f, 0.f }, float extra_b = 0.f);
 int building_importance(int kind);
-Rgb species_colour(int species);
 
 struct ScatterParams {
-    float tree_spacing = 8.f;    // metres between tree sites at symbol level 0
+    float tree_spacing = 8.f;    // metres between crown sites; the ground shader draws the trees
     float tree_size = 1.f;
-    float lone_trees = 0.035f;   // chance of a tree standing alone in open country
+    float lone_trees = 0.035f;   // share of sites in open country that grow a tree
     float shrubs = 0.5f;
     float rocks = 0.5f;
     float building_scale = 1.f;
-    float orchard_spacing = 7.f;
+    float orchard_spacing = 7.f; // the ground shader's orchard rows
     float smoke = 1.f;
     float sheep = 0.6f;
 };
 
 struct GroundSample {
-    float forest = 0.f, urban = 0.f, cultivated = 0.f, pasture = 0.f;
-    float temperature = 10.f, aridity = 1.f, wetness = 0.f, rock = 0.f;
+    float pasture = 0.f, temperature = 10.f, aridity = 1.f, rock = 0.f;
 };
 
 // What scattering asks of the ground, at world positions.
@@ -47,12 +45,8 @@ public:
     virtual ~ScatterGround() = default;
     virtual bool inside(double x, double z) const = 0;
     virtual GroundSample sample(double x, double z) const = 0;
-    virtual float cultivated(double x, double z) const = 0; // the orchard pass asks for nothing else
     virtual float height(double x, double z) const = 0;
     virtual bool water(double x, double z) const = 0;
-    virtual bool occupied(double x, double z, float r) const = 0; // buildings, roads and rivers; asked at level 0
-    virtual std::uint8_t field_angle(double x, double z) const = 0;
-    virtual std::uint8_t crop(double x, double z) const = 0;
 };
 
 struct ScatterContext {
@@ -60,18 +54,17 @@ struct ScatterContext {
     double x0 = 0.0, z0 = 0.0;           // chunk corner, world metres
     float size = 512.f;
     double origin_x = 0.0, origin_z = 0.0; // subtracted from every instance position
-    double detail_x0 = 0.0, detail_z0 = 0.0; // the corner in the coordinates the terrain shader lays parcels out in
     ScatterParams p;
-    float garden_trees = 0.5f, field_size = 1.f, hedgerows = 0.3f;
     float era = 1.f;
     bool mediterranean = false;
 };
 
-// Trees, scrub, orchards and hedgerows lined up with the shader's parcels, boulders, and flocks.
+// Boulders and flocks; trees, orchards and hedgerows are drawn by the ground shader.
 void scatter_nature(const ScatterContext& cx, const ScatterGround& g, std::vector<std::vector<float>>& out, int& count);
 
-// One building (and its smoke), styled by climate and era. pier_level is the water a pier stands in.
+// One building (and its smoke), styled by climate and era. pier_level is the water a pier stands in;
+// a non-zero anchor takes the symbol scale's place in the instance (planet chunks' magnified places).
 void emit_building(const ScatterContext& cx, const ScatterGround& g, double x, double z, float angle, float width, float depth, int kind, std::uint32_t hash,
-    float lit, float pier_level, std::vector<std::vector<float>>& out, int& count);
+    float lit, float pier_level, std::vector<std::vector<float>>& out, int& count, float anchor = 0.f);
 
 }

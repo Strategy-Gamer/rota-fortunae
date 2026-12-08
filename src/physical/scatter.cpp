@@ -2,7 +2,6 @@
 
 #include "core/hash.h"
 #include "core/noise.h"
-#include "ecology.h"
 #include "human.h"
 #include "meshgen.h"
 
@@ -11,24 +10,15 @@
 
 namespace rota::physical {
 
-using noise::lerp;
 using noise::saturate;
-using noise::smoothstep;
 
 namespace {
-
-constexpr float PI = 3.14159265f;
-constexpr float LANE_HALF_WIDTH = 1.25f; // farm lanes between field blocks; terrain.gdshader draws them
 
 // Two colours travel as 6-bit channels plus a 6-bit extra in one float (exact below 2^24).
 float pack(Rgb c, float extra) {
     auto q = [](float v) { return static_cast<std::uint32_t>(std::lround(saturate(v) * 63.f)); };
     return static_cast<float>((q(c.r) << 18) | (q(c.g) << 12) | (q(c.b) << 6) | q(extra));
 }
-
-const int SPECIES_COLOUR[SP_COUNT] = { 0x4d7a2c, 0x2d5236, 0x3f6634, 0x2b4a2e, 0x7c8c5a, 0x5d8a38, 0x6a7a3c, 0x5c8a38, 0x3f8c2a, 0x7a8838, 0x5a8a58 };
-const int BLOOM_COLOUR[3] = { 0xd9b83a, 0xc4527a, 0xd8742e }; // flowering crowns that break up a rainforest canopy
-constexpr float JUNGLE_BLOOM = 0.04f;
 
 }
 
@@ -41,8 +31,6 @@ Rgb jitter(Rgb c, std::uint32_t h, float amount) {
 }
 
 float temp_code(float t) { return saturate((t + 10.f) / 40.f); }
-
-Rgb species_colour(int species) { return hex(SPECIES_COLOUR[species]); }
 
 void push_instance(std::vector<float>& buf, float x, float y, float z, float yaw, float sx, float sy, float sz, int id, float hash, float scale, Rgb a,
     float extra_a, Rgb b, float extra_b) {
@@ -74,136 +62,6 @@ void scatter_nature(const ScatterContext& cx, const ScatterGround& g, std::vecto
     const std::uint32_t lsalt = static_cast<std::uint32_t>(level) * 0x9e3779b9U;
     auto lx = [&](double x) { return static_cast<float>(x - cx.origin_x); };
     auto lz = [&](double z) { return static_cast<float>(z - cx.origin_z); };
-
-    // --- trees and scrub ---
-    {
-        const double sp = P.tree_spacing * scale;
-        const int gx0 = static_cast<int>(std::floor(x0 / sp)) - 1, gx1 = static_cast<int>(std::floor(x1 / sp)) + 1;
-        const int gz0 = static_cast<int>(std::floor(z0 / sp)) - 1, gz1 = static_cast<int>(std::floor(z1 / sp)) + 1;
-        for (int gj = gz0; gj <= gz1; ++gj) {
-            for (int gi = gx0; gi <= gx1; ++gi) {
-                const std::uint32_t h = hash2(gi, gj, SALT_TREE ^ lsalt);
-                const double px = (gi + 0.1 + 0.8 * unit(h)) * sp;
-                const double pz = (gj + 0.1 + 0.8 * unit(rehash(h, 1))) * sp;
-                if (px < x0 || px >= x1 || pz < z0 || pz >= z1) continue;
-                if (!g.inside(px, pz)) continue;
-                const GroundSample S = g.sample(px, pz);
-                const float F = S.forest, U = S.urban, Cu = S.cultivated;
-                const float r = unit(rehash(h, 2));
-                float p_tree = F + P.lone_trees * (1.f - F) * (1.f - 0.8f * Cu) * (1.f - U);
-                const float garden = level <= 1 ? cx.garden_trees * U * 0.3f : 0.f;
-                p_tree += garden;
-                int species = -1;
-                if (r < p_tree) {
-                    auto w = species_weights(S.temperature, S.aridity, S.wetness, S.rock);
-                    if (U > 0.15f && cx.mediterranean) {
-                        w[SP_CYPRESS] += 1.2f * U;
-                        w[SP_OLIVE] += 0.6f * U;
-                    }
-                    if (r >= F) w[SP_SHRUB] *= 0.3f; // lone trees are trees
-                    float total = 0.f;
-                    for (float v : w) total += v;
-                    if (total > 1e-4f) {
-                        float pick = unit(rehash(h, 3)) * total;
-                        for (int k = 0; k < SP_COUNT; ++k) {
-                            pick -= w[static_cast<std::size_t>(k)];
-                            if (pick <= 0.f) {
-                                species = k;
-                                break;
-                            }
-                        }
-                        if (species < 0) species = SP_COUNT - 1;
-                    }
-                } else if (level <= 2 && P.shrubs > 0.f) {
-                    const float shrub = P.shrubs * 0.35f * smoothstep(0.15f, 0.5f, S.aridity) * smoothstep(4.f, 12.f, S.temperature) * (1.f - Cu) * (1.f - U) * (1.f - 0.5f * F);
-                    if (r < p_tree + shrub) species = SP_SHRUB;
-                }
-                if (species < 0) continue;
-                if (g.water(px, pz)) continue;
-                const float size = archetype_info(species).footprint * P.tree_size * (0.7f + 0.6f * unit(rehash(h, 4))) * scale;
-                if (level == 0 && g.occupied(px, pz, size * 0.3f)) continue;
-                const float sy = size * (0.85f + 0.35f * unit(rehash(h, 5)));
-                Rgb col = jitter(species_colour(species), rehash(h, 6), species == SP_JUNGLE ? 0.3f : 0.16f);
-                if (species == SP_JUNGLE && unit(rehash(h, 10)) < JUNGLE_BLOOM) col = hex(BLOOM_COLOUR[rehash(h, 11) % 3U]);
-                // drier and higher ground greys the foliage a little
-                const float dry = 1.f - smoothstep(0.3f, 1.f, S.aridity);
-                col = { lerp(col.r, col.r * 1.08f + 0.04f, dry), lerp(col.g, col.g * 1.02f, dry), lerp(col.b, col.b * 0.9f, dry) };
-                push_instance(out[static_cast<std::size_t>(A_TREE_FIRST + species)], lx(px), g.height(px, pz), lz(pz), unit(rehash(h, 7)) * 2.f * PI, size, sy, size,
-                    species, unit(rehash(h, 9)), scale, col, temp_code(S.temperature));
-                ++count;
-            }
-        }
-    }
-
-    // --- orchards, olive groves and hedgerows, aligned with the parcels the terrain shader draws ---
-    if (level <= 2) {
-        const float fscale = static_cast<float>(1 << std::max(0, level - 1));
-        const float block = 380.f * cx.field_size * fscale;
-        const float strip = 34.f * cx.field_size * fscale;
-        const float sp = P.orchard_spacing * scale;
-        // parcels live in detail coordinates; to_world takes a point there back to the world
-        const float dx0 = static_cast<float>(cx.detail_x0), dz0 = static_cast<float>(cx.detail_z0);
-        const float dx1 = dx0 + cx.size, dz1 = dz0 + cx.size;
-        const double wx = cx.x0 - cx.detail_x0, wz = cx.z0 - cx.detail_z0;
-        auto angle_at = [&](float x, float z) { return g.field_angle(x + wx, z + wz); };
-        const int bx0 = static_cast<int>(std::floor(dx0 / block)) - 1, bx1 = static_cast<int>(std::floor(dx1 / block)) + 1;
-        const int bz0 = static_cast<int>(std::floor(dz0 / block)) - 1, bz1 = static_cast<int>(std::floor(dz1 / block)) + 1;
-        for (int bj = bz0; bj <= bz1; ++bj) {
-            for (int bi = bx0; bi <= bx1; ++bi) {
-                const std::uint32_t bh = hash2(bi, bj, SALT_PARCEL);
-                const float sx = (static_cast<float>(bi) + 0.15f + 0.7f * unit(bh)) * block;
-                const float sz = (static_cast<float>(bj) + 0.15f + 0.7f * unit(rehash(bh, 1))) * block;
-                const float ang = static_cast<float>(angle_at(sx, sz)) * (PI / 256.f) + (unit(rehash(bh, 2)) - 0.5f) * 0.25f;
-                const float ca = std::cos(ang), sa = std::sin(ang);
-                const int n = static_cast<int>(block * 1.6f / sp);
-                for (int vj = -n; vj <= n; ++vj) {
-                    for (int ui = -n; ui <= n; ++ui) {
-                        const float u = static_cast<float>(ui) * sp, v = static_cast<float>(vj) * sp;
-                        const float qx = sx + u * ca - v * sa;
-                        const float qz = sz + u * sa + v * ca;
-                        if (qx < dx0 || qx >= dx1 || qz < dz0 || qz >= dz1) continue;
-                        const double px = qx + wx, pz = qz + wz;
-                        if (!g.inside(px, pz)) continue;
-                        const ParcelInfo Pc = parcel_at(qx, qz, block, strip, angle_at);
-                        if (Pc.block_hash != bh || Pc.block_edge < LANE_HALF_WIDTH * fscale + sp * 0.5f) continue;
-                        if (unit(Pc.parcel_hash) >= g.cultivated(Pc.cx + wx, Pc.cz + wz)) continue;
-                        const std::uint8_t cb = g.crop(Pc.cx + wx, Pc.cz + wz);
-                        const int cropk = unit(rehash(Pc.parcel_hash, 5)) < 0.62f ? (cb & 15) : (cb >> 4);
-                        const std::uint32_t th = hash2(static_cast<std::int32_t>(qx * 8.f), static_cast<std::int32_t>(qz * 8.f), SALT_FIELD_ORCHARD);
-                        const bool edge = std::fabs(Pc.v) > Pc.width * 0.5f - sp * 0.6f || std::fabs(Pc.u) > Pc.length * 0.5f - sp * 0.6f;
-                        int species = -1;
-                        float sz_mul = 1.f;
-                        float T = 0.f;
-                        bool have_t = false;
-                        if (!edge && (cropk == CROP_OLIVE || cropk == CROP_ORCHARD)) {
-                            species = cropk == CROP_OLIVE ? SP_OLIVE : SP_BROADLEAF;
-                            sz_mul = cropk == CROP_OLIVE ? 0.8f : 0.5f;
-                        } else if (level <= 1 && edge && std::fabs(Pc.v) > Pc.width * 0.5f - sp * 0.6f) {
-                            // a hedge runs the whole length of a field's side, or not at all
-                            const std::uint32_t eh = rehash(Pc.parcel_hash, Pc.v > 0.f ? 11U : 12U);
-                            if (unit(eh) < cx.hedgerows * 0.3f && unit(th) < 0.85f) {
-                                T = g.sample(px, pz).temperature;
-                                have_t = true;
-                                const float pick = unit(rehash(eh, 1));
-                                species = (cx.mediterranean && T > 12.f) ? (pick < 0.2f ? SP_CYPRESS : (pick < 0.7f ? SP_BROADLEAF : SP_OLIVE))
-                                                                         : (pick < 0.7f ? SP_BROADLEAF : SP_POPLAR);
-                                sz_mul = 0.75f;
-                            }
-                        }
-                        if (species < 0) continue;
-                        if (g.water(px, pz)) continue;
-                        if (level == 0 && g.occupied(px, pz, 2.f)) continue;
-                        if (!have_t) T = g.sample(px, pz).temperature;
-                        const float size = archetype_info(species).footprint * sz_mul * P.tree_size * (0.85f + 0.3f * unit(rehash(th, 2))) * scale;
-                        Rgb col = jitter(cropk == CROP_ORCHARD && species == SP_BROADLEAF ? hex(0x6c9a3a) : species_colour(species), rehash(th, 3), 0.1f);
-                        push_instance(out[static_cast<std::size_t>(A_TREE_FIRST + species)], lx(px), g.height(px, pz), lz(pz), unit(rehash(th, 4)) * 6.28f, size,
-                            size * (0.9f + 0.2f * unit(rehash(th, 5))), size, species, unit(rehash(th, 7)), scale, col, temp_code(T));
-                        ++count;
-                    }
-                }
-            }
-        }
-    }
 
     // --- boulders on rocky ground ---
     if (level <= 4 && P.rocks > 0.f) {
@@ -250,7 +108,7 @@ void scatter_nature(const ScatterContext& cx, const ScatterGround& g, std::vecto
 }
 
 void emit_building(const ScatterContext& cx, const ScatterGround& g, double x, double z, float angle, float width, float depth, int kind, std::uint32_t hash,
-    float lit, float pier_level, std::vector<std::vector<float>>& out, int& count) {
+    float lit, float pier_level, std::vector<std::vector<float>>& out, int& count, float anchor) {
     const float scale = static_cast<float>(1 << cx.level);
     const float bscale = cx.p.building_scale;
     const float sw = width * bscale * scale, sd = depth * bscale * scale;
@@ -297,7 +155,8 @@ void emit_building(const ScatterContext& cx, const ScatterGround& g, double x, d
         wall = jitter(hex(pal[rehash(h, 26) % 4U]), rehash(h, 25), 0.05f);
     }
     const float bx = static_cast<float>(x - cx.origin_x), bz = static_cast<float>(z - cx.origin_z);
-    push_instance(out[static_cast<std::size_t>(A_BUILDING_FIRST + kind)], bx, y, bz, angle, sw, sy, sd, kind, unit(rehash(h, 27)), scale, roof, lit, wall, temp_code(T));
+    push_instance(out[static_cast<std::size_t>(A_BUILDING_FIRST + kind)], bx, y, bz, angle, sw, sy, sd, kind, unit(rehash(h, 27)), anchor != 0.f ? anchor : scale, roof, lit,
+        wall, temp_code(T));
     ++count;
     // smoke: factories always, houses in the cold months (the shader hides it otherwise)
     if (cx.level <= 2 && cx.p.smoke > 0.f) {

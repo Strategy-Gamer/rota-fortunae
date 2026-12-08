@@ -18,6 +18,6 @@ Dictionary buffers_to_dict(const std::vector<std::vector<float>>& buffers, int c
 // Mesh arrays for ribbon.gdshader: UV side, UV2 (sign, width), CUSTOM0 (distance, kind, importance).
 Array ribbon_to_arrays(const rota::physical::Ribbon& r);
 Dictionary archetype_info_dict(int archetype);
-Array archetype_mesh_arrays(int archetype, int seed, float detail);
+Array archetype_mesh_arrays(int archetype, int seed);
 
 }

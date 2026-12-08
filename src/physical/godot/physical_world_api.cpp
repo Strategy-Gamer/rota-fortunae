@@ -214,7 +214,7 @@ PackedFloat32Array PhysicalWorld::archetype_sample(int archetype) const {
     return out;
 }
 
-Array PhysicalWorld::archetype_arrays(int archetype, int seed, float detail) const { return archetype_mesh_arrays(archetype, seed, detail); }
+Array PhysicalWorld::archetype_arrays(int archetype, int seed) const { return archetype_mesh_arrays(archetype, seed); }
 
 int PhysicalWorld::location_count() const { return world_->human().locations.count(); }
 
@@ -367,7 +367,7 @@ void PhysicalWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("ribbon_tiles", "what", "tile"), &PhysicalWorld::ribbon_tiles);
     ClassDB::bind_method(D_METHOD("archetype_count"), &PhysicalWorld::archetype_count);
     ClassDB::bind_method(D_METHOD("archetype_info", "archetype"), &PhysicalWorld::archetype_info);
-    ClassDB::bind_method(D_METHOD("archetype_arrays", "archetype", "seed", "detail"), &PhysicalWorld::archetype_arrays);
+    ClassDB::bind_method(D_METHOD("archetype_arrays", "archetype", "seed"), &PhysicalWorld::archetype_arrays);
     ClassDB::bind_method(D_METHOD("archetype_sample", "archetype"), &PhysicalWorld::archetype_sample);
     ClassDB::bind_method(D_METHOD("location_count"), &PhysicalWorld::location_count);
     ClassDB::bind_method(D_METHOD("location_at", "x", "z"), &PhysicalWorld::location_at);

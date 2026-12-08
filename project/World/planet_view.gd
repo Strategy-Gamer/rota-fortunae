@@ -9,9 +9,11 @@ extends WorldView
 
 const PLANET_MAX_MPP := 20000.0
 const OBJECTS_MAX_MPP := 700.0  # beyond this the coarsest symbols would be smaller than a location
+const PAGE_BASE_MPP := 6.0      # metres per pixel at which the finest pages are drawn; planet.h page_level_for_symbol matches
 const ORIGIN_TILE := 16384.0    # mirrors rf_ground.gdshaderinc
 const DETAIL_PERIOD := 1048576.0
 const REBASE_PX := 32768.0      # the origin follows the view once its centre is this many pixels away
+const REBASE_MAX_M := 2.0e6     # or this many metres, well inside the terrain's culling box (WorldView)
 const LABEL_SECONDS := 0.25
 const MAP_PATH := "res://MapData/provinces.png"
 const PLANET_DIR := "res://World/Planet"
@@ -44,7 +46,7 @@ func _make_world() -> Object:
 	return PlanetWorld.new()
 
 func _shader(name: String) -> Shader:
-	if name in ["terrain", "ribbon", "foliage"]:
+	if name in ["terrain", "ribbon", "object"]:
 		return load("res://World/Shaders/%s_planet.gdshader" % name)
 	return super(name)
 
@@ -82,6 +84,7 @@ func load_planet() -> String:
 	set_uniform("rf_vt_c", pages.layer_c)
 	set_uniform("rf_vt_table", pages.table)
 	set_uniform("rf_vt_pages_x", world.pages_x(0))
+	set_uniform("rf_vt_window_x", pages.window_x)
 	set_uniform("rf_depth_m", world.depth_m())
 	set_uniform("rf_sea_level", 0.0)
 	set_uniform("rf_drought", 0.4)
@@ -130,7 +133,7 @@ func _set_origin(x: float, z: float) -> void:
 
 # Keeps render coordinates small enough that float precision stays well under a pixel.
 func _rebase() -> void:
-	var limit := maxf(ORIGIN_TILE * 4.0, REBASE_PX * mpp)
+	var limit := clampf(REBASE_PX * mpp, ORIGIN_TILE * 4.0, REBASE_MAX_M)
 	if absf(target.x) < limit and absf(target.y) < limit:
 		return
 	var dx := floorf(target.x / ORIGIN_TILE) * ORIGIN_TILE
@@ -158,7 +161,7 @@ func _process(delta: float) -> void:
 	_update_camera()
 	_update_light()
 	_level = symbol_level()
-	vt_level = clampi(roundi(_log2(maxf(mpp, 1e-3) / SYMBOL_BASE_MPP)) - 2, 0, world.page_levels() - 1)
+	vt_level = clampi(roundi(_log2(maxf(mpp, 1e-3) / PAGE_BASE_MPP)), 0, world.page_levels() - 1)
 	var x0 := origin_x + _view_rect.position.x
 	var z0 := origin_z + _view_rect.position.y
 	var x1 := origin_x + _view_rect.end.x
@@ -168,9 +171,10 @@ func _process(delta: float) -> void:
 	set_uniform("rf_season", season)
 	set_uniform("rf_mpp", mpp)
 	set_uniform("rf_exag", exaggeration())
-	set_uniform("rf_level_scale", float(1 << _level))
 	set_uniform("rf_symbol_level", float(_level))
 	set_uniform("rf_era", world.get_era())
+	for key in TREE_PARAMS:
+		set_uniform("rf_" + key, world.get_param(key))
 	set_uniform("rf_field_size", world.get_param("field_size"))
 	set_uniform("rf_vt_level", vt_level)
 	set_uniform("rf_fine_spacing", 16.0 * float(1 << vt_level))
@@ -183,7 +187,7 @@ func _process(delta: float) -> void:
 	_outline.visible = outline_strength > 0.0
 
 	if show_objects and mpp <= OBJECTS_MAX_MPP:
-		chunks.set_view(_level, _view_rect, mpp)
+		chunks.set_view(_level, _view_rect)
 	else:
 		chunks.want_nothing()
 	chunks.update(delta)

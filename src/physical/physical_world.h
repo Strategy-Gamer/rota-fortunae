@@ -105,7 +105,7 @@ public:
 
     // Object chunks: symbol level k places objects 2^k times larger and sparser.
     static constexpr int MAX_LEVEL = 9;
-    float chunk_size(int level) const { return 512.f * static_cast<float>(1 << level); }
+    float chunk_size(int level) const { return 1024.f * static_cast<float>(1 << level); }
     // Instance buffers per archetype in Godot's MultiMesh layout (see push_instance).
     std::vector<std::vector<float>> build_chunk(int level, int cx, int cz, int* instance_count) const;
 
@@ -188,8 +188,6 @@ private:
         float lit;
     };
     std::vector<std::vector<Rep>> building_levels_;
-    std::map<std::int64_t, std::vector<int>> building_bins_; // level-0 buildings by 64 m cell
-    std::map<std::int64_t, std::vector<std::array<float, 3>>> road_bins_;
     // per route: distance along it at each point, and its bounding box (for traffic)
     std::vector<std::vector<float>> route_cum_;
     std::vector<std::array<float, 4>> route_box_;

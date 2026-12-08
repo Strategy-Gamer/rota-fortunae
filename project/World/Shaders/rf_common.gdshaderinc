@@ -1,10 +1,8 @@
-// Shared by every physical-world shader. The hashes match src/physical/core/hash.h bit for bit, so
-// the ground and the backend agree on which parcel and crop a point belongs to.
+// Shared by every physical-world shader. The hashes match src/physical/core/hash.h bit for bit.
 
 
 uniform float rf_exag = 1.0;          // vertical exaggeration (grows as the camera pulls back)
 uniform float rf_mpp = 1.5;           // metres per internal pixel
-uniform float rf_level_scale = 1.0;   // 2^symbol level
 uniform float rf_season = 0.45;       // 0..1 from 1 January
 uniform float rf_temp_amp = 9.0;      // half the summer-winter swing, degrees C
 uniform float rf_snow_shift = 0.0;    // degrees added to the snow threshold
@@ -30,6 +28,11 @@ float unit(uint h) {
 
 uint rehash(uint h, uint salt) {
 	return hash_u32(h ^ (salt * 2654435769u));
+}
+
+// Two numbers in 0..1 from the halves of one hash.
+vec2 halves(uint h) {
+	return vec2(float(h & 65535u), float(h >> 16u)) * (1.0 / 65536.0);
 }
 
 // Value noise on a world-anchored lattice.

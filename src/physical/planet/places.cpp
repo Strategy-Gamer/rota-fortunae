@@ -628,7 +628,9 @@ std::shared_ptr<const Town> Planet::town(const Place& pl) {
     g.plot_ok = [&](float x, float z) {
         float h, wl, sl;
         field(x, z, h, wl, sl);
-        return h >= wl + 0.8f && sl <= 0.45f;
+        // the planet's coastal plains lie within a metre of the sea for hundreds of metres, so a house
+        // needs only the ground the view draws dry, or its town stops short of the waterfront
+        return h >= wl + 0.3f && sl <= 0.45f;
     };
     g.dry = [&](float x, float z) {
         float h, wl, sl;

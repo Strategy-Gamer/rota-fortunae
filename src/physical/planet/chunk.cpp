@@ -19,14 +19,12 @@ namespace {
 using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
-constexpr float SYMBOL_POPULATION = 25.f;  // people a place needs per 2^level to keep its buildings
+constexpr float SYMBOL_POPULATION = 12.f;  // people a place needs per 2^level to keep its buildings
 constexpr double TOWN_REACH = 6000.0;      // the farthest a town's buildings stand from its centre
-constexpr double ROUTE_MARGIN = 400.0;     // roads this near a chunk keep trees off and bridge water in it
-constexpr double OCC_CELL = 2.0;           // occupancy raster, metres
-constexpr double OCC_MARGIN = 16.0;
+constexpr int TRUE_LEVEL = 4;              // places keep their true size up to this symbol level; rf_object.gdshaderinc matches
+constexpr float ANCHOR_M = 24.f;           // unit of a building's packed offset from its place; rf_object.gdshaderinc matches
+constexpr double ROUTE_MARGIN = 400.0;     // roads this near a chunk may bridge water in it
 constexpr int ROUTE_STREET_KIND = 5;       // ribbon kinds 5..7: town streets by level; ribbon.gdshader matches
-
-float route_half_width(int kind) { return kind == ROUTE_HIGHWAY ? 7.f : (kind == ROUTE_RAIL || kind == ROUTE_ROAD ? 4.f : 2.5f); }
 
 // The ground as the view draws it at one page level: what objects stand on, so they sit on the terrain.
 class PageGround final : public ScatterGround {
@@ -41,54 +39,11 @@ public:
             return lerp(lerp(at(q.o00), at(q.o10), q.tx), lerp(at(q.o01), at(q.o11), q.tx), q.tz) / 255.f;
         };
         const PageData& d = *q.page;
-        return { ch(d.a, 1), ch(d.a, 2), ch(d.a, 0), ch(d.a, 3), ch(d.b, 0) * 60.f - 25.f, ch(d.b, 1) * 2.f, ch(d.b, 2), ch(d.b, 3) };
-    }
-    float cultivated(double x, double z) const override {
-        Tap q = tap(x, z);
-        auto at = [&](std::size_t o) { return static_cast<float>(q.page->a[o * 4]); };
-        return lerp(lerp(at(q.o00), at(q.o10), q.tx), lerp(at(q.o01), at(q.o11), q.tx), q.tz) / 255.f;
+        return { ch(d.a, 3), ch(d.b, 0) * 60.f - 25.f, ch(d.b, 1) * 2.f, ch(d.b, 3) };
     }
     float height(double x, double z) const override { return hw(x, z, 0); }
     float water_level(double x, double z) const { return hw(x, z, 1); }
     bool water(double x, double z) const override { return hw(x, z, 0) < hw(x, z, 1) + 0.3f; }
-    bool occupied(double x, double z, float r) const override {
-        if (occ_.empty()) return false;
-        const int ri = static_cast<int>(std::ceil(r / OCC_CELL));
-        const int ci = static_cast<int>(std::floor((x - occ_x0_) / OCC_CELL)), cj = static_cast<int>(std::floor((z - occ_z0_) / OCC_CELL));
-        for (int j = cj - ri; j <= cj + ri; ++j)
-            for (int i = ci - ri; i <= ci + ri; ++i)
-                if (i >= 0 && j >= 0 && i < occ_n_ && j < occ_n_ && occ_[static_cast<std::size_t>(j * occ_n_ + i)]) return true;
-        return false;
-    }
-    std::uint8_t field_angle(double x, double z) const override { return nearest(x, z, 1); }
-    std::uint8_t crop(double x, double z) const override { return nearest(x, z, 0); }
-
-    // Things trees keep clear of, rasterised over the chunk.
-    void begin_occupancy(double x0, double z0, double size) {
-        occ_x0_ = x0 - OCC_MARGIN;
-        occ_z0_ = z0 - OCC_MARGIN;
-        occ_n_ = static_cast<int>(std::ceil((size + 2.0 * OCC_MARGIN) / OCC_CELL));
-        occ_.assign(static_cast<std::size_t>(occ_n_) * occ_n_, 0);
-    }
-    void mark_disc(double x, double z, double r) {
-        const int i0 = static_cast<int>(std::floor((x - r - occ_x0_) / OCC_CELL)), i1 = static_cast<int>(std::floor((x + r - occ_x0_) / OCC_CELL));
-        const int j0 = static_cast<int>(std::floor((z - r - occ_z0_) / OCC_CELL)), j1 = static_cast<int>(std::floor((z + r - occ_z0_) / OCC_CELL));
-        for (int j = std::max(j0, 0); j <= std::min(j1, occ_n_ - 1); ++j) {
-            for (int i = std::max(i0, 0); i <= std::min(i1, occ_n_ - 1); ++i) {
-                const double cx = occ_x0_ + (i + 0.5) * OCC_CELL - x, cz = occ_z0_ + (j + 0.5) * OCC_CELL - z;
-                if (cx * cx + cz * cz <= r * r) occ_[static_cast<std::size_t>(j * occ_n_ + i)] = 1;
-            }
-        }
-    }
-    void mark_line(double ax, double az, double bx, double bz, double r) {
-        const double len = std::hypot(bx - ax, bz - az);
-        const int n = std::max(1, static_cast<int>(std::ceil(len / OCC_CELL)));
-        for (int k = 0; k <= n; ++k) mark_disc(ax + (bx - ax) * k / n, az + (bz - az) * k / n, r);
-    }
-    bool near_chunk(double x, double z, double r) const {
-        const double s = occ_n_ * OCC_CELL;
-        return x + r >= occ_x0_ && z + r >= occ_z0_ && x - r <= occ_x0_ + s && z - r <= occ_z0_ + s;
-    }
 
 private:
     struct Tap {
@@ -100,9 +55,6 @@ private:
     int level_;
     double t_, ps_;
     mutable std::vector<std::pair<std::uint64_t, std::shared_ptr<const PageData>>> recent_;
-    std::vector<std::uint8_t> occ_;
-    double occ_x0_ = 0.0, occ_z0_ = 0.0;
-    int occ_n_ = 0;
 
     const PageData& page_at(double x, double z, double& lx, double& lz) const {
         const int pxs = P.pages_x(level_);
@@ -137,13 +89,17 @@ private:
         auto at = [&](std::size_t o) { return q.page->hw[o * 2 + static_cast<std::size_t>(c)]; };
         return lerp(lerp(at(q.o00), at(q.o10), q.tx), lerp(at(q.o01), at(q.o11), q.tx), q.tz);
     }
-    std::uint8_t nearest(double x, double z, int c) const {
-        double lx, lz;
-        const PageData& d = page_at(x, z, lx, lz);
-        const int i = static_cast<int>(lx / t_) + 1, j = static_cast<int>(lz / t_) + 1;
-        return d.c[static_cast<std::size_t>(j * PAGE_SIDE + i) * 4 + static_cast<std::size_t>(c)];
-    }
 };
+
+// Past TRUE_LEVEL a place is drawn as it is there, magnified so it keeps its size on screen.
+double magnification(int k) { return k > TRUE_LEVEL ? static_cast<double>(1 << (k - TRUE_LEVEL)) : 1.0; }
+
+// Where the symbol scale goes: a place's building past TRUE_LEVEL, as its level and its offset from the
+// point the place grows from in the place's own metres, negated so rf_object.gdshaderinc can tell.
+float pack_anchor(int k, float dx, float dz) {
+    auto q = [](float v) { return static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::lround(v / ANCHOR_M)) + 512, 0, 1023)); };
+    return -static_cast<float>(static_cast<std::uint32_t>(k) | (q(dx) << 4) | (q(dz) << 14));
+}
 
 std::shared_ptr<const Town> symbol_town(const Place& pl, float era) {
     auto t = std::make_shared<Town>();
@@ -155,8 +111,8 @@ struct Candidate {
     std::int64_t cell;
     float score;
     std::uint32_t hash;
-    double x, z;
     const Building* b;
+    std::size_t town;
 };
 
 } // namespace
@@ -184,73 +140,60 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
     sc.size = static_cast<float>(C);
     sc.origin_x = x0;
     sc.origin_z = z0;
-    sc.detail_x0 = std::fmod(x0, DETAIL_PERIOD);
-    sc.detail_z0 = std::fmod(z0, DETAIL_PERIOD);
     sc.p = p.scatter;
-    sc.garden_trees = p.human.garden_trees;
-    sc.field_size = p.human.field_size;
-    sc.hedgerows = p.human.hedgerows;
     sc.era = era_now;
     sc.mediterranean = locs_[location_at(x0 + C * 0.5, z0 + C * 0.5)].koppen == K_MEDITERRANEAN;
 
-    // places whose buildings can reach the chunk, nearest first by seed for a stable order
-    const float min_pop = SYMBOL_POPULATION * static_cast<float>(1 << k);
+    // places whose buildings can reach the chunk, nearest first by seed for a stable order; villages
+    // only while they are drawn true to size
+    const int kt = std::min(k, TRUE_LEVEL);
+    const double mag = magnification(k);
+    const double reach = TOWN_REACH * (2.0 * mag - 1.0);  // a magnified place grows from a point up to its own reach off centre
+    const float min_pop = SYMBOL_POPULATION * static_cast<float>(1 << kt);
     std::vector<Place> places;
-    seats_in(x0 - TOWN_REACH, z0 - TOWN_REACH, x1 + TOWN_REACH, z1 + TOWN_REACH, places);
-    if (k <= 5) villages_in(x0 - TOWN_REACH, z0 - TOWN_REACH, x1 + TOWN_REACH, z1 + TOWN_REACH, p, places);
-    const double cell = p.human.house_spacing * 1.1 * (1 << k);
-    std::vector<std::pair<Place, std::shared_ptr<const Town>>> towns;
+    seats_in(x0 - reach, z0 - reach, x1 + reach, z1 + reach, places);
+    if (k <= TRUE_LEVEL) villages_in(x0 - reach, z0 - reach, x1 + reach, z1 + reach, p, places);
+    const double cell = p.human.house_spacing * 1.1 * (1 << kt);  // in the place's own metres
+    // the point a magnified place grows from, off its centre: on the shore for a place against the sea,
+    // so it spreads along the coast and inland instead of over the water
+    auto anchor_of = [&](const Place& pl) -> std::array<double, 2> {
+        constexpr double H = 64.0;
+        const auto cd = [&](double x, double z) { return static_cast<double>(coast_distance(x, z, 256.0, p.coast_wander)); };
+        const double d = cd(pl.x, pl.z);
+        if (mag == 1.0 || d >= pl.radius) return { 0.0, 0.0 };
+        const double gx = (cd(pl.x + H, pl.z) - cd(pl.x - H, pl.z)) / (2.0 * H), gz = (cd(pl.x, pl.z + H) - cd(pl.x, pl.z - H)) / (2.0 * H);
+        const double g2 = gx * gx + gz * gz;
+        return g2 > 1e-4 ? std::array<double, 2>{ -d * gx / g2, -d * gz / g2 } : std::array<double, 2>{ 0.0, 0.0 };
+    };
+    struct Shown {
+        Place pl;
+        std::shared_ptr<const Town> t;
+        std::array<double, 2> anchor;
+    };
+    std::vector<Shown> towns;
     for (const Place& pl : places) {
         if (pl.population < min_pop) continue;
-        const double r = pl.radius * 1.6 + 300.0;
+        const double r = (pl.radius * 1.6 + 300.0) * (2.0 * mag - 1.0);
         if (pl.x + r < x0 || pl.x - r > x1 || pl.z + r < z0 || pl.z - r > z1) continue;
         // a town no wider than a symbol cell shows as its one most important building, so it needs no layout
-        if (k > 0 && cell >= 2.0 * pl.radius) towns.emplace_back(pl, symbol_town(pl, era_now));
-        else towns.emplace_back(pl, town(pl));
+        const bool symbol = k > 0 && cell >= 2.0 * pl.radius;
+        towns.push_back({ pl, symbol ? symbol_town(pl, era_now) : town(pl), anchor_of(pl) });
     }
 
     std::vector<RouteRef> routes;
     if (k <= 3) routes_in(x0 - ROUTE_MARGIN, z0 - ROUTE_MARGIN, x1 + ROUTE_MARGIN, z1 + ROUTE_MARGIN, k <= 1, routes);
 
-    if (k == 0) {
-        g.begin_occupancy(x0, z0, C);
-        for (const auto& [pl, t] : towns) {
-            for (const Building& b : t->buildings) {
-                const double bx = pl.x + b.x, bz = pl.z + b.z;
-                const double r = 0.55 * std::max(b.width, b.depth) * p.scatter.building_scale;
-                if (g.near_chunk(bx, bz, r)) g.mark_disc(bx, bz, r);
-            }
-            for (const Street& st : t->layout.streets)
-                for (std::size_t i = 0; i + 1 < st.x.size(); ++i) {
-                    const double ax = pl.x + st.x[i], az = pl.z + st.z[i];
-                    if (g.near_chunk(ax, az, 60.0)) g.mark_line(ax, az, pl.x + st.x[i + 1], pl.z + st.z[i + 1], st.width * 0.5 + 1.0);
-                }
-        }
-        for (const RouteRef& rr : routes) {
-            const Route& r = *rr.route;
-            for (std::size_t i = 0; i + 1 < r.x.size(); ++i) {
-                const double ax = r.x[i] + rr.shift, az = r.z[i];
-                if (g.near_chunk(ax, az, 300.0)) g.mark_line(ax, az, r.x[i + 1] + rr.shift, r.z[i + 1], route_half_width(r.kind));
-            }
-        }
-    }
-
     scatter_nature(sc, g, out, count);
 
-    // buildings: every one at level 0, one representative per cell above it, as on a map
+    // buildings: every one at level 0, one representative per cell of its place above it, as on a map
     std::vector<Candidate> cands;
-    for (const auto& [pl, t] : towns) {
-        for (const Building& b : t->buildings) {
-            const double bx = pl.x + b.x, bz = pl.z + b.z;
-            if (k == 0) {
-                if (bx < x0 || bx >= x1 || bz < z0 || bz >= z1) continue;
-                cands.push_back({ 0, 0.f, b.hash, bx, bz, &b });
-                continue;
-            }
-            if (b.kind == B_WALL || b.kind == B_PIER || b.kind == B_CRANE) continue;
-            if (bx < x0 - cell || bx >= x1 + cell || bz < z0 - cell || bz >= z1 + cell) continue;
-            const std::int64_t key = (static_cast<std::int64_t>(std::floor(bx / cell)) << 32) ^ static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(bz / cell)));
-            cands.push_back({ key, static_cast<float>(building_importance(b.kind)) + unit(b.hash) * 2.5f, b.hash, bx, bz, &b });
+    for (std::size_t ti = 0; ti < towns.size(); ++ti) {
+        for (const Building& b : towns[ti].t->buildings) {
+            if (k > 0 && (b.kind == B_WALL || b.kind == B_PIER || b.kind == B_CRANE)) continue;
+            const auto ci = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(b.x / cell))) & 0xffffU;
+            const auto cj = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(b.z / cell))) & 0xffffU;
+            const std::int64_t key = k == 0 ? 0 : static_cast<std::int64_t>((static_cast<std::uint64_t>(ti) << 32) | (ci << 16) | cj);
+            cands.push_back({ key, static_cast<float>(building_importance(b.kind)) + unit(b.hash) * 2.5f, b.hash, &b, ti });
         }
     }
     std::sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) {
@@ -261,9 +204,15 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
     for (std::size_t i = 0; i < cands.size(); ++i) {
         const Candidate& c = cands[i];
         if (k > 0 && i > 0 && cands[i - 1].cell == c.cell) continue;
-        if (c.x < x0 || c.x >= x1 || c.z < z0 || c.z >= z1) continue;
         const Building& b = *c.b;
-        emit_building(sc, g, c.x, c.z, b.angle, b.width, b.depth, b.kind, b.hash, b.lit, b.kind == B_PIER ? g.water_level(c.x, c.z) : 0.f, out, count);
+        const Shown& S = towns[c.town];
+        const double ox = b.x - S.anchor[0], oz = b.z - S.anchor[1];
+        const double bx = S.pl.x + S.anchor[0] + ox * mag, bz = S.pl.z + S.anchor[1] + oz * mag;
+        if (bx < x0 || bx >= x1 || bz < z0 || bz >= z1) continue;
+        // a magnified place spreads over ground its own layout never saw
+        if (mag > 1.0 && g.water(bx, bz)) continue;
+        const float anchor = k >= TRUE_LEVEL ? pack_anchor(k, static_cast<float>(ox), static_cast<float>(oz)) : 0.f;
+        emit_building(sc, g, bx, bz, b.angle, b.width, b.depth, b.kind, b.hash, b.lit, b.kind == B_PIER ? g.water_level(bx, bz) : 0.f, out, count, anchor);
     }
 
     // bridges where a road meets visible water
@@ -320,7 +269,7 @@ double Planet::chunk_reach(int k) const {
     const int pl = page_level_for_symbol(k);
     const double pages = page_reach(pl) + std::max(0.0, page_size(pl) - chunk_size(k)) + texel_size(pl);
     const double roads = BORDER_WANDER + ROUTE_MARGIN + (k <= 1 ? link_reach(params()) : 0.0);
-    return std::max({ pages, BORDER_WANDER + TOWN_REACH, roads });
+    return std::max({ pages, BORDER_WANDER + TOWN_REACH * (2.0 * magnification(k) - 1.0), roads });
 }
 
 // A ribbon tile draws the roads and tracks through it and the streets of towns that reach it.
@@ -346,7 +295,7 @@ Ribbon Planet::ribbon_tile(int what, int band, int tx, int tz) {
     const std::size_t stride = static_cast<std::size_t>(1) << std::min(band * 2, 6);
 
     if (what == 0) {
-        const float min_km2 = RIVER_KM2 * static_cast<float>(1 << band); // coarse tiles keep only the larger rivers
+        const float min_km2 = RIVER_KM2 * std::sqrt(static_cast<float>(1 << band)); // coarse tiles keep only the larger rivers
         const int px0 = static_cast<int>(std::floor(x0 / PIXEL_M)) - 1, px1 = static_cast<int>(std::floor(x1 / PIXEL_M)) + 1;
         const int pz0 = std::max(0, static_cast<int>(std::floor(z0 / PIXEL_M)) - 1), pz1 = std::min(H_ - 1, static_cast<int>(std::floor(z1 / PIXEL_M)) + 1);
         for (int py = pz0; py <= pz1; ++py) {
