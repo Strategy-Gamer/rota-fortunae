@@ -201,6 +201,7 @@ func _process(delta: float) -> void:
 	set_uniform("rf_field_size", world.get_param("field_size"))
 	set_uniform("rf_field_tone", world.get_param("field_tone"))
 	set_uniform("rf_vt_level", vt_level)
+	set_uniform("rf_vt_blend", clampf(_log2(maxf(mpp, 1e-3) / PAGE_BASE_MPP) - vt_level + 0.5, 0.0, 1.0) if vt_level < world.page_levels() - 1 else 0.0)
 	set_uniform("rf_fine_spacing", 16.0 * float(1 << vt_level))
 	set_uniform("rf_origin_tiles", Vector2(origin_x / ORIGIN_TILE, origin_z / ORIGIN_TILE))
 	set_uniform("rf_detail_origin", Vector2(fposmod(origin_x, DETAIL_PERIOD), fposmod(origin_z, DETAIL_PERIOD)))
