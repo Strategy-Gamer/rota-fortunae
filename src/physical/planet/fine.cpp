@@ -29,7 +29,10 @@ constexpr float RIVER_STEP = 40.f;      // metres between river curve samples
 constexpr float CATCHMENT = 1.4f;       // how far a settlement's fields reach, in multiples of its built-up and farmland radii
 constexpr double CLASS_WANDER = 2500.0;  // metres a vegetation or terrain class border strays from the map's
 constexpr double PLACE_WINDOW = 6000.0;  // settlements this far past a page's edge still shape its ground
-constexpr int VILLAGE_LEVELS = 6;         // pages finer than this place every village; coarser ones expect them
+constexpr double PLACE_CELL = 4096.0;    // the grid a page finds the settlements near each texel in
+constexpr float ACCESS_REACH = 4000.f;   // further than an hour from a settlement, crop_pair no longer tells how far
+constexpr int POINT_LEVELS = 6;           // pages finer than this take a texel's land use at its centre; coarser ones across it
+constexpr int VILLAGE_LEVELS = 8;         // pages finer than this place every village; coarser ones expect them
 constexpr int COARSE_SAMPLES = 6;         // samples a coarse texel averages its seats, villages and slopes over
 constexpr float VILLAGE_BUILT = 1.919f;   // a village's built-up area per radius squared (its smoothstep edge integrated)
 constexpr float OCTAVE_SLOPE = 1.9e-4f;   // rms slope one octave of relief detail adds per metre of relief (measured with the planet lab)
@@ -618,6 +621,16 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
     std::vector<float> catchment(places.size()); // how far each place's fields reach
     for (std::size_t k = 0; k < places.size(); ++k)
         catchment[k] = CATCHMENT * (places[k].radius + std::sqrt(std::max(places[k].population, 30.f) * p.human.hectares_per_person * 1e4f / (PI * 0.45f)));
+    // each cell lists the places that reach into it, by their fields, built-up ground or access
+    const int cells_x = static_cast<int>(std::ceil((x1 - x0) / PLACE_CELL)), cells_z = static_cast<int>(std::ceil((z1 - z0) / PLACE_CELL));
+    std::vector<std::vector<std::uint32_t>> cells(static_cast<std::size_t>(cells_x * cells_z));
+    for (std::size_t k = 0; k < places.size(); ++k) {
+        const double r = std::max(2.f * catchment[k], ACCESS_REACH + places[k].radius * 0.5f) + t;
+        const int i0 = std::max(0, static_cast<int>((places[k].x - r - x0) / PLACE_CELL)), i1 = std::min(cells_x - 1, static_cast<int>((places[k].x + r - x0) / PLACE_CELL));
+        const int j0 = std::max(0, static_cast<int>((places[k].z - r - z0) / PLACE_CELL)), j1 = std::min(cells_z - 1, static_cast<int>((places[k].z + r - z0) / PLACE_CELL));
+        for (int j = j0; j <= j1; ++j)
+            for (int i = i0; i <= i1; ++i) cells[static_cast<std::size_t>(j * cells_x + i)].push_back(static_cast<std::uint32_t>(k));
+    }
     std::vector<std::size_t> close;
 
     out->hw.resize(static_cast<std::size_t>(PAGE_TEXELS) * 2);
@@ -735,17 +748,18 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                     return d;
                 };
                 int samples = 0;
-                if (level < VILLAGE_LEVELS) {
+                const std::vector<std::uint32_t>& reach_here = cells[static_cast<std::size_t>(static_cast<int>((z - z0) / PLACE_CELL) * cells_x + static_cast<int>((x - x0) / PLACE_CELL))];
+                if (level < POINT_LEVELS) {
                     float near = 0.f, urb = 0.f;
-                    for (std::size_t k = 0; k < places.size(); ++k) access_m = std::min(access_m, from_place(k, x, z, near, urb) - places[k].radius * 0.5f);
+                    for (const std::uint32_t k : reach_here) access_m = std::min(access_m, from_place(k, x, z, near, urb) - places[k].radius * 0.5f);
                     for (int k = 0; k < n_slopes; ++k) use(k, near, urb);
                     samples = n_slopes;
                 } else {
-                    // villages finer than the texels: their nearness spreads as max(near) over Poisson
-                    // sites does, P(near <= y) = y^(density * pi * reach^2), and their built-up ground
-                    // by its expected share; seats are sampled across the texel
+                    // places are sampled across the texel; villages finer than the texels are expected
+                    // instead: their nearness spreads as max(near) over Poisson sites does,
+                    // P(near <= y) = y^(density * pi * reach^2), and their built-up ground by its expected share
                     float lambda = 0.f, a = 0.f, urban_v = 0.f;
-                    if (lg.has_seat) {
+                    if (level >= VILLAGE_LEVELS && lg.has_seat) {
                         const double cell = width_m() / village_columns(p) * p.human.village_spacing;
                         const float expected = rural * static_cast<float>(cell * 1e-6) * farm_suitability(A / 1500.f, T, bil(moist_) / 100.f, 0.f, farm_classes(lg)) / lg.suit_mean; // site_suitability from what the texel knows
                         lambda = saturate(expected / p.human.people_per_village) / static_cast<float>(cell);
@@ -757,7 +771,7 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                         if (lambda > 0.f) access_m = std::min(access_m, 0.5f / std::sqrt(lambda));
                     }
                     close.clear();
-                    for (std::size_t k = 0; k < places.size(); ++k) {
+                    for (const std::uint32_t k : reach_here) {
                         float n0 = 0.f, u0 = 0.f;
                         const float d = from_place(k, x, z, n0, u0);
                         access_m = std::min(access_m, d - places[k].radius * 0.5f);

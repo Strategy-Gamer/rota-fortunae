@@ -202,6 +202,27 @@ static void consistency(Planet& P, const std::string& names, double box) {
             for (int L = 0; L < PAGE_LEVELS; ++L) std::printf(" %6.3f", mean[static_cast<std::size_t>(L)][static_cast<std::size_t>(c)]);
             std::printf("\n");
         }
+        // how far each level strays from the level finer than it, averaged over one of its own texels:
+        // what changes on screen as the view zooms across the level
+        for (const int c : { 0, 1 }) {
+            std::printf("  %-26s       ", (std::string(LAYERS[c]) + " off the finer level").c_str());
+            for (int L = 1; L < PAGE_LEVELS; ++L) {
+                constexpr int M = 48, K = 4;
+                const double t = texel_size(L);
+                double off = 0.0;
+                for (int j = 0; j < M; ++j)
+                    for (int i = 0; i < M; ++i) {
+                        const double x = g.seat_x + ((i + 0.5) / M - 0.5) * box, z = g.seat_z + ((j + 0.5) / M - 0.5) * box;
+                        double fine = 0.0;
+                        for (int b = 0; b < K; ++b)
+                            for (int a = 0; a < K; ++a)
+                                fine += page_sample(P, L - 1, x + ((a + 0.5) / K - 0.5) * t, z + ((b + 0.5) / K - 0.5) * t)[static_cast<std::size_t>(c)] / (K * K);
+                        off += std::fabs(page_sample(P, L, x, z)[static_cast<std::size_t>(c)] - fine) / (M * M);
+                    }
+                std::printf(" %6.3f", off);
+            }
+            std::printf("\n");
+        }
         // the slope each level's land use sees: central differences between its texels
         std::string relief = "?";
         for (const auto& [k, v] : P.inspect(g.seat_x, g.seat_z))
