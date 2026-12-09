@@ -122,6 +122,11 @@ A refactor must leave the baseline alone. A change meant to alter behaviour re-r
 `check.py baseline` and puts the metric change in the commit message; the baseline is a record of
 what the sim does, not a target to tune toward.
 
+Claude Code hooks ([`tools/hooks/claude_hook.py`](tools/hooks/claude_hook.py)) enforce some of this:
+they refuse edits to `godot-cpp/` and the DLLs, ask before a `Planning/` model, refuse history
+rewrites, pushes to `main` and killing Godot, lint each edited file, and ask for `check.py fast`
+when a turn would end on sources it hasn't passed.
+
 `check.py` says the code holds together. Whether the sim behaves takes these, in this order:
 
 1. **Run the playtest runner** over simulated years and read the trajectories. Try several
