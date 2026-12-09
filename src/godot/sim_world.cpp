@@ -5,6 +5,7 @@
 #include "../map/map_modes.h"
 #include "../core/command.h"
 #include "../core/contracts.h"
+#include "../core/invariants.h"
 #include "../time/time_progression.h"
 #include "../queries/location_summary.h"
 #include "../queries/country_summary.h"
@@ -130,6 +131,7 @@ void SimWorld::_bind_methods() {
 
     ClassDB::bind_method(D_METHOD("take_render_dirty"), &SimWorld::take_render_dirty);
     ClassDB::bind_method(D_METHOD("get_state_hash"), &SimWorld::get_state_hash);
+    ClassDB::bind_method(D_METHOD("check_invariants"), &SimWorld::check_invariants);
 }
 
 
@@ -533,6 +535,10 @@ int SimWorld::take_render_dirty(){
 
 int64_t SimWorld::get_state_hash(){
     return static_cast<int64_t>(rota::core::state_hash(world));
+}
+
+String SimWorld::check_invariants() const {
+    return String(rota::core::check_invariants(world).c_str());
 }
 
 }

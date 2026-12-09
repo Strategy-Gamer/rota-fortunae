@@ -5,6 +5,13 @@
 #include "../utility/FixedDecimal.h"
 #include "../countries/country_systems.h"
 
+#ifdef ROTA_CHECKED
+#include "../core/invariants.h"
+
+#include <cstdio>
+#include <cstdlib>
+#endif
+
 namespace rota::time {
 void TimeProgression::step_tick(rota::core::World& world){
     world.synch_clock.step();
@@ -43,6 +50,16 @@ void TimeProgression::advance_day(rota::core::World& world){
     }
 
     rota::countries::destroy_countries(world); // last, so no system sees a slot freed mid-day
+
+#ifdef ROTA_CHECKED
+    if (curr_year != world.calendar.get_year()) {
+        const std::string error = rota::core::check_invariants(world);
+        if (!error.empty()) {
+            std::fprintf(stderr, "invariant broken in year %u: %s\n", world.calendar.get_year(), error.c_str());
+            std::abort();
+        }
+    }
+#endif
 }
 void TimeProgression::on_daily(rota::core::World& world){
     return;

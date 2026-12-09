@@ -2,7 +2,8 @@ extends SceneTree
 
 ## Headless playtest runner. Generates a seeded scenario, advances whole years in C++, and records
 ## each country's trajectory plus the state hash every year. runs > 1 repeats the same seed and
-## fails if any year's hash differs.
+## fails if any year's hash differs. Every year is checked against the sim's invariants, and the run
+## stops at the first one broken.
 ##
 ## godot --headless --path project -s res://Tools/playtest.gd -- seed=0 countries=8 years=300 runs=2 out=C:/tmp/run.csv
 
@@ -69,6 +70,13 @@ func _run(image: Image, map_path: String, seed: int, countries: int, years: int,
 	for i in years + 1:
 		if i > 0:
 			world.advance_years(1)
+		var broken: String = world.check_invariants()
+		if broken != "":
+			push_error("year %d: %s" % [world.get_year(), broken])
+			if file != null:
+				file.close()
+			world.free()
+			return []
 		var state_hash: int = world.get_state_hash()
 		hashes.append(state_hash)
 

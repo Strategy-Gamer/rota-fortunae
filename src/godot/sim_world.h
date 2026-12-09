@@ -69,6 +69,9 @@ public:
     int take_render_dirty();
     int64_t get_state_hash();
 
+    // The first broken invariant, or empty
+    String check_invariants() const;
+
 protected:
     static void _bind_methods();
 

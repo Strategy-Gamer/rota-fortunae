@@ -60,18 +60,6 @@ Fixed64 fixed(const char* name, Fixed64 value) {
     return used;
 }
 
-std::uint32_t whole(const char* name, std::uint32_t value) {
-    const char* text = std::getenv(name);
-    std::uint32_t used = value;
-    if (text) {
-        const std::int64_t raw = parse(name, text);
-        if (raw < 0 || raw % Fixed64::SCALE != 0) reject(name, text);
-        used = static_cast<std::uint32_t>(raw / Fixed64::SCALE);
-    }
-    registry().push_back({ name, std::to_string(value), std::to_string(used) });
-    return used;
-}
-
 void list(std::FILE* out) {
     for (const Entry& e : registry()) {
         std::fprintf(out, "%s %s %s\n", e.name.c_str(), e.source.c_str(), e.used.c_str());
