@@ -11,6 +11,7 @@
 
 namespace rota::physical::planet {
 
+using noise::fast_floor;
 using noise::lerp;
 using noise::saturate;
 using noise::smoothstep;
@@ -49,12 +50,15 @@ const float FORM_SPREAD = std::sqrt(LANDFORM_SD * LANDFORM_SD + FORM_RELIEF * FO
 // double precision so it stays exact on the far side of the planet.
 float lattice(double x, double z, double lambda, double world_w, std::uint32_t seed, double ox, double oz) {
     const double u = x / lambda + ox, v = z / lambda + oz;
-    const double fu = std::floor(u), fv = std::floor(v);
+    const double fu = fast_floor(u), fv = fast_floor(v);
     const auto period = static_cast<std::int64_t>(world_w / lambda + 0.5);
-    std::int64_t iu = static_cast<std::int64_t>(fu) % period;
-    if (iu < 0) iu += period;
+    std::int64_t iu = static_cast<std::int64_t>(fu);
+    if (iu < 0 || iu >= period) {
+        iu %= period;
+        if (iu < 0) iu += period;
+    }
     const int ix = static_cast<int>(iu);
-    const int ix1 = static_cast<int>((iu + 1) % period);
+    const int ix1 = iu + 1 == period ? 0 : static_cast<int>(iu + 1);
     const int iy = static_cast<int>(fv);
     return noise::gradient_cell(ix, iy, ix1, iy + 1, static_cast<float>(u - fu), static_cast<float>(v - fv), seed);
 }
@@ -102,7 +106,7 @@ float normal_quantile(float p) {
 
 float Planet::macro_height(double x, double z) const {
     const double u = x / PIXEL_M - 0.5, v = z / PIXEL_M - 0.5;
-    const double fu = std::floor(u), fv = std::floor(v);
+    const double fu = fast_floor(u), fv = fast_floor(v);
     const int ix = static_cast<int>(fu), iy = static_cast<int>(fv);
     const float tx = static_cast<float>(u - fu), ty = static_cast<float>(v - fv);
     float rows[4];
@@ -117,7 +121,7 @@ float Planet::macro_height(double x, double z) const {
 
 float Planet::landform(double x, double z) const {
     const double u = x / PIXEL_M - 0.5, v = z / PIXEL_M - 0.5;
-    const double fu = std::floor(u), fv = std::floor(v);
+    const double fu = fast_floor(u), fv = fast_floor(v);
     const int ix = static_cast<int>(fu), iy = static_cast<int>(fv);
     const float tx = static_cast<float>(u - fu), ty = static_cast<float>(v - fv);
     auto a = [&](int x0, int y0) { return static_cast<float>(landform_[pix(wrap_px(x0), std::clamp(y0, 0, H_ - 1))]); };
@@ -126,7 +130,7 @@ float Planet::landform(double x, double z) const {
 
 float Planet::amplitude(double x, double z) const {
     const double u = x / PIXEL_M - 0.5, v = z / PIXEL_M - 0.5;
-    const double fu = std::floor(u), fv = std::floor(v);
+    const double fu = fast_floor(u), fv = fast_floor(v);
     const int ix = static_cast<int>(fu), iy = static_cast<int>(fv);
     const float tx = static_cast<float>(u - fu), ty = static_cast<float>(v - fv);
     auto a = [&](int x0, int y0) { return static_cast<float>(amp_[pix(wrap_px(x0), std::clamp(y0, 0, H_ - 1))]) * 8.f; };
@@ -135,7 +139,7 @@ float Planet::amplitude(double x, double z) const {
 
 float Planet::coast_distance(double x, double z, double min_wl, float wander) const {
     const double u = x / PIXEL_M - 0.5, v = z / PIXEL_M - 0.5;
-    const double fu = std::floor(u), fv = std::floor(v);
+    const double fu = fast_floor(u), fv = fast_floor(v);
     const int ix = static_cast<int>(fu), iy = static_cast<int>(fv);
     const float tx = static_cast<float>(u - fu), ty = static_cast<float>(v - fv);
     auto s = [&](int x0, int y0) { return static_cast<float>(sdf_[pix(wrap_px(x0), std::clamp(y0, 0, H_ - 1))]) / 16.f; };
@@ -149,8 +153,8 @@ float Planet::coast_distance(double x, double z, double min_wl, float wander) co
 }
 
 float Planet::water_level_near(double x, double z) const {
-    const int ix = wrap_px(static_cast<int>(std::floor(x / PIXEL_M)));
-    const int iz = std::clamp(static_cast<int>(std::floor(z / PIXEL_M)), 0, H_ - 1);
+    const int ix = wrap_px(static_cast<int>(fast_floor(x / PIXEL_M)));
+    const int iz = std::clamp(static_cast<int>(fast_floor(z / PIXEL_M)), 0, H_ - 1);
     return water_levels_[wl_index_[pix(ix, iz)]];
 }
 
@@ -268,18 +272,18 @@ std::shared_ptr<const Planet::RiverLine> Planet::river_line(int node) const {
 
 Planet::RiverHit Planet::river_near(double x, double z, double min_wl, const Params& p) const {
     RiverHit best;
-    const int cx = static_cast<int>(std::floor(x / PIXEL_M)), cz = static_cast<int>(std::floor(z / PIXEL_M));
+    const int cx = static_cast<int>(fast_floor(x / PIXEL_M)), cz = static_cast<int>(fast_floor(z / PIXEL_M));
     const double w = width_m();
     for (int dz = -2; dz <= 2; ++dz) {
         const int yy = cz + dz;
         if (yy < 0 || yy >= H_) continue;
         for (int dx = -2; dx <= 2; ++dx) {
-            const auto it = river_at_.find(static_cast<std::uint32_t>(pix(wrap_px(cx + dx), yy)));
-            if (it == river_at_.end()) continue;
-            const RiverNode& nd = rivers_[static_cast<std::size_t>(it->second)];
+            const int node = river_node(pix(wrap_px(cx + dx), yy));
+            if (node < 0) continue;
+            const RiverNode& nd = rivers_[static_cast<std::size_t>(node)];
             const float valley = p.valley_width * (0.6f + 0.4f * std::log2(1.f + nd.km2 / 2500.f));
             if (valley < min_wl * 0.25 && nd.width < min_wl * 0.25) continue;
-            const auto line = river_line(it->second);
+            const auto line = river_line(node);
             double ox = x - nd.x;
             if (ox > w * 0.5) ox -= w;
             if (ox < -w * 0.5) ox += w;
@@ -372,8 +376,8 @@ std::uint32_t Planet::location_at(double x, double z) const {
     // borders roughened below the map's resolution, so locations don't meet along pixel edges
     const double ux = x / PIXEL_M + 0.3 * lattice(x, z, PIXEL_M, width_m(), SALT_TERRAIN + 70, 0.0, 0.0) + 0.12 * lattice(x, z, PIXEL_M / 4.0, width_m(), SALT_TERRAIN + 71, 0.0, 0.0);
     const double uz = z / PIXEL_M + 0.3 * lattice(x, z, PIXEL_M, width_m(), SALT_TERRAIN + 72, 0.0, 0.0) + 0.12 * lattice(x, z, PIXEL_M / 4.0, width_m(), SALT_TERRAIN + 73, 0.0, 0.0);
-    const int ix = wrap_px(static_cast<int>(std::floor(ux)));
-    const int iz = std::clamp(static_cast<int>(std::floor(uz)), 0, H_ - 1);
+    const int ix = wrap_px(static_cast<int>(fast_floor(ux)));
+    const int iz = std::clamp(static_cast<int>(fast_floor(uz)), 0, H_ - 1);
     return geo_.pixel_location[pix(ix, iz)];
 }
 
@@ -637,7 +641,7 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
             const float slope = std::sqrt(gx * gx + gz * gz);
             const double xw = wrap_x(x);
             const double u = xw / PIXEL_M - 0.5, v = std::clamp(z, 0.0, depth_m()) / PIXEL_M - 0.5;
-            const int ix = static_cast<int>(std::floor(u)), iz = static_cast<int>(std::floor(v));
+            const int ix = static_cast<int>(fast_floor(u)), iz = static_cast<int>(fast_floor(v));
             const float tx = static_cast<float>(u - ix), tz = static_cast<float>(v - iz);
             auto bil = [&](const std::vector<std::uint8_t>& f) {
                 auto at = [&](int a, int b) { return static_cast<float>(f[pix(wrap_px(a), std::clamp(b, 0, H_ - 1))]); };
@@ -652,7 +656,7 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
             {
                 const double cu = (xw + CLASS_WANDER * noise::fbm(dx / 7000.f, dz / 7000.f, 2, 94)) / PIXEL_M - 0.5;
                 const double cv = std::clamp(z + CLASS_WANDER * noise::fbm(dx / 7000.f + 31.7f, dz / 7000.f, 2, 95), 0.0, depth_m()) / PIXEL_M - 0.5;
-                const int ci = static_cast<int>(std::floor(cu)), cj = static_cast<int>(std::floor(cv));
+                const int ci = static_cast<int>(fast_floor(cu)), cj = static_cast<int>(fast_floor(cv));
                 const float fu = static_cast<float>(cu - ci), fv = static_cast<float>(cv - cj);
                 for (int k = 0; k < 4; ++k) {
                     const std::uint32_t l = geo_.pixel_location[pix(wrap_px(ci + (k & 1)), std::clamp(cj + (k >> 1), 0, H_ - 1))];

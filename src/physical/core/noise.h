@@ -2,9 +2,21 @@
 
 #include "hash.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace rota::physical::noise {
+
+// std::floor without the C runtime call MSVC makes for it, which dominated the planet's sampling.
+inline float fast_floor(float x) {
+    const float t = static_cast<float>(static_cast<std::int32_t>(x));
+    return t > x ? t - 1.f : t;
+}
+inline double fast_floor(double x) {
+    const double t = static_cast<double>(static_cast<std::int64_t>(x));
+    return t > x ? t - 1.0 : t;
+}
 
 // Gradient noise of one lattice cell: corners (ix, iy) and (ix1, iy1), offset (dx, dy) inside it.
 // Callers that own the lattice (wrapping, double-precision coordinates) start here.
@@ -30,8 +42,8 @@ inline float gradient_cell(int ix, int iy, int ix1, int iy1, float dx, float dy,
 
 // Gradient noise in about [-1, 1]; 16 fixed unit gradients keep it cheap and portable.
 inline float gradient(float x, float y, std::uint32_t seed) {
-    const float fx = std::floor(x);
-    const float fy = std::floor(y);
+    const float fx = fast_floor(x);
+    const float fy = fast_floor(y);
     const int ix = static_cast<int>(fx);
     const int iy = static_cast<int>(fy);
     return gradient_cell(ix, iy, ix + 1, iy + 1, x - fx, y - fy, seed);
@@ -63,10 +75,10 @@ inline float ridged(float x, float y, int octaves, std::uint32_t seed, float sha
     const float power = 1.f + 2.f * sharpness;
     for (int i = 0; i < octaves; ++i) {
         float n = 1.f - std::fabs(gradient(x, y, seed + static_cast<std::uint32_t>(i) * 977U));
-        n = std::pow(std::fmax(n, 0.f), power);
+        n = std::pow(std::max(n, 0.f), power);
         sum += n * amp * weight;
         norm += amp;
-        weight = std::fmin(1.f, std::fmax(0.f, n * 1.5f));
+        weight = std::min(1.f, std::max(0.f, n * 1.5f));
         amp *= 0.5f;
         const float nx = (x * 0.8f - y * 0.6f) * 2.03f;
         y = (x * 0.6f + y * 0.8f) * 2.03f;
@@ -76,11 +88,11 @@ inline float ridged(float x, float y, int octaves, std::uint32_t seed, float sha
 }
 
 inline float smoothstep(float e0, float e1, float x) {
-    const float t = std::fmin(1.f, std::fmax(0.f, (x - e0) / (e1 - e0)));
+    const float t = std::min(1.f, std::max(0.f, (x - e0) / (e1 - e0)));
     return t * t * (3.f - 2.f * t);
 }
 
-inline float saturate(float x) { return std::fmin(1.f, std::fmax(0.f, x)); }
+inline float saturate(float x) { return std::min(1.f, std::max(0.f, x)); }
 inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
 
 }

@@ -260,6 +260,11 @@ private:
     };
     std::vector<RiverNode> rivers_;
     std::unordered_map<std::uint32_t, int> river_at_;   // pixel -> node
+    std::vector<std::uint64_t> river_bits_;             // the pixels in river_at_, so most lookups skip the hash
+    int river_node(std::size_t i) const {
+        if (!((river_bits_[i >> 6] >> (i & 63U)) & 1U)) return -1;
+        return river_at_.find(static_cast<std::uint32_t>(i))->second;
+    }
 
     struct TrunkEdge {
         std::uint32_t a = 0, b = 0;         // a < b

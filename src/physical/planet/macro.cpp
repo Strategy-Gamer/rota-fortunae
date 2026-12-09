@@ -120,7 +120,7 @@ double Planet::wrap_x(double x) const {
 std::size_t Planet::macro_bytes() const {
     std::size_t b = geo_.pixel_location.size() * sizeof(map::LocationID) + dem_.size() * sizeof(float) + (bound_dem_.size() + bound_amp_.size()) * sizeof(float);
     b += sdf_.size() + wl_index_.size() * sizeof(std::uint16_t) + amp_.size() + tsea_.size() + moist_.size() + landform_.size();
-    b += rivers_.size() * sizeof(RiverNode) + river_at_.size() * 16 + edges_.size() * sizeof(TrunkEdge);
+    b += rivers_.size() * sizeof(RiverNode) + river_at_.size() * 16 + river_bits_.size() * 8 + edges_.size() * sizeof(TrunkEdge);
     return b;
 }
 
@@ -687,6 +687,7 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
         return false;
     };
     std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> branches;
+    std::vector<bool> branched(n); // the keys of branches, so walks over every pixel skip looking each up
     // whether water from `from` reaches `to`, down rivers and the branches already made; a branch that
     // led back to the river it leaves would flow in a circle
     auto downstream = [&](std::size_t from, std::size_t to) {
@@ -709,6 +710,7 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
     auto add_branch = [&](std::size_t head, std::size_t from) {
         split_of[static_cast<std::uint32_t>(head)] = static_cast<std::uint32_t>(from);
         branches[static_cast<std::uint32_t>(from)].push_back(static_cast<std::uint32_t>(head));
+        branched[from] = true;
     };
     auto line_end = [&](std::size_t i) {
         const int x = static_cast<int>(i % static_cast<std::size_t>(W_)), y = static_cast<int>(i / static_cast<std::size_t>(W_));
@@ -737,8 +739,8 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
         for (std::size_t k = 0; k < order.size(); ++k) {
             const std::uint32_t i = order[k];
             if (down[i] >= 0) release(static_cast<std::size_t>(down[i]));
-            if (const auto br = branches.find(i); br != branches.end())
-                for (const std::uint32_t h : br->second) release(h);
+            if (branched[i])
+                for (const std::uint32_t h : branches.at(i)) release(h);
         }
     };
     // drainage area weighted by runoff, so deserts add nothing to the rivers that cross them; a river
@@ -749,11 +751,11 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
         std::fill(acc.begin(), acc.end(), 0.f);
         for (const std::uint32_t i : order) {
             acc[i] += px_km2 * smoothstep(0.12f, 0.8f, static_cast<float>(moist_[i]) / 100.f);
-            const auto br = branches.find(i);
-            const float share = br == branches.end() ? acc[i] : acc[i] / static_cast<float>(br->second.size() + 1);
+            const std::vector<std::uint32_t>* heads = branched[i] ? &branches.at(i) : nullptr;
+            const float share = heads ? acc[i] / static_cast<float>(heads->size() + 1) : acc[i];
             if (down[i] >= 0) acc[static_cast<std::size_t>(down[i])] += share;
-            if (br != branches.end())
-                for (const std::uint32_t h : br->second) acc[h] += share;
+            if (heads)
+                for (const std::uint32_t h : *heads) acc[h] += share;
         }
     };
     sort_upstream_first();
@@ -844,6 +846,7 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
     std::vector<std::uint8_t> drawn(n, 0);
     rivers_.clear();
     river_at_.clear();
+    river_bits_.assign((n + 63) / 64, 0);
     for (const std::uint32_t i : order) {
         if (acc[i] >= RIVER_KM2) drawn[i] = 1;
         if (!drawn[i]) continue;
@@ -857,32 +860,32 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
         nd.width = 0.5f * std::sqrt(acc[i]);
         nd.level = 1e30f;
         river_at_[i] = static_cast<int>(rivers_.size());
+        river_bits_[i >> 6] |= std::uint64_t{ 1 } << (i & 63U);
         rivers_.push_back(nd);
     }
     // links, mouths and levels: every node comes after its tributaries and the river it leaves, so levels only fall
     for (const std::uint32_t i : order) {
-        const auto self = river_at_.find(i);
-        if (self == river_at_.end()) continue;
-        RiverNode& nd = rivers_[static_cast<std::size_t>(self->second)];
+        const int self = river_node(i);
+        if (self < 0) continue;
+        RiverNode& nd = rivers_[static_cast<std::size_t>(self)];
         const int d = down[i];
         const int x = static_cast<int>(i % static_cast<std::uint32_t>(W_)), y = static_cast<int>(i / static_cast<std::uint32_t>(W_));
         nd.level = std::min(nd.level, macro_height(nd.x, nd.z) - 1.f);
         if (const auto br = branches.find(i); br != branches.end()) {
             for (const std::uint32_t h : br->second) {
-                const auto head = river_at_.find(h);
-                if (head == river_at_.end()) continue;
-                RiverNode& b = rivers_[static_cast<std::size_t>(head->second)];
-                b.split = self->second;
-                b.up = self->second;
+                const int head = river_node(h);
+                if (head < 0) continue;
+                RiverNode& b = rivers_[static_cast<std::size_t>(head)];
+                b.split = self;
+                b.up = self;
                 b.level = std::min(b.level, nd.level);
             }
         }
         if (d >= 0) {
-            const auto dn = river_at_.find(static_cast<std::uint32_t>(d));
-            nd.down = dn->second;
+            nd.down = river_node(static_cast<std::size_t>(d));
             RiverNode& next = rivers_[static_cast<std::size_t>(nd.down)];
             next.level = std::min(next.level, nd.level);
-            if (next.split < 0 && (next.up < 0 || rivers_[static_cast<std::size_t>(next.up)].km2 < nd.km2)) next.up = self->second;
+            if (next.split < 0 && (next.up < 0 || rivers_[static_cast<std::size_t>(next.up)].km2 < nd.km2)) next.up = self;
         } else {
             const int k = -1000 - d;
             const int mx = wrap_px(x + DX8[k]), my = y + DY8[k];
@@ -959,7 +962,7 @@ void Planet::build_places() {
             for (int k = 0; k < 8; k += 2) shore = shore || is_water(x + DX8[k], y + DY8[k]);
             double score = -d2 / std::max(1.0, static_cast<double>(px.size())) * 3.0;
             if (g.coastal && shore) score += 2.0;
-            if (river_at_.count(i)) score += 1.0;
+            if (river_node(i) >= 0) score += 1.0;
             score -= static_cast<double>(amp_[i]) * 8.0 / 400.0;
             score += unit(hash_u32(i)) * 0.3;
             if (score > best) {

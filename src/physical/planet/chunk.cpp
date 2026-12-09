@@ -365,11 +365,11 @@ Ribbon Planet::ribbon_tile(int what, int band, int tx, int tz) {
         const int pz0 = std::max(0, static_cast<int>(std::floor(z0 / PIXEL_M)) - 1), pz1 = std::min(H_ - 1, static_cast<int>(std::floor(z1 / PIXEL_M)) + 1);
         for (int py = pz0; py <= pz1; ++py) {
             for (int pxu = px0; pxu <= px1; ++pxu) {
-                const auto it = river_at_.find(static_cast<std::uint32_t>(pix(wrap_px(pxu), py)));
-                if (it == river_at_.end()) continue;
-                const RiverNode& nd = rivers_[static_cast<std::size_t>(it->second)];
+                const int node = river_node(pix(wrap_px(pxu), py));
+                if (node < 0) continue;
+                const RiverNode& nd = rivers_[static_cast<std::size_t>(node)];
                 if (nd.km2 < min_km2) continue;
-                const auto line = river_line(it->second);
+                const auto line = river_line(node);
                 const double bx = near_x(nd.x, x0 + T * 0.5);
                 const std::size_t n = line->dx.size();
                 for (std::size_t i = 0; i < n; i += stride) {
