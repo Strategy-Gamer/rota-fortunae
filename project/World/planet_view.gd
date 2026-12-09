@@ -9,7 +9,7 @@ extends WorldView
 
 const PLANET_MIN_MPP := 100.0   # the closest gameplay view
 const PLANET_MAX_MPP := 40000.0
-const PAGE_BASE_MPP := 6.0      # metres per pixel at which the finest pages are drawn; planet.h page_level_for_symbol matches
+const PAGE_BASE_MPP := 9.0      # metres per pixel at which the finest pages are drawn; planet.h page_level_for_symbol matches
 const ORIGIN_TILE := 16384.0    # mirrors rf_ground.gdshaderinc
 const DETAIL_PERIOD := 1048576.0
 const REBASE_PX := 32768.0      # the origin follows the view once its centre is this many pixels away

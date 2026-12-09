@@ -6,7 +6,7 @@ extends RefCounted
 ## holds which page (rf_ground.gdshaderinc). The coarsest level covers the whole map and stays
 ## resident, so the ground is never missing, only coarser while finer pages arrive.
 
-const LAYERS := 1024
+const LAYERS := 2048
 const WINDOW := 64              # page-table entries per level and side; mirrors rf_ground.gdshaderinc
 const COARSER_LEVELS := 2       # levels above the view's kept around it, for zooming out and as fallback
 const RING := 1                 # pages kept beyond the view's edge at its own level

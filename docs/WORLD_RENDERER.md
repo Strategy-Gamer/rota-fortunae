@@ -222,7 +222,7 @@ Rosetta and Damietta branches, and gives deltas to the Rhine, the Ganges, the Ni
 
 The ground (height, water, river wetness, land use, crops, soil) is a virtual texture: pages of
 64² texels over 11 levels, from 16 m texels up to the whole world in a few hundred pages. The view
-draws the level whose texels suit its zoom, level 4 at the closest, so the finer levels are never
+draws the level whose texels suit its zoom, level 3 at the closest, so the finer levels are never
 asked for. The coarsest level is always resident; finer pages stream around the view, and the
 shader draws the finest resident page at each point, so missing pages show their coarser parent
 instead of a hole. Pages are generated on worker threads and uploaded within a per-frame time
@@ -266,10 +266,10 @@ strays from the one finer than it.
 Generalization is conservative: the map keeps the landscape's look and drops only what stops
 reading at strategy zoom.
 
-- **Land use.** The land noise's octaves fade out between 1.5 and 4 pixels (a region's below 8),
-  so woods and fields keep their patch size an octave further out instead of merging into masses
-  soon after the view pulls back. The widest octave fades too, without the rest being rescaled for it,
-  so far out each pixel shows the land use with the most of the ground there: crisp masses from the
+- **Land use.** The land noise's octaves fade out between 1 and 2.7 pixels (a region's below 8),
+  and each page level is drawn until its texels shrink to little over a pixel, so woods and fields
+  keep their patch size well out instead of merging into masses soon after the view pulls back.
+  The widest octave fades too, without the rest being rescaled for it, so far out each pixel shows the land use with the most of the ground there: crisp masses from the
   layers rather than a speckle of single pixels.
 - **Fields** are drawn at one size at every zoom, `MAP_FIELD_K` times life size, so they never lay
   themselves out anew as the view zooms (a region's still take the power of two that spans a few
@@ -336,7 +336,7 @@ every linear feature is a whole object that any piece can ask for:
 | What | Kept | Bound |
 |---|---|---|
 | Macro layer | always | grows with the sim map (450 MB) |
-| Page virtual texture (GPU) | the view's pages, two coarser levels and the base level | 1,024 pages (86 MB) |
+| Page virtual texture (GPU) | the view's pages, two coarser levels and the base level | 2,048 pages (181 MB) |
 | Generated pages (CPU) | LRU, and the base level | 1,536 pages (128 MB) |
 | Physical ground under pages | LRU, survives state changes | 1,024 pages (53 MB) |
 | Object chunks | LRU around the view | 360 chunks |

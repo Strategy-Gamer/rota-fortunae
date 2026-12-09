@@ -50,7 +50,7 @@ inline double chunk_size(int symbol_level) { return 1024.0 * static_cast<double>
 inline double ribbon_tile_size(int band) { return 4096.0 * static_cast<double>(1 << (2 * band)); }
 float normal_quantile(float p); // the inverse of the standard normal distribution
 // Chunks sample the page level the view shows at their zoom, so objects sit on the drawn ground.
-inline int page_level_for_symbol(int k) { return std::clamp(k - 1, 0, PAGE_LEVELS - 1); }
+inline int page_level_for_symbol(int k) { return std::clamp(k - 2, 0, PAGE_LEVELS - 1); }
 // The coarsest symbol level a settlement of this many townspeople is drawn at, or -1, when towns of
 // town_people are drawn at the closest zoom. A road is drawn while both settlements it joins are.
 int last_symbol_level(float townspeople, float town_people);

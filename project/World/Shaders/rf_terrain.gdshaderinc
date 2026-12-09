@@ -34,8 +34,8 @@ const float FIELD_PX = 2.5;         // the narrowest a strip of fields is drawn
 const float PATCH_M = 128.0;        // the land noise's finest octave; each next is four times wider
 const float CROP_A_SHARE = 0.62;    // the share of fields growing the first of a place's two crops
 #ifdef RF_PLANET
-const float FADE_PX = 1.5;          // an octave of it fades out between this many pixels per lattice step
-const float FULL_PX = 4.0;          // and this many: on the map, woods break up into masses only far out
+const float FADE_PX = 1.0;          // an octave of it fades out between this many pixels per lattice step
+const float FULL_PX = 2.67;         // and this many: on the map, woods break up into masses only far out
 const float MAP_FIELD_K = 8.0;      // the map draws fields this many times life size, at every zoom
 #else
 const float FADE_PX = 3.0;
