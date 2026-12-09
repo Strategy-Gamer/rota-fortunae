@@ -117,12 +117,19 @@ struct Parcel {
 	float edge;
 };
 
+// Whether the lanes between field blocks of layout fk span a pixel, and are drawn as lines.
+bool lanes_drawn(float fk) {
+	return LANE_HALF_WIDTH * fk * 2.0 >= rf_mpp;
+}
+
 // The field block (a jittered Voronoi cell) and the strip parcel p falls in. pr is p in render space.
-Parcel parcel_at(vec2 p, vec2 pr, float block, float strip) {
+// The distance to the block's edge is found only where lanes are drawn.
+Parcel parcel_at(vec2 p, vec2 pr, float block, float strip, bool edges) {
 	vec2 b = p / block;
 	ivec2 i0 = ivec2(floor(b));
 	float best = 1e30;
 	ivec2 bi = i0;
+	uint bh = 0u;
 	vec2 seed = vec2(0.0);
 	for (int j = -1; j <= 1; j++) {
 		for (int i = -1; i <= 1; i++) {
@@ -133,6 +140,7 @@ Parcel parcel_at(vec2 p, vec2 pr, float block, float strip) {
 			if (d < best) {
 				best = d;
 				bi = c;
+				bh = hh;
 				seed = q * block;
 			}
 		}
@@ -140,17 +148,19 @@ Parcel parcel_at(vec2 p, vec2 pr, float block, float strip) {
 	Parcel r;
 	vec2 q0 = seed / block;
 	r.edge = 1e30;
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			if (i == 0 && j == 0) continue;
-			ivec2 c = bi + ivec2(i, j);
-			uint hh = hash2(c.x, c.y, SALT_PARCEL);
-			vec2 o = vec2(c) + vec2(0.15) + 0.7 * halves(hh);
-			r.edge = min(r.edge, dot((q0 + o) * 0.5 - b, normalize(o - q0)));
+	if (edges) {
+		for (int j = -1; j <= 1; j++) {
+			for (int i = -1; i <= 1; i++) {
+				if (i == 0 && j == 0) continue;
+				ivec2 c = bi + ivec2(i, j);
+				uint hh = hash2(c.x, c.y, SALT_PARCEL);
+				vec2 o = vec2(c) + vec2(0.15) + 0.7 * halves(hh);
+				r.edge = min(r.edge, dot((q0 + o) * 0.5 - b, normalize(o - q0)));
+			}
 		}
+		r.edge *= block;
 	}
-	r.edge *= block;
-	r.bh = hash2(bi.x, bi.y, SALT_PARCEL);
+	r.bh = bh;
 	float fa = floor(rf_layer_c(pr + (seed - p)).g * 255.0 + 0.5);
 	float angle = fa * (PI / 256.0) + (unit(rehash(r.bh, 2u)) - 0.5) * 0.25;
 	float ca = cos(angle);
@@ -175,28 +185,27 @@ Parcel parcel_at(vec2 p, vec2 pr, float block, float strip) {
 	return r;
 }
 
-// Six keyframes a year (Jan, Mar, May, Jul, Sep, Nov); stages hold, then turn over quickly.
-vec3 cycle6(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 c4, vec3 c5, float month) {
+// Each crop's colour at six keyframes a year (Jan, Mar, May, Jul, Sep, Nov); stages hold, then turn over quickly.
+const vec3 CROP_KEYS[66] = vec3[66](
+	vec3(0.53, 0.54, 0.34), vec3(0.42, 0.61, 0.27), vec3(0.74, 0.71, 0.34), vec3(0.87, 0.79, 0.52), vec3(0.56, 0.43, 0.31), vec3(0.55, 0.50, 0.34), // grain
+	vec3(0.56, 0.57, 0.36), vec3(0.50, 0.67, 0.31), vec3(0.85, 0.79, 0.45), vec3(0.89, 0.83, 0.60), vec3(0.60, 0.47, 0.33), vec3(0.58, 0.54, 0.36), // barley
+	vec3(0.50, 0.42, 0.33), vec3(0.53, 0.47, 0.34), vec3(0.42, 0.57, 0.28), vec3(0.31, 0.49, 0.22), vec3(0.40, 0.47, 0.22), vec3(0.64, 0.44, 0.22), // vineyard
+	vec3(0.57, 0.57, 0.38), vec3(0.55, 0.58, 0.36), vec3(0.63, 0.58, 0.40), vec3(0.66, 0.58, 0.42), vec3(0.64, 0.57, 0.41), vec3(0.58, 0.57, 0.38), // olive grove floor
+	vec3(0.50, 0.56, 0.34), vec3(0.50, 0.64, 0.32), vec3(0.46, 0.62, 0.30), vec3(0.52, 0.58, 0.32), vec3(0.52, 0.58, 0.32), vec3(0.52, 0.55, 0.34), // orchard floor
+	vec3(0.50, 0.44, 0.33), vec3(0.47, 0.55, 0.32), vec3(0.40, 0.60, 0.30), vec3(0.42, 0.58, 0.28), vec3(0.55, 0.55, 0.32), vec3(0.50, 0.46, 0.33), // gardens
+	vec3(0.50, 0.44, 0.34), vec3(0.42, 0.56, 0.60), vec3(0.45, 0.70, 0.35), vec3(0.36, 0.66, 0.26), vec3(0.80, 0.74, 0.38), vec3(0.70, 0.62, 0.44), // rice
+	vec3(0.55, 0.45, 0.33), vec3(0.58, 0.46, 0.32), vec3(0.52, 0.60, 0.34), vec3(0.36, 0.56, 0.26), vec3(0.87, 0.86, 0.80), vec3(0.60, 0.52, 0.40), // cotton
+	vec3(0.55, 0.60, 0.38), vec3(0.48, 0.66, 0.32), vec3(0.46, 0.68, 0.30), vec3(0.74, 0.73, 0.44), vec3(0.55, 0.64, 0.34), vec3(0.56, 0.60, 0.38), // hay
+	vec3(0.64, 0.56, 0.40), vec3(0.54, 0.42, 0.30), vec3(0.52, 0.56, 0.32), vec3(0.30, 0.52, 0.20), vec3(0.76, 0.66, 0.40), vec3(0.66, 0.58, 0.42), // maize
+	vec3(0.40, 0.60, 0.26), vec3(0.42, 0.62, 0.26), vec3(0.40, 0.64, 0.26), vec3(0.38, 0.62, 0.24), vec3(0.55, 0.62, 0.32), vec3(0.62, 0.58, 0.36) // sugar cane
+);
+
+vec3 crop_colour(int crop, float month) {
+	if (crop > 10) return vec3(0.24, 0.44, 0.22); // tea
 	float m = mod(month, 12.0) / 2.0;
 	int i = int(floor(m));
 	float t = smoothstep(0.55, 0.9, fract(m));
-	vec3 k[7] = vec3[7](c0, c1, c2, c3, c4, c5, c0);
-	return mix(k[i], k[i + 1], t);
-}
-
-vec3 crop_colour(int crop, float month) {
-	if (crop == 0) return cycle6(vec3(0.53, 0.54, 0.34), vec3(0.42, 0.61, 0.27), vec3(0.74, 0.71, 0.34), vec3(0.87, 0.79, 0.52), vec3(0.56, 0.43, 0.31), vec3(0.55, 0.50, 0.34), month); // grain
-	if (crop == 1) return cycle6(vec3(0.56, 0.57, 0.36), vec3(0.50, 0.67, 0.31), vec3(0.85, 0.79, 0.45), vec3(0.89, 0.83, 0.60), vec3(0.60, 0.47, 0.33), vec3(0.58, 0.54, 0.36), month); // barley
-	if (crop == 2) return cycle6(vec3(0.50, 0.42, 0.33), vec3(0.53, 0.47, 0.34), vec3(0.42, 0.57, 0.28), vec3(0.31, 0.49, 0.22), vec3(0.40, 0.47, 0.22), vec3(0.64, 0.44, 0.22), month); // vineyard
-	if (crop == 3) return cycle6(vec3(0.57, 0.57, 0.38), vec3(0.55, 0.58, 0.36), vec3(0.63, 0.58, 0.40), vec3(0.66, 0.58, 0.42), vec3(0.64, 0.57, 0.41), vec3(0.58, 0.57, 0.38), month); // olive grove floor
-	if (crop == 4) return cycle6(vec3(0.50, 0.56, 0.34), vec3(0.50, 0.64, 0.32), vec3(0.46, 0.62, 0.30), vec3(0.52, 0.58, 0.32), vec3(0.52, 0.58, 0.32), vec3(0.52, 0.55, 0.34), month); // orchard floor
-	if (crop == 5) return cycle6(vec3(0.50, 0.44, 0.33), vec3(0.47, 0.55, 0.32), vec3(0.40, 0.60, 0.30), vec3(0.42, 0.58, 0.28), vec3(0.55, 0.55, 0.32), vec3(0.50, 0.46, 0.33), month); // gardens
-	if (crop == 6) return cycle6(vec3(0.50, 0.44, 0.34), vec3(0.42, 0.56, 0.60), vec3(0.45, 0.70, 0.35), vec3(0.36, 0.66, 0.26), vec3(0.80, 0.74, 0.38), vec3(0.70, 0.62, 0.44), month); // rice
-	if (crop == 7) return cycle6(vec3(0.55, 0.45, 0.33), vec3(0.58, 0.46, 0.32), vec3(0.52, 0.60, 0.34), vec3(0.36, 0.56, 0.26), vec3(0.87, 0.86, 0.80), vec3(0.60, 0.52, 0.40), month); // cotton
-	if (crop == 8) return cycle6(vec3(0.55, 0.60, 0.38), vec3(0.48, 0.66, 0.32), vec3(0.46, 0.68, 0.30), vec3(0.74, 0.73, 0.44), vec3(0.55, 0.64, 0.34), vec3(0.56, 0.60, 0.38), month); // hay
-	if (crop == 9) return cycle6(vec3(0.64, 0.56, 0.40), vec3(0.54, 0.42, 0.30), vec3(0.52, 0.56, 0.32), vec3(0.30, 0.52, 0.20), vec3(0.76, 0.66, 0.40), vec3(0.66, 0.58, 0.42), month); // maize
-	if (crop == 10) return cycle6(vec3(0.40, 0.60, 0.26), vec3(0.42, 0.62, 0.26), vec3(0.40, 0.64, 0.26), vec3(0.38, 0.62, 0.24), vec3(0.55, 0.62, 0.32), vec3(0.62, 0.58, 0.36), month); // sugar cane
-	return vec3(0.24, 0.44, 0.22); // tea
+	return mix(CROP_KEYS[crop * 6 + i], CROP_KEYS[crop * 6 + (i + 1) % 6], t);
 }
 
 vec3 wild_grass(float T, float ai, float wet, float season) {
@@ -271,7 +280,7 @@ vec3 field_colour(Parcel P, vec2 p, vec2 r, float T, float laterite, float fk, f
 	}
 	vec3 lane = mix(vec3(0.61, 0.57, 0.41), vec3(0.66, 0.40, 0.26), laterite);
 	float lw = LANE_HALF_WIDTH * fk;
-	if (lw * 2.0 >= px) {
+	if (lanes_drawn(fk)) {
 		if (P.edge < lw) fc = lane;
 	} else {
 		fc = mix(fc, lane, 4.0 * lw / (BLOCK_M * rf_field_size * fk));
@@ -364,11 +373,11 @@ void fragment() {
 		if (land.x < A.r) {
 			vec2 ft = lod_blend(STRIP_M * rf_field_size, FIELD_PX);
 			float fk = ft.x;
-			Parcel P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk);
+			Parcel P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk, lanes_drawn(fk));
 			// fields of the finer layout take over the coarser one's parcel by parcel
 			if (unit(rehash(P.ph, 13u)) < ft.y) {
 				fk *= 0.5;
-				P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk);
+				P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk, lanes_drawn(fk));
 			}
 			col = mix(wild_grass(T, ai, wet, season), field_colour(P, p, r, T, laterite, fk, px, season), rf_field_tone);
 		} else if (land.x > 1.0 - woods) {
