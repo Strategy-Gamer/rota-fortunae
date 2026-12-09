@@ -177,8 +177,10 @@ def run_tests(exes):
 def harness():
     """Runs every mode at once in the checked harness; returns {mode: {hashes, metrics}}."""
     cycle.build(checked=True)
-    procs = {mode: subprocess.Popen([sys.executable, str(HARNESS / 'cycle.py'), 'run', f'check-{mode}', '--checked',
-                                     '--seeds', str(SEEDS), '--years', str(YEARS), '--countries', str(COUNTRIES), *args],
+    procs = {mode: subprocess.Popen([sys.executable, str(HARNESS / 'cycle.py'), 'run', f'check-{mode}',
+                                     *[a for a in args if '=' in a],  # knobs before flags: older argparse rejects them after
+                                     '--checked', '--seeds', str(SEEDS), '--years', str(YEARS), '--countries', str(COUNTRIES),
+                                     *[a for a in args if '=' not in a]],
                                     cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
              for mode, args in MODES.items()}
     results = {}
