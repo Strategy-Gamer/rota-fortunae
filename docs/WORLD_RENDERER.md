@@ -570,3 +570,28 @@ are proposals, so tune them against how a cycle should look:
 - **Exported builds:** the planet reads `height.png` as a raw file under `res://`, which an export
   doesn't ship as such. Not tried.
 - **Cross-compiler determinism** (§2).
+
+### Deferred optimization headroom
+
+With moving frames down to ~0.9 ms GPU / ~2.6 ms total on RTX 3060 (`scale=1`, `template_debug`),
+further tuning is deferred until closer to release. Measured candidates left on the table:
+
+- **Label refreshes** (`planet_view.gd`): still the largest main-thread spike (up to 6.5 ms on
+  level changes and periodic refreshes). Spread rebuilds across frames or move projection and
+  overlap placement into C++.
+- **Streaming bookkeeping & upload pooling** (`planet_pages.gd`, `planet_ribbons.gd`,
+  `object_chunks.gd`): 1.5–4.0 ms main-thread peaks come from GDScript queue/page-table churn and
+  buffer creation. Moving queue/table bookkeeping into C++, pooling `RID`s, and capping per-frame
+  chunk applies would drop script cost and smooth remaining late frames.
+- **Worker generation & release builds** (`fine.cpp`): all measurements above are `template_debug`;
+  `template_release` plus SIMD/batching on the 68×68 page loops would speed up streaming alongside
+  faster trunk-road routing above.
+- **Settlement draw-call batching** (`object_chunks.gd`, `outline.gdshader`): dense regional views
+  still issue ~245 draw calls for ~870 instances (per-chunk per-archetype `MultiMesh`es × 2 passes).
+  Merging visible instances per archetype (or moving outlines to a single post-pass) would cut draw
+  calls by an order of magnitude.
+- **Voronoi field-block LUT** (`rf_terrain.gdshaderinc`): cultivated pixels run a 9-cell 3×3 hash
+  loop (+8 neighbors when lanes draw). A small tileable LUT (nearest offset, hash, edge distance)
+  would replace those loops with one texture fetch on farmland-heavy views.
+- **Internal resolution (`pixel_scale`)**: benchmarks run at `scale=1`; shipping at `pixel_scale=2`
+  cuts fragment work ~4× automatically.
