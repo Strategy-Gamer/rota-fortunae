@@ -328,7 +328,6 @@ void fragment() {
 
 	float depth = wl - h;
 	vec3 col;
-	float id = 1.0;
 	if (depth > 0.0) {
 		bool lake = wl > rf_sea_level + 0.5;
 		vec3 shallow = lake ? vec3(0.34, 0.62, 0.58) : vec3(0.36, 0.73, 0.71);
@@ -450,6 +449,5 @@ void fragment() {
 
 	ALBEDO = to_linear(col);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
-	ROUGHNESS = id;
 	SPECULAR = 0.0;
 }

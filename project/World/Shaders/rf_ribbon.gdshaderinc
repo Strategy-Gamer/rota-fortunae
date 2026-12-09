@@ -102,6 +102,5 @@ void fragment() {
 		}
 	}
 	ALBEDO = to_linear(col);
-	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 }

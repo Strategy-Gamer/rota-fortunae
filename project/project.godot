@@ -64,6 +64,10 @@ cam_zoom_out={
 ]
 }
 
+[rendering]
+
+driver/depth_prepass/enable=false
+
 [threading]
 
 worker_pool/low_priority_thread_ratio=0.75

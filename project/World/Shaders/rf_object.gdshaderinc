@@ -71,6 +71,5 @@ void fragment() {
 	}
 	if (slot > 0.75 && v_wnormal.y > 0.3 && temperature_now(v_temp, v_season, v_swing) + rf_snow_shift < -1.0) col = vec3(0.92, 0.94, 0.98);
 	ALBEDO = to_linear(col);
-	ROUGHNESS = 0.5;
 	SPECULAR = 0.0;
 }

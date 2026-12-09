@@ -2,6 +2,7 @@
 // shows in the cold months.
 shader_type spatial;
 render_mode cull_back, depth_draw_opaque, shadows_disabled;
+stencil_mode write, compare_always, 0; // unmarks objects it hides from the outline
 
 #include "res://World/Shaders/rf_common.gdshaderinc"
 
@@ -31,6 +32,5 @@ void fragment() {
 	float keep = (1.0 - v_life) * fade;
 	if (bayer4(FRAGCOORD.xy) >= keep * 0.9) discard;
 	ALBEDO = to_linear(v_tint);
-	ROUGHNESS = 0.9;
 	SPECULAR = 0.0;
 }
