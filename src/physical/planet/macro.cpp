@@ -2,12 +2,14 @@
 
 #include "../core/hash.h"
 #include "../core/noise.h"
+#include "../core/parallel.h"
 #include "map/map_builder.h"
 #include "utility/packed_color.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <queue>
 #include <sstream>
 #include <tuple>
@@ -249,21 +251,25 @@ void Planet::build_coast() {
     constexpr float FAR = 1e9f;
     auto distance_to = [&](std::uint8_t target, std::vector<float>& out) {
         out.assign(n, 0.f);
-        std::vector<float> f, d, zz;
-        std::vector<int> v;
         std::vector<float> col(n);
-        f.resize(static_cast<std::size_t>(W_ + 2 * PAD));
-        for (int y = 0; y < H_; ++y) {
-            for (int x = -PAD; x < W_ + PAD; ++x) f[static_cast<std::size_t>(x + PAD)] = water[pix(wrap_px(x), y)] == target ? 0.f : FAR;
-            edt_1d(f, d, v, zz);
-            for (int x = 0; x < W_; ++x) col[pix(x, y)] = d[static_cast<std::size_t>(x + PAD)];
-        }
-        f.resize(static_cast<std::size_t>(H_));
-        for (int x = 0; x < W_; ++x) {
-            for (int y = 0; y < H_; ++y) f[static_cast<std::size_t>(y)] = col[pix(x, y)];
-            edt_1d(f, d, v, zz);
-            for (int y = 0; y < H_; ++y) out[pix(x, y)] = std::sqrt(std::min(d[static_cast<std::size_t>(y)], 4096.f));
-        }
+        parallel_ranges(H_, [&](int y0, int y1) {
+            std::vector<float> f(static_cast<std::size_t>(W_ + 2 * PAD)), d, zz;
+            std::vector<int> v;
+            for (int y = y0; y < y1; ++y) {
+                for (int x = -PAD; x < W_ + PAD; ++x) f[static_cast<std::size_t>(x + PAD)] = water[pix(wrap_px(x), y)] == target ? 0.f : FAR;
+                edt_1d(f, d, v, zz);
+                for (int x = 0; x < W_; ++x) col[pix(x, y)] = d[static_cast<std::size_t>(x + PAD)];
+            }
+        });
+        parallel_ranges(W_, [&](int x0, int x1) {
+            std::vector<float> f(static_cast<std::size_t>(H_)), d, zz;
+            std::vector<int> v;
+            for (int x = x0; x < x1; ++x) {
+                for (int y = 0; y < H_; ++y) f[static_cast<std::size_t>(y)] = col[pix(x, y)];
+                edt_1d(f, d, v, zz);
+                for (int y = 0; y < H_; ++y) out[pix(x, y)] = std::sqrt(std::min(d[static_cast<std::size_t>(y)], 4096.f));
+            }
+        });
     };
     std::vector<float> to_water, to_land;
     distance_to(1, to_water);
@@ -315,28 +321,42 @@ void Planet::build_coast() {
         for (int y = ya; y <= yb; ++y)
             for (int x = xa; x <= xb; ++x) {
                 const float cx = x + 0.5f, cz = y + 0.5f;
-                float best = FAR;
+                std::array<float, STEPS> ox, oz, d2;
+                float least = FAR;
                 for (std::size_t k = 0; k < STEPS; ++k) {
                     const float ex = px[k + 1] - px[k], ez = pz[k + 1] - pz[k];
                     const float t = std::clamp(((cx - px[k]) * ex + (cz - pz[k]) * ez) / std::max(ex * ex + ez * ez, 1e-9f), 0.f, 1.f);
-                    best = std::min(best, std::hypot(cx - px[k] - ex * t, cz - pz[k] - ez * t));
+                    ox[k] = cx - px[k] - ex * t;
+                    oz[k] = cz - pz[k] - ez * t;
+                    d2[k] = ox[k] * ox[k] + oz[k] * oz[k];
+                    least = std::min(least, d2[k]);
                 }
+                float best = FAR;
+                for (std::size_t k = 0; k < STEPS; ++k) // the slow hypot only for the segments that may be nearest
+                    if (d2[k] <= least * 1.001f) best = std::min(best, std::hypot(ox[k], oz[k]));
                 float& slot = near[pix(wrap_px(x), y)];
                 slot = std::min(slot, best);
             }
     };
-    for (int y = 0; y < H_; ++y)
-        for (int x = 0; x < W_; ++x) {
-            if (land(x, y) != land(x + 1, y)) {
-                const auto prev = y >= 1 ? middle(x, y - 1, partner(x, y - 1, 2)) : std::array<float, 2>{ x + 1.f, y + 0.5f };
-                const auto next = y + 1 < H_ ? middle(x, y, partner(x, y, 0)) : std::array<float, 2>{ x + 1.f, y + 0.5f };
-                curve_near(x + 1.f, y + 0.5f, prev, next);
-            }
-            if (y + 1 < H_ && land(x, y) != land(x, y + 1)) {
-                const auto prev = middle(x - 1, y, partner(x - 1, y, 1)), next = middle(x, y, partner(x, y, 3));
-                curve_near(x + 0.5f, y + 1.f, prev, next);
-            }
-        }
+    // bands of rows in two passes, every other band at once: a band's corners reach only into its neighbours
+    constexpr int BAND = 16;
+    const int bands = (H_ + BAND - 1) / BAND;
+    for (int pass = 0; pass < 2; ++pass)
+        parallel_ranges((bands + 1 - pass) / 2, [&](int b0, int b1) {
+            for (int b = b0; b < b1; ++b)
+                for (int y = (2 * b + pass) * BAND; y < std::min(H_, (2 * b + pass + 1) * BAND); ++y)
+                    for (int x = 0; x < W_; ++x) {
+                        if (land(x, y) != land(x + 1, y)) {
+                            const auto prev = y >= 1 ? middle(x, y - 1, partner(x, y - 1, 2)) : std::array<float, 2>{ x + 1.f, y + 0.5f };
+                            const auto next = y + 1 < H_ ? middle(x, y, partner(x, y, 0)) : std::array<float, 2>{ x + 1.f, y + 0.5f };
+                            curve_near(x + 1.f, y + 0.5f, prev, next);
+                        }
+                        if (y + 1 < H_ && land(x, y) != land(x, y + 1)) {
+                            const auto prev = middle(x - 1, y, partner(x - 1, y, 1)), next = middle(x, y, partner(x, y, 3));
+                            curve_near(x + 0.5f, y + 1.f, prev, next);
+                        }
+                    }
+        }, 1);
     sdf_.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
         float s = sd[i];
@@ -351,12 +371,17 @@ void Planet::build_coast() {
     std::vector<int> dist(n, -1);
     std::queue<std::size_t> q;
     std::unordered_map<float, std::uint16_t> level_index{ { 0.f, 0 } };
+    std::vector<int> index_of(geo_.location_count(), -1);
     for (std::size_t i = 0; i < n; ++i) {
         if (!water[i]) continue;
-        const float lv = locs_[geo_.pixel_location[i]].water_level;
-        const auto [at, added] = level_index.try_emplace(lv, static_cast<std::uint16_t>(water_levels_.size()));
-        if (added) water_levels_.push_back(lv);
-        wl_index_[i] = at->second;
+        int& at = index_of[geo_.pixel_location[i]];
+        if (at < 0) {
+            const float lv = locs_[geo_.pixel_location[i]].water_level;
+            const auto [it, added] = level_index.try_emplace(lv, static_cast<std::uint16_t>(water_levels_.size()));
+            if (added) water_levels_.push_back(lv);
+            at = it->second;
+        }
+        wl_index_[i] = static_cast<std::uint16_t>(at);
         dist[i] = 0;
         q.push(i);
     }
@@ -390,38 +415,46 @@ void Planet::build_climate() {
     static constexpr float TOPO_MAX[6] = { 2000.f, 40.f, 45.f, 500.f, 2000.f, 6.f };
     std::vector<float> t(n), m(n), a(n);
     // a class's shift says how its lowland differs; on high ground the height already made the class
-    for (std::size_t i = 0; i < n; ++i) {
-        const LocationGeo& g = locs_[geo_.pixel_location[i]];
-        t[i] = sea_level_temperature(g.lat) + TSHIFT[g.koppen] * (1.f - smoothstep(1000.f, 3000.f, dem_[i]));
-        m[i] = std::max(MOIST[g.koppen] * VEG_MOIST[g.vegetation], g.vegetation == VEG_LUSH ? LUSH_MOIST : 0.f);
-    }
+    parallel_rows(H_, [&](int y) {
+        for (std::size_t i = pix(0, y); i < pix(0, y + 1); ++i) {
+            const LocationGeo& g = locs_[geo_.pixel_location[i]];
+            t[i] = sea_level_temperature(g.lat) + TSHIFT[g.koppen] * (1.f - smoothstep(1000.f, 3000.f, dem_[i]));
+            m[i] = std::max(MOIST[g.koppen] * VEG_MOIST[g.vegetation], g.vegetation == VEG_LUSH ? LUSH_MOIST : 0.f);
+        }
+    });
     // broad high ground warms the air above it, so plateaus are milder than their height alone says
     {
         constexpr int R = 24; // box radius in pixels, applied twice
         std::vector<float> up(n), tmp(n);
         for (std::size_t i = 0; i < n; ++i) up[i] = std::max(dem_[i], 0.f);
         for (int pass = 0; pass < 2; ++pass) {
-            for (int y = 0; y < H_; ++y) {
+            parallel_rows(H_, [&](int y) {
                 double s = 0.0;
                 for (int d = -R; d <= R; ++d) s += up[pix(wrap_px(d), y)];
                 for (int x = 0; x < W_; ++x) {
                     tmp[pix(x, y)] = static_cast<float>(s / (2 * R + 1));
                     s += up[pix(wrap_px(x + R + 1), y)] - up[pix(wrap_px(x - R), y)];
                 }
-            }
-            for (int x = 0; x < W_; ++x) {
-                double s = 0.0;
-                for (int d = -R; d <= R; ++d) s += tmp[pix(x, std::clamp(d, 0, H_ - 1))];
+            });
+            // down the columns a row at a time, a running sum per column
+            parallel_ranges(W_, [&](int x0, int x1) {
+                std::vector<double> s(static_cast<std::size_t>(x1 - x0), 0.0);
+                for (int d = -R; d <= R; ++d)
+                    for (int x = x0; x < x1; ++x) s[static_cast<std::size_t>(x - x0)] += tmp[pix(x, std::clamp(d, 0, H_ - 1))];
                 for (int y = 0; y < H_; ++y) {
-                    up[pix(x, y)] = static_cast<float>(s / (2 * R + 1));
-                    s += tmp[pix(x, std::min(y + R + 1, H_ - 1))] - tmp[pix(x, std::max(y - R, 0))];
+                    const int add = std::min(y + R + 1, H_ - 1), sub = std::max(y - R, 0);
+                    for (int x = x0; x < x1; ++x) {
+                        double& c = s[static_cast<std::size_t>(x - x0)];
+                        up[pix(x, y)] = static_cast<float>(c / (2 * R + 1));
+                        c += tmp[pix(x, add)] - tmp[pix(x, sub)];
+                    }
                 }
-            }
+            });
         }
         for (std::size_t i = 0; i < n; ++i) t[i] += PLATEAU_WARMING * up[i];
     }
     // local relief: standard deviation of the 3x3 neighbourhood
-    for (int y = 0; y < H_; ++y) {
+    parallel_rows(H_, [&](int y) {
         for (int x = 0; x < W_; ++x) {
             double s = 0.0, s2 = 0.0;
             for (int dy = -1; dy <= 1; ++dy) {
@@ -436,23 +469,23 @@ void Planet::build_climate() {
             const std::uint8_t tp = locs_[geo_.pixel_location[pix(x, y)]].topography;
             a[pix(x, y)] = std::clamp(static_cast<float>(std::sqrt(var)) * 0.7f, TOPO_MIN[tp], TOPO_MAX[tp]);
         }
-    }
+    });
     auto blur = [&](std::vector<float>& f, int r) {
         std::vector<float> tmp(n);
-        for (int y = 0; y < H_; ++y) {
+        parallel_rows(H_, [&](int y) {
             for (int x = 0; x < W_; ++x) {
                 float s = 0.f;
                 for (int d = -r; d <= r; ++d) s += f[pix(wrap_px(x + d), y)];
                 tmp[pix(x, y)] = s / static_cast<float>(2 * r + 1);
             }
-        }
-        for (int y = 0; y < H_; ++y) {
+        });
+        parallel_rows(H_, [&](int y) {
             for (int x = 0; x < W_; ++x) {
                 float s = 0.f;
                 for (int d = -r; d <= r; ++d) s += tmp[pix(x, std::clamp(y + d, 0, H_ - 1))];
                 f[pix(x, y)] = s / static_cast<float>(2 * r + 1);
             }
-        }
+        });
     };
     blur(t, 2);
     blur(m, 2);
@@ -526,22 +559,23 @@ void Planet::build_landform() {
 
     // people farm along rivers: a pixel's nearness to one, drawing harder and reaching farther from a bigger river
     std::vector<float> near(dem_.size(), 0.f);
-    for (const RiverNode& nd : rivers_) {
-        const float size = std::log2(1.f + nd.km2 / RIVER_KM2);
-        const float pull = std::min(size / RIVER_FULL, 1.f), reach = RIVER_REACH * (1.f + 0.5f * size);
-        const int cx = static_cast<int>(std::floor(nd.x / PIXEL_M)), cy = static_cast<int>(std::floor(nd.z / PIXEL_M));
-        const int r = static_cast<int>(std::ceil(2.f * reach));
-        for (int dy = -r; dy <= r; ++dy) {
-            const int y = cy + dy;
-            if (y < 0 || y >= H_) continue;
-            for (int dx = -r; dx <= r; ++dx) {
-                const float d2 = static_cast<float>(dx * dx + dy * dy) / (reach * reach);
-                if (d2 > 4.f) continue;
-                float& v = near[pix(wrap_px(cx + dx), y)];
-                v = std::max(v, pull * std::exp(-d2));
+    parallel_ranges(H_, [&](int y0, int y1) { // each band of rows takes every river that reaches it
+        for (const RiverNode& nd : rivers_) {
+            const float size = std::log2(1.f + nd.km2 / RIVER_KM2);
+            const float pull = std::min(size / RIVER_FULL, 1.f), reach = RIVER_REACH * (1.f + 0.5f * size);
+            const int cx = static_cast<int>(std::floor(nd.x / PIXEL_M)), cy = static_cast<int>(std::floor(nd.z / PIXEL_M));
+            const int r = static_cast<int>(std::ceil(2.f * reach));
+            for (int y = std::max(cy - r, y0); y <= std::min(cy + r, y1 - 1); ++y) {
+                const int dy = y - cy;
+                for (int dx = -r; dx <= r; ++dx) {
+                    const float d2 = static_cast<float>(dx * dx + dy * dy) / (reach * reach);
+                    if (d2 > 4.f) continue;
+                    float& v = near[pix(wrap_px(cx + dx), y)];
+                    if (v < pull) v = std::max(v, pull * std::exp(-d2)); // a pixel already as near as this river's pull keeps its nearness
+                }
             }
         }
-    }
+    });
 
     // within each location its own pixels, ranked, take normal scores: the land use a location's
     // people make is only moved about inside it, never to its neighbours. Height counts in metres,
@@ -553,22 +587,25 @@ void Planet::build_landform() {
     std::vector<std::uint32_t> order(dem_.size()), fill(start.begin(), start.end() - 1);
     for (std::size_t i = 0; i < dem_.size(); ++i) order[fill[geo_.pixel_location[i]]++] = static_cast<std::uint32_t>(i);
     landform_.assign(dem_.size(), 0);
-    std::vector<std::pair<float, std::uint32_t>> ranked;
-    for (std::uint32_t l = 0; l < L; ++l) {
-        if (!geo_.is_land(l)) continue;
-        ranked.clear();
-        for (std::uint32_t k = start[l]; k < start[l + 1]; ++k) ranked.emplace_back(above_at(order[k]) / LANDFORM_RELIEF - RIVER_PULL * near[order[k]], order[k]);
-        std::sort(ranked.begin(), ranked.end());
-        const float n = static_cast<float>(ranked.size());
-        for (std::size_t k = 0; k < ranked.size(); ++k)
-            landform_[ranked[k].second] = static_cast<std::int8_t>(std::clamp(normal_quantile((static_cast<float>(k) + 0.5f) / n) * LANDFORM_SCALE, -127.f, 127.f));
-    }
+    parallel_ranges(static_cast<int>(L), [&](int l0, int l1) {
+        std::vector<std::pair<float, std::uint32_t>> ranked;
+        for (std::uint32_t l = static_cast<std::uint32_t>(l0); l < static_cast<std::uint32_t>(l1); ++l) {
+            if (!geo_.is_land(l)) continue;
+            ranked.clear();
+            for (std::uint32_t k = start[l]; k < start[l + 1]; ++k) ranked.emplace_back(above_at(order[k]) / LANDFORM_RELIEF - RIVER_PULL * near[order[k]], order[k]);
+            std::sort(ranked.begin(), ranked.end());
+            const float n = static_cast<float>(ranked.size());
+            for (std::size_t k = 0; k < ranked.size(); ++k)
+                landform_[ranked[k].second] = static_cast<std::int8_t>(std::clamp(normal_quantile((static_cast<float>(k) + 0.5f) / n) * LANDFORM_SCALE, -127.f, 127.f));
+        }
+    });
 }
 
 void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
     const std::size_t n = static_cast<std::size_t>(W_) * H_;
-    auto is_water = [&](std::size_t i) { return geo_.kind[geo_.pixel_location[i]] == map::LocationKind::Sea; };
-    auto on_line = [&](std::size_t i) { return lines[i] != 0 && !is_water(i); };
+    std::vector<std::uint8_t> water(n);
+    for (std::size_t i = 0; i < n; ++i) water[i] = geo_.kind[geo_.pixel_location[i]] == map::LocationKind::Sea;
+    auto on_line = [&](std::size_t i) { return lines[i] != 0 && !water[i]; };
     // each line's lowest end, where it joins the river or water it runs into
     std::vector<std::uint8_t> lowest(n, 0); // 1 a line pixel seen, 2 its line's lowest end
     {
@@ -616,6 +653,60 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
         std::uint32_t i;
         bool operator>(const Item& o) const { return h > o.h || (h == o.h && (tie > o.tie || (tie == o.tie && seq > o.seq))); }
     };
+    // The flood's levels never fall, so items wait unsorted in buckets by the highest bit in which their
+    // level differs from the one being flooded, and only those at that level are kept as a heap. They
+    // come out in the order one heap of them all would give
+    struct Queue {
+        std::array<std::vector<Item>, 33> wait;
+        std::vector<Item> now;
+        std::uint32_t level = 0;
+        std::size_t size = 0;
+        static std::uint32_t key(float h) { // ordered as the floats are, with -0 as 0
+            const float z = h == 0.f ? 0.f : h;
+            std::uint32_t u;
+            std::memcpy(&u, &z, sizeof u);
+            return u & 0x80000000U ? ~u : u | 0x80000000U;
+        }
+        static int bucket(std::uint32_t d) {
+            int b = 0;
+            for (int s = 16; s > 0; s >>= 1)
+                if (d >> s) {
+                    b += s;
+                    d >>= s;
+                }
+            return b + static_cast<int>(d);
+        }
+        void push(const Item& it) {
+            const std::uint32_t k = key(it.h);
+            if (k == level) {
+                now.push_back(it);
+                std::push_heap(now.begin(), now.end(), std::greater<Item>());
+            } else {
+                wait[static_cast<std::size_t>(bucket(k ^ level))].push_back(it);
+            }
+            ++size;
+        }
+        Item pop() {
+            if (now.empty()) {
+                std::size_t b = 1;
+                while (wait[b].empty()) ++b;
+                level = ~0U;
+                for (const Item& it : wait[b]) level = std::min(level, key(it.h));
+                for (const Item& it : wait[b]) {
+                    const std::uint32_t k = key(it.h);
+                    if (k == level) now.push_back(it);
+                    else wait[static_cast<std::size_t>(bucket(k ^ level))].push_back(it);
+                }
+                wait[b].clear();
+                std::make_heap(now.begin(), now.end(), std::greater<Item>());
+            }
+            std::pop_heap(now.begin(), now.end(), std::greater<Item>());
+            const Item it = now.back();
+            now.pop_back();
+            --size;
+            return it;
+        }
+    };
     // flats flood in the order of smooth noise, so rivers wander across them instead of running down
     // the straight rays of a breadth-first flood
     auto tie = [&](std::size_t i) {
@@ -629,10 +720,10 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
         }
         return s;
     };
-    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> open;
+    Queue open;
     std::uint32_t seq = 0;
     for (std::size_t i = 0; i < n; ++i) {
-        if (!is_water(i)) continue;
+        if (!water[i]) continue;
         down[i] = -1;
     }
     for (int y = 0; y < H_; ++y) {
@@ -652,9 +743,8 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
             }
         }
     }
-    while (!open.empty()) {
-        const Item it = open.top();
-        open.pop();
+    while (open.size > 0) {
+        const Item it = open.pop();
         const int x = static_cast<int>(it.i % static_cast<std::uint32_t>(W_)), y = static_cast<int>(it.i / static_cast<std::uint32_t>(W_));
         for (int k = 0; k < 8; ++k) {
             const int ny = y + DY8[k];
@@ -915,115 +1005,114 @@ void Planet::build_places() {
 
     auto is_water = [&](int x, int y) { return y >= 0 && y < H_ && geo_.kind[geo_.pixel_location[pix(wrap_px(x), y)]] == map::LocationKind::Sea; };
     constexpr std::size_t SHIFT_SAMPLES = 128; // pixels a location's form shifts are solved over, at most
-    std::vector<float> suits, wilds, forms;
     const float cover = params().forest_cover;
-    for (std::uint32_t l = 0; l < L; ++l) {
-        LocationGeo& g = locs_[l];
-        const auto& px = pixels[l];
-        if (px.empty()) continue;
-        const double cx = geo_.centroid_x[l], cy = geo_.centroid_y[l];
-        // bounds with x unwrapped around the centroid, so a location across the date line stays whole
-        double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
-        float suit = 0.f;
-        suits.clear();
-        wilds.clear();
-        forms.clear();
-        const std::size_t stride = px.size() / SHIFT_SAMPLES + 1;
-        std::size_t k = 0;
-        for (const std::uint32_t i : px) {
-            const int x = static_cast<int>(i % static_cast<std::uint32_t>(W_)), y = static_cast<int>(i / static_cast<std::uint32_t>(W_));
-            double ux = x;
-            if (ux - cx > W_ * 0.5) ux -= W_;
-            if (cx - ux > W_ * 0.5) ux += W_;
-            x0 = std::min(x0, ux);
-            x1 = std::max(x1, ux + 1.0);
-            y0 = std::min(y0, static_cast<double>(y));
-            y1 = std::max(y1, y + 1.0);
-            const float T = static_cast<float>(tsea_[i]) / 4.f - 30.f - 0.0065f * std::max(dem_[i], 0.f);
-            const float slope = static_cast<float>(amp_[i]) * 8.f / 1500.f;
-            const float ai = static_cast<float>(moist_[i]) / 100.f;
-            const float si = farm_suitability(slope, T, ai, 0.f, farm_classes(g));
-            suit += si;
-            if (++k % stride == 0) {
-                suits.push_back(si);
-                wilds.push_back(wild_woods(slope, T + summer_warming(g), ai, 0.f, forest_classes(g)) * cover);
-                forms.push_back(static_cast<float>(landform_[i]) / LANDFORM_SCALE);
-            }
-        }
-        g.bounds = { x0 * PIXEL_M, y0 * PIXEL_M, x1 * PIXEL_M, y1 * PIXEL_M };
-        if (geo_.kind[l] == map::LocationKind::Sea) continue;
-        g.suit_mean = std::max(0.03f, suit / static_cast<float>(px.size()));
-        form_shifts(suits, wilds, forms, g);
-        if (!geo_.is_land(l)) continue;
-        g.land_km2 = static_cast<float>(px.size()) * px_km2;
-
-        // the seat: near the middle, on the coast for a coastal location, by a river if one passes
-        double best = -1e30;
-        std::uint32_t pick = px[0];
-        bool pick_shore = false;
-        for (const std::uint32_t i : px) {
-            const int x = static_cast<int>(i % static_cast<std::uint32_t>(W_)), y = static_cast<int>(i / static_cast<std::uint32_t>(W_));
-            double ux = x + 0.5;
-            if (ux - cx > W_ * 0.5) ux -= W_;
-            if (cx - ux > W_ * 0.5) ux += W_;
-            const double d2 = (ux - cx) * (ux - cx) + (y + 0.5 - cy) * (y + 0.5 - cy);
-            bool shore = false;
-            for (int k = 0; k < 8; k += 2) shore = shore || is_water(x + DX8[k], y + DY8[k]);
-            double score = -d2 / std::max(1.0, static_cast<double>(px.size())) * 3.0;
-            if (g.coastal && shore) score += 2.0;
-            if (river_node(i) >= 0) score += 1.0;
-            score -= static_cast<double>(amp_[i]) * 8.0 / 400.0;
-            score += unit(hash_u32(i)) * 0.3;
-            if (score > best) {
-                best = score;
-                pick = i;
-                pick_shore = shore;
-            }
-        }
-        const int sx = static_cast<int>(pick % static_cast<std::uint32_t>(W_)), sy = static_cast<int>(pick / static_cast<std::uint32_t>(W_));
-        double x = (sx + 0.5) * PIXEL_M, z = (sy + 0.5) * PIXEL_M;
-        const std::uint32_t h = hash2(sx, sy, SALT_VILLAGE + 11);
-        x += (unit(h) - 0.5) * 0.4 * PIXEL_M;
-        z += (unit(rehash(h, 1)) - 0.5) * 0.4 * PIXEL_M;
-        if (g.coastal && pick_shore) {
-            // walk towards the water until the fine coastline, then step back inland
-            double dx = 0.0, dz = 0.0;
-            for (int k = 0; k < 8; ++k)
-                if (is_water(sx + DX8[k], sy + DY8[k])) {
-                    dx += DX8[k];
-                    dz += DY8[k];
-                }
-            const double len = std::hypot(dx, dz);
-            if (len > 0.0) {
-                dx /= len;
-                dz /= len;
-                double t = 0.0;
-                const double step = 150.0;
-                while (t < 1.5 * PIXEL_M && coast_distance(x + dx * t, z + dz * t, 64.0, params_.coast_wander) > 0.f) t += step;
-                if (t < 1.5 * PIXEL_M) {
-                    g.port = true;
-                    g.port_angle = static_cast<float>(std::atan2(dz, dx));
-                    const double back = 450.0;
-                    x += dx * (t - back);
-                    z += dz * (t - back);
-                    g.port_dx = static_cast<float>(dx * (back - step * 0.5));
-                    g.port_dz = static_cast<float>(dz * (back - step * 0.5));
+    parallel_ranges(static_cast<int>(L), [&](int l0, int l1) { // each location writes only its own
+        std::vector<float> suits, wilds, forms;
+        for (std::uint32_t l = static_cast<std::uint32_t>(l0); l < static_cast<std::uint32_t>(l1); ++l) {
+            LocationGeo& g = locs_[l];
+            const auto& px = pixels[l];
+            if (px.empty()) continue;
+            const double cx = geo_.centroid_x[l], cy = geo_.centroid_y[l];
+            // bounds with x unwrapped around the centroid, so a location across the date line stays whole
+            double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
+            float suit = 0.f;
+            suits.clear();
+            wilds.clear();
+            forms.clear();
+            const std::size_t stride = px.size() / SHIFT_SAMPLES + 1;
+            std::size_t k = 0;
+            for (const std::uint32_t i : px) {
+                const int x = static_cast<int>(i % static_cast<std::uint32_t>(W_)), y = static_cast<int>(i / static_cast<std::uint32_t>(W_));
+                double ux = x;
+                if (ux - cx > W_ * 0.5) ux -= W_;
+                if (cx - ux > W_ * 0.5) ux += W_;
+                x0 = std::min(x0, ux);
+                x1 = std::max(x1, ux + 1.0);
+                y0 = std::min(y0, static_cast<double>(y));
+                y1 = std::max(y1, y + 1.0);
+                const float T = static_cast<float>(tsea_[i]) / 4.f - 30.f - 0.0065f * std::max(dem_[i], 0.f);
+                const float slope = static_cast<float>(amp_[i]) * 8.f / 1500.f;
+                const float ai = static_cast<float>(moist_[i]) / 100.f;
+                const float si = farm_suitability(slope, T, ai, 0.f, farm_classes(g));
+                suit += si;
+                if (++k % stride == 0) {
+                    suits.push_back(si);
+                    wilds.push_back(wild_woods(slope, T + summer_warming(g), ai, 0.f, forest_classes(g)) * cover);
+                    forms.push_back(static_cast<float>(landform_[i]) / LANDFORM_SCALE);
                 }
             }
-        }
-        g.seat_x = wrap_x(x);
-        g.seat_z = std::clamp(z, 0.0, depth_m() - 1.0);
-        g.has_seat = coast_distance(g.seat_x, g.seat_z, 64.0, params_.coast_wander) > 0.f;
-        if (g.has_seat) {
-            const int bx = static_cast<int>(g.seat_x / PIXEL_M) / 16, bz = static_cast<int>(g.seat_z / PIXEL_M) / 16;
-            seat_bins_[static_cast<std::uint32_t>(bz) * 4096U + static_cast<std::uint32_t>(bx)].push_back(l);
-        }
-    }
+            g.bounds = { x0 * PIXEL_M, y0 * PIXEL_M, x1 * PIXEL_M, y1 * PIXEL_M };
+            if (geo_.kind[l] == map::LocationKind::Sea) continue;
+            g.suit_mean = std::max(0.03f, suit / static_cast<float>(px.size()));
+            form_shifts(suits, wilds, forms, g);
+            if (!geo_.is_land(l)) continue;
+            g.land_km2 = static_cast<float>(px.size()) * px_km2;
 
+            // the seat: near the middle, on the coast for a coastal location, by a river if one passes
+            double best = -1e30;
+            std::uint32_t pick = px[0];
+            bool pick_shore = false;
+            for (const std::uint32_t i : px) {
+                const int x = static_cast<int>(i % static_cast<std::uint32_t>(W_)), y = static_cast<int>(i / static_cast<std::uint32_t>(W_));
+                double ux = x + 0.5;
+                if (ux - cx > W_ * 0.5) ux -= W_;
+                if (cx - ux > W_ * 0.5) ux += W_;
+                const double d2 = (ux - cx) * (ux - cx) + (y + 0.5 - cy) * (y + 0.5 - cy);
+                bool shore = false;
+                for (int k = 0; k < 8; k += 2) shore = shore || is_water(x + DX8[k], y + DY8[k]);
+                double score = -d2 / std::max(1.0, static_cast<double>(px.size())) * 3.0;
+                if (g.coastal && shore) score += 2.0;
+                if (river_node(i) >= 0) score += 1.0;
+                score -= static_cast<double>(amp_[i]) * 8.0 / 400.0;
+                score += unit(hash_u32(i)) * 0.3;
+                if (score > best) {
+                    best = score;
+                    pick = i;
+                    pick_shore = shore;
+                }
+            }
+            const int sx = static_cast<int>(pick % static_cast<std::uint32_t>(W_)), sy = static_cast<int>(pick / static_cast<std::uint32_t>(W_));
+            double x = (sx + 0.5) * PIXEL_M, z = (sy + 0.5) * PIXEL_M;
+            const std::uint32_t h = hash2(sx, sy, SALT_VILLAGE + 11);
+            x += (unit(h) - 0.5) * 0.4 * PIXEL_M;
+            z += (unit(rehash(h, 1)) - 0.5) * 0.4 * PIXEL_M;
+            if (g.coastal && pick_shore) {
+                // walk towards the water until the fine coastline, then step back inland
+                double dx = 0.0, dz = 0.0;
+                for (int k = 0; k < 8; ++k)
+                    if (is_water(sx + DX8[k], sy + DY8[k])) {
+                        dx += DX8[k];
+                        dz += DY8[k];
+                    }
+                const double len = std::hypot(dx, dz);
+                if (len > 0.0) {
+                    dx /= len;
+                    dz /= len;
+                    double t = 0.0;
+                    const double step = 150.0;
+                    while (t < 1.5 * PIXEL_M && coast_distance(x + dx * t, z + dz * t, 64.0, params_.coast_wander) > 0.f) t += step;
+                    if (t < 1.5 * PIXEL_M) {
+                        g.port = true;
+                        g.port_angle = static_cast<float>(std::atan2(dz, dx));
+                        const double back = 450.0;
+                        x += dx * (t - back);
+                        z += dz * (t - back);
+                        g.port_dx = static_cast<float>(dx * (back - step * 0.5));
+                        g.port_dz = static_cast<float>(dz * (back - step * 0.5));
+                    }
+                }
+            }
+            g.seat_x = wrap_x(x);
+            g.seat_z = std::clamp(z, 0.0, depth_m() - 1.0);
+            g.has_seat = coast_distance(g.seat_x, g.seat_z, 64.0, params_.coast_wander) > 0.f;
+        }
+    });
     const int bins_x = W_ / 16;
     for (std::uint32_t l = 0; l < L; ++l) {
         const LocationGeo& g = locs_[l];
         if (!g.has_seat) continue;
+        const int bx = static_cast<int>(g.seat_x / PIXEL_M) / 16, bz = static_cast<int>(g.seat_z / PIXEL_M) / 16;
+        seat_bins_[static_cast<std::uint32_t>(bz) * 4096U + static_cast<std::uint32_t>(bx)].push_back(l);
         const int bx0 = static_cast<int>(std::floor(g.bounds[0] / PIXEL_M / 16.0)), bx1 = static_cast<int>(std::floor((g.bounds[2] - 1.0) / PIXEL_M / 16.0));
         const int bz0 = static_cast<int>(g.bounds[1] / PIXEL_M) / 16, bz1 = static_cast<int>((g.bounds[3] - 1.0) / PIXEL_M) / 16;
         for (int bz = bz0; bz <= bz1; ++bz)
