@@ -113,7 +113,7 @@ vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand
 	float m = 0.0, var = 0.0, size = MOTTLE_M;
 	for (int j = 0; j < 3; j++) {
 		float a = smoothstep(1.5, 4.0, size / rf_mpp);
-		m += a * (vnoise(p / size, 7001u + uint(j)) - 0.5);
+		if (a > 0.0) m += a * (vnoise(p / size, 7001u + uint(j)) - 0.5);
 		var += a * a;
 		size *= 4.0;
 	}
