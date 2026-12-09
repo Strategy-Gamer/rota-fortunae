@@ -132,6 +132,7 @@ func process_incoming_messages(current_tick: int) -> void:
 func submit_command(cmd = null) -> void:
 	"""Every peer (including host) issues commands this way. Predict immediately."""
 	next_local_seq += 1
+	cmd["local_seq"] = next_local_seq
 	
 	if cmd.type_id == SimWorld.CMD_STEP_CLOCK:
 		_on_tick(Game.world.get_tick())
