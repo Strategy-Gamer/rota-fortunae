@@ -36,9 +36,16 @@ bool execute_command(rota::core::World& world, int actor_civ, int type, const Pa
     return it->second(world, actor_civ, payload);
 }
 
+bool is_command(int type) {
+    return k_handlers.find(type) != k_handlers.end();
+}
+
+int handler_count() {
+    return static_cast<int>(k_handlers.size());
+}
+
 bool cmd_step_clock(rota::core::World& world, int actor_civ, const Payload& payload){
-    world.synch_clock.step();
-    rota::time::TimeProgression::on_tick(world);
+    rota::time::TimeProgression::step_tick(world);
     return true;
 }
 
@@ -53,7 +60,7 @@ bool cmd_toggle_pause(rota::core::World& world, int actor_civ, const Payload& pa
 
 bool cmd_set_game_speed(rota::core::World& world, int actor_civ, const Payload& payload){
     const auto speed = field(payload, "speed");
-    if(!speed) return false;
+    if(!speed || *speed < 1) return false;
 
     world.calendar.set_tick_multiplier(static_cast<uint32_t>(*speed));
 
@@ -64,6 +71,7 @@ bool cmd_add_date(rota::core::World& world, int actor_civ, const Payload& payloa
     // No checking if years/days exist b/c by default it's zero
     const std::int32_t years = field(payload, "years").value_or(0);
     const std::int32_t days = field(payload, "days").value_or(0);
+    if(years < 0 || days < 0) return false;
 
     if(years == 0 && days == 0) return true; // Billions must acknowledge that Nothing Ever Happens
 
@@ -78,7 +86,7 @@ bool cmd_add_date(rota::core::World& world, int actor_civ, const Payload& payloa
 bool cmd_set_date(rota::core::World& world, int actor_civ, const Payload& payload){
     const auto year = field(payload, "year");
     const auto day = field(payload, "day");
-    if(!year || !day) return false;
+    if(!year || !day || *year < 1 || *day < 0 || *day >= static_cast<std::int32_t>(rota::time::YEAR_LENGTH)) return false;
 
     world.calendar.set_date(
         static_cast<uint32_t>(*year),
@@ -105,6 +113,7 @@ bool cmd_set_location_owner(rota::core::World& world, int actor_civ, const Paylo
     }
 
     if(!world.countries.is_valid(static_cast<rota::countries::CountryID>(*country_id))) return false;
+    if(world.countries.rebels_against[*country_id] != rota::countries::INVALID_COUNTRY_ID) return false; // rebel sides own nothing
     if(!world.geography.is_land(static_cast<rota::map::LocationID>(*location_id))) return false;
 
     rota::countries::set_location_owner(

@@ -78,7 +78,7 @@ void Calendar::set_date(std::uint32_t new_year, std::uint32_t new_day){
     if(new_year < 1) new_year = 1;
     year = new_year;
 
-    if(new_day > YEAR_LENGTH) new_day = new_day % YEAR_LENGTH;
+    if(new_day >= YEAR_LENGTH) new_day = new_day % YEAR_LENGTH;
     day_of_year = new_day;
 }
 

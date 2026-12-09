@@ -6,6 +6,10 @@
 #include "../countries/country_systems.h"
 
 namespace rota::time {
+void TimeProgression::step_tick(rota::core::World& world){
+    world.synch_clock.step();
+    on_tick(world);
+}
 void TimeProgression::on_tick(rota::core::World& world){
     uint32_t days_advanced = world.calendar.advance();
 

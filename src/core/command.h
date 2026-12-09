@@ -52,6 +52,10 @@ using Payload = std::map<std::string, std::int32_t>;
 
 bool execute_command(rota::core::World& world, int actor_civ, int type, const Payload& payload);
 
+// Whether a type ID has a handler, and how many do
+bool is_command(int type);
+int handler_count();
+
 // Commands, in order of the enum list
 
 bool cmd_step_clock(rota::core::World& world, int actor_civ, const Payload& payload);

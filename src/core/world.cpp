@@ -25,6 +25,7 @@ bool World::load_map(
 }
 
 void World::clear() {
+    render_dirty = 0;
     seed = 0;
     geography.clear();
     countries.clear();

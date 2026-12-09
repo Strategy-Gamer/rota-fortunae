@@ -5,17 +5,6 @@ extends RefCounted
 ## Command definition and helpers.
 ## Keep payload simple for skeleton. Use specific fields or a Variant payload.
 
-enum Type {
-	NONE = 0,
-	PAUSE = 1,
-	SET_SPEED = 2,
-	SET_TEST_VALUE = 3,
-	INCREMENT_TEST = 4,
-	# Future examples:
-	# REQUEST_SET_TAX_RATE = 10,
-	# ISSUE_ARMY_ORDER = 20,
-}
-
 static func make_step_clock() -> Dictionary:
 	return { "type_id": SimWorld.CMD_STEP_CLOCK, 
 			 "actor_civ": -1,
@@ -47,6 +36,6 @@ static func is_valid_submission(cmd: Dictionary, current_player_id: int) -> bool
 		return false
 	if cmd.player_id != current_player_id:
 		return false  # Spoof check, in real use cryptographic or session token
-	if cmd.type_id <= SimWorld.CMD_NONE or cmd.type_id > SimWorld.CMD_SET_LOCATION_OWNER:  # expand range later
+	if not Game.world.is_command(cmd.type_id):
 		return false
 	return true

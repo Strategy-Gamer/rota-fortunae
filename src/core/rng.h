@@ -46,6 +46,7 @@ enum Stream : std::uint64_t {
     STREAM_REBELLION_DURATION = 211,
     STREAM_COUP_ROLL = 212,
 };
+static_assert(STREAM_CRISIS_COMMONERS + rota::countries::CRISIS_COUNT <= STREAM_FRONT_TAKE, "crisis streams overlap the war's");
 
 // True with probability p, from a keyed draw
 inline bool chance(Fixed64 p, std::uint64_t key) {

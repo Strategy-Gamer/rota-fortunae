@@ -4,6 +4,7 @@
 #include "../map/map_images.h"
 #include "../map/map_modes.h"
 #include "../core/command.h"
+#include "../core/contracts.h"
 #include "../time/time_progression.h"
 #include "../queries/location_summary.h"
 #include "../queries/country_summary.h"
@@ -70,65 +71,9 @@ godot::Ref<godot::Image> image_from_rgb_data(
 namespace godot {
 
 void SimWorld::_bind_methods() {
-    // Dirty bits and command IDs: bound from rota::core, their only definition
-    ClassDB::bind_integer_constant(get_class_static(), "RenderDirty", "DIRTY_ALL", rota::core::DIRTY_ALL);
-    ClassDB::bind_integer_constant(get_class_static(), "RenderDirty", "DIRTY_POLITICAL", rota::core::DIRTY_POLITICAL);
-
-    namespace cmd = rota::core::Command;
-    const std::pair<const char*, cmd::CommandType> commands[] = {
-        { "CMD_NONE", cmd::CMD_NONE },
-        { "CMD_STEP_CLOCK", cmd::CMD_STEP_CLOCK },
-        { "CMD_TOGGLE_PAUSE", cmd::CMD_TOGGLE_PAUSE },
-        { "CMD_SET_GAME_SPEED", cmd::CMD_SET_GAME_SPEED },
-        { "CMD_ADD_DATE", cmd::CMD_ADD_DATE },
-        { "CMD_SET_DATE", cmd::CMD_SET_DATE },
-        { "CMD_SET_LOCATION_OWNER", cmd::CMD_SET_LOCATION_OWNER },
-        { "CMD_CONCEDE_FACTION", cmd::CMD_CONCEDE_FACTION },
-        { "CMD_INJECT_GRIEVANCE", cmd::CMD_INJECT_GRIEVANCE },
-    };
-    for (const auto& [name, type] : commands) {
-        ClassDB::bind_integer_constant(get_class_static(), "CommandType", name, type);
+    for (const rota::core::NamedConstant& c : rota::core::GDSCRIPT_CONSTANTS) {
+        ClassDB::bind_integer_constant(get_class_static(), c.group, c.name, c.value);
     }
-
-    // Map modes: bound from rota::map::MapMode, their only definition
-    using rota::map::MapMode;
-    const std::pair<const char*, MapMode> map_modes[] = {
-        { "MAP_LOCATION_COLOR", MapMode::LocationColor },
-        { "MAP_POLITICAL", MapMode::Political },
-        { "MAP_PHASE", MapMode::Phase },
-        { "MAP_RADICALISM", MapMode::Radicalism },
-        { "MAP_POPULATION_PRESSURE", MapMode::PopulationPressure },
-        { "MAP_ELITE_OVERPRODUCTION", MapMode::EliteOverproduction },
-        { "MAP_LEGITIMACY", MapMode::Legitimacy },
-        { "MAP_CONTROL", MapMode::Control },
-        { "MAP_WAR", MapMode::War },
-        { "MAP_SATISFACTION", MapMode::Satisfaction },
-    };
-    static_assert(sizeof(map_modes) / sizeof(map_modes[0]) == static_cast<std::size_t>(MapMode::Count), "bind every map mode");
-    for (const auto& [name, mode] : map_modes) {
-        ClassDB::bind_integer_constant(get_class_static(), "MapMode", name, static_cast<int>(mode));
-    }
-
-    // Secular-cycle read-outs: phase values, and active_crises bit positions
-    namespace rc = rota::countries;
-    ClassDB::bind_integer_constant(get_class_static(), "Phase", "PHASE_PROSPERITY", rc::PHASE_PROSPERITY);
-    ClassDB::bind_integer_constant(get_class_static(), "Phase", "PHASE_STRAIN", rc::PHASE_STRAIN);
-    ClassDB::bind_integer_constant(get_class_static(), "Phase", "PHASE_FRACTURE", rc::PHASE_FRACTURE);
-    ClassDB::bind_integer_constant(get_class_static(), "CrisisType", "CRISIS_REVOLT", rc::CRISIS_REVOLT);
-    ClassDB::bind_integer_constant(get_class_static(), "CrisisType", "CRISIS_CIVIL_WAR", rc::CRISIS_CIVIL_WAR);
-    ClassDB::bind_integer_constant(get_class_static(), "CrisisType", "CRISIS_COUP", rc::CRISIS_COUP);
-    static_assert(rc::CRISIS_COUNT == 3, "bind every crisis type");
-
-    // Faction enums
-    ClassDB::bind_integer_constant(get_class_static(), "FactionAim", "AIM_EXPAND_ELITE_POSITIONS", rc::AIM_EXPAND_ELITE_POSITIONS);
-    ClassDB::bind_integer_constant(get_class_static(), "FactionAim", "AIM_LAND_REFORM", rc::AIM_LAND_REFORM);
-    ClassDB::bind_integer_constant(get_class_static(), "FactionAim", "AIM_CHANGE_REGIME", rc::AIM_CHANGE_REGIME);
-    static_assert(rc::FACTION_AIM_COUNT == 3, "bind every faction aim");
-    ClassDB::bind_integer_constant(get_class_static(), "FactionActivity", "ACTIVITY_NONE", rc::ACTIVITY_NONE);
-    ClassDB::bind_integer_constant(get_class_static(), "FactionActivity", "ACTIVITY_ADVOCACY", rc::ACTIVITY_ADVOCACY);
-    ClassDB::bind_integer_constant(get_class_static(), "FactionActivity", "ACTIVITY_PROTEST", rc::ACTIVITY_PROTEST);
-    ClassDB::bind_integer_constant(get_class_static(), "FactionActivity", "ACTIVITY_VIOLENCE", rc::ACTIVITY_VIOLENCE);
-    ClassDB::bind_integer_constant(get_class_static(), "FactionActivity", "ACTIVITY_REBELLION", rc::ACTIVITY_REBELLION);
 
     // Method Binds
     ClassDB::bind_method( D_METHOD("build_from_image", "image", "location_data", "strait_data"), &SimWorld::build_from_image);
@@ -136,6 +81,7 @@ void SimWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("clear"), &SimWorld::clear);
 
     ClassDB::bind_method(D_METHOD("execute_command", "type_id", "actor_civ", "payload"), &SimWorld::execute_command);
+    ClassDB::bind_method(D_METHOD("is_command", "type_id"), &SimWorld::is_command);
     
     ClassDB::bind_method(D_METHOD("step_tick"), &SimWorld::step_tick);
     ClassDB::bind_method(D_METHOD("advance_years", "years"), &SimWorld::advance_years);
@@ -211,9 +157,12 @@ bool SimWorld::execute_command(int type_id, int actor_civ, const Dictionary& pay
     return rota::core::Command::execute_command(world, actor_civ, type_id, fields);
 }
 
+bool SimWorld::is_command(int type_id) const {
+    return rota::core::Command::is_command(type_id);
+}
+
 bool SimWorld::step_tick(){
-    world.synch_clock.step();
-    rota::time::TimeProgression::on_tick(world);
+    rota::time::TimeProgression::step_tick(world);
     return true;
 }
 

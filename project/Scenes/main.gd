@@ -1,6 +1,6 @@
 extends Node2D
 
-const session_scene = preload("res://scenes//game_session.tscn")
+const session_scene = preload("res://Scenes/game_session.tscn")
 
 func _ready():
 	#var path = OS.get_system_dir(OS.SystemDir.SYSTEM_DIR_DOCUMENTS) + "/Paradox Interactive/Hearts of Iron IV/mod/EoaNB/toi/history/states/1-Corsica.txt"

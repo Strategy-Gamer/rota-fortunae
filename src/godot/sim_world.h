@@ -26,6 +26,7 @@ public:
 
     // False if a payload field isn't an int or bool, or the command is illegal
     bool execute_command(int type_id, int actor_civ, const Dictionary& payload);
+    bool is_command(int type_id) const;
 
     bool step_tick();
     bool advance_years(int years);

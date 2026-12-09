@@ -10,6 +10,8 @@ namespace rota::time {
 // Whilst this determines ordering of each day/month/year tick, it does not progress time itself
 class TimeProgression{
 public:
+    // One sync-clock tick: the clock steps, then the calendar advances by the game speed
+    static void step_tick(rota::core::World&);
     static void on_tick(rota::core::World&);
     // Steps whole days without the clock. Tools only; the game advances through on_tick.
     static void advance_years(rota::core::World&, uint32_t years);
