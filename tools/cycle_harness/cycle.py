@@ -107,6 +107,14 @@ def knob_table(exe=EXE):
     return {line.split()[0]: line.split()[1] for line in out.splitlines()}
 
 
+def mode_overrides(no_crises, peaceful):
+    """Knobs a mode pins; they win over the knob, so one set of knobs serves every mode."""
+    pinned = {'REBELLION_BASE_HAZARD': '0'} if no_crises or peaceful else {}
+    if peaceful:
+        pinned['VIOLENCE_ON'] = '2'
+    return pinned
+
+
 def cmd_run(args):
     exe = CHECKED_EXE if args.checked else EXE
     build(args.checked)
@@ -119,10 +127,7 @@ def cmd_run(args):
             close = [k for k in known if name.lower() in k.lower()]
             sys.exit(f'unknown knob {name}' + (f' (did you mean {", ".join(close)}?)' if close else ''))
         overrides[name] = value
-    if args.no_crises or args.peaceful:  # wins over the knob, so one set of knobs serves every mode
-        overrides['REBELLION_BASE_HAZARD'] = '0'
-    if args.peaceful:
-        overrides['VIOLENCE_ON'] = '2'
+    overrides.update(mode_overrides(args.no_crises, args.peaceful))
     env.update(overrides)
 
     rgb, (width, height) = map_rgb()
