@@ -1,0 +1,16 @@
+# Run by `py tools/check.py full` over the sim directories (not src/godot); any warning fails it.
+# Left out as noise here: signed-bitwise (hash and U128 bit work), throwing-static-initialization
+# (built without exceptions), easily-swappable-parameters, incorrect-roundings (colour ramps only).
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-signed-bitwise,
+  -bugprone-throwing-static-initialization,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-incorrect-roundings,
+  cert-flp30-c,
+  clang-analyzer-*,
+  misc-redundant-expression,
+  performance-unnecessary-copy-initialization
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*[/\\]src[/\\](core|countries|economy|map|queries|scenario|time|utility)[/\\].*'

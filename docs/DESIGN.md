@@ -224,7 +224,8 @@ the digests.
 
 **Keep hot-path products narrow.** Multiply and divide take a plain int64 path when the product
 fits in 64 bits, and the U128 path (with a 64-step long division) otherwise; both give the same
-exact result, so the choice is only about speed. Fine per country, ruinous per location: in the
+exact result, so the choice is only about speed. `tools/prove_fixed64.py` (run by `check.py fast`)
+proves with Z3 that the guard choosing the plain path never admits an overflow. Fine per country, ruinous per location: in the
 first cycle port, multiplying two headcounts as `Fixed64` sent ~6 operations per location-year down
 the long division and cost more than everything else combined. Keep headcounts as integers
 (`Fixed64 × int64` is one multiply), and form ratios before scaling. Likewise, don't evaluate a

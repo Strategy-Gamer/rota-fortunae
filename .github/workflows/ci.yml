@@ -31,7 +31,7 @@ jobs:
 
       - name: Check
         run: |
-          pip install pillow
+          pip install pillow z3-solver
           python tools/check.py fast
 
   build:

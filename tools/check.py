@@ -1,10 +1,11 @@
 """One command to verify a change. Ends with a one-line summary to quote in a report.
 
-  py tools/check.py fast      lint, contracts, every test in a checked build, and the checked harness
-                              in all three modes against the recorded baseline
-  py tools/check.py full      fast, then the game's build, the playtest runner (determinism and the
-                              same hash as the harness), the game booted headless with every command
-                              submitted, and MSVC's fixed-point digests against g++'s
+  py tools/check.py fast      lint, contracts, the Fixed64 fast-path proof, every test in a checked
+                              build, and the checked harness in all three modes against the baseline
+  py tools/check.py full      fast, then clang-tidy over the sim, the game's build, the playtest
+                              runner (determinism and the same hash as the harness), every GDScript
+                              compiled with the strict warnings as errors, the game booted headless
+                              with every command submitted, and MSVC's fixed-point digests against g++'s
   py tools/check.py baseline  re-record the baseline after a change meant to alter behaviour, and
                               print how the metrics moved, for the commit message
 
@@ -126,6 +127,12 @@ def lint():
         raise Failed('lint\n' + r.stdout)
 
 
+def prove():
+    r = run([sys.executable, 'tools/prove_fixed64.py'])
+    if r.returncode != 0:
+        raise Failed('Fixed64 fast-path proof\n' + r.stdout + r.stderr)
+
+
 def contracts(exe):
     out = run([str(exe)]).stdout.split('\n')
     now = {tuple(line.split()[:2]): int(line.split()[2]) for line in out if line.strip()}
@@ -218,6 +225,21 @@ def scons():
         raise Failed('scons\n' + out[-3000:])
 
 
+def clang_tidy():
+    try:
+        import clang_tidy as wheel
+        exe = Path(wheel.__file__).parent / 'data' / 'bin' / ('clang-tidy.exe' if os.name == 'nt' else 'clang-tidy')
+    except ImportError:
+        raise Failed('clang-tidy: not installed; run `py -m pip install clang-tidy`')
+    target = ['--target=x86_64-w64-mingw32', f'--sysroot={Path(cycle.compiler()).parents[1]}'] if os.name == 'nt' else []  # mingw's headers, not MSVC's
+    flags = ['-std=c++17', f'-I{REPO / "src"}', *target]
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        results = list(pool.map(lambda src: run([str(exe), '--quiet', str(src), '--', *flags]), cycle.sources()))
+    warnings = sorted({l for r in results for l in (r.stdout + r.stderr).splitlines() if 'warning:' in l or 'error:' in l})
+    if warnings or any(r.returncode != 0 for r in results):
+        raise Failed('clang-tidy\n' + '\n'.join(warnings)[-3000:])
+
+
 def runner(harness_hash):
     if not GODOT.exists():
         raise Failed(f'runner: no Godot at {GODOT}')
@@ -231,6 +253,13 @@ def runner(harness_hash):
     runner_hash = re.search(r'run 0: \d+ ms, final hash (-?\d+)', out).group(1)
     if runner_hash != harness_hash:
         raise Failed(f'parity: the runner (MSVC) ends on {runner_hash}, the harness (g++) on {harness_hash}')
+
+
+def parse_scripts():
+    r = run([str(GODOT), '--headless', '--path', 'project', '-s', 'res://Tools/parse_check.gd'], timeout=300)
+    out = r.stdout + r.stderr
+    if r.returncode != 0 or 'parse check: PASS' not in out:
+        raise Failed('GDScript parse check\n' + '\n'.join(l for l in out.splitlines() if 'Parse Error' in l or 'parse check' in l)[-3000:])
 
 
 def boot():
@@ -290,6 +319,8 @@ def main():
         exes = build_tests()
         contracts(exes['dump'])
         done.append('contracts')
+        prove()
+        done.append('Fixed64 fast path proved')
         digests = run_tests(exes)
         done.append(f'{len(exes) - 1} tests')
         results = harness()
@@ -304,10 +335,14 @@ def main():
         compare_baseline(results, digests)
         done.append('harness = baseline in 3 modes')
         if tier == 'full':
+            clang_tidy()
+            done.append('clang-tidy')
             scons()
             done.append('scons')
             runner(results['default']['hashes'][0].split()[2])
             done.append('runner deterministic, = harness')
+            parse_scripts()
+            done.append('GDScript parsed')
             boot()
             done.append('boot test')
             msvc_digests(digests)

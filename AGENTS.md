@@ -115,11 +115,14 @@ The tools work but aren't on PATH. Run these from the repo root:
 
 ## Verifying
 
-`py tools/check.py fast` runs the lint, the contract check, every test in a checked build, and the
-checked harness in all three modes against the recorded baseline, in under a minute. Run it before
-every commit and quote its summary line. `full` adds the DLL build, the runner's determinism and its
-hash against the harness's, a headless boot that submits every command, and MSVC's digests against
-g++'s: run it before calling a feature done.
+`py tools/check.py fast` runs the lint, the contract check, the Z3 proof of the `Fixed64` fast path,
+every test in a checked build, and the checked harness in all three modes against the recorded
+baseline, in under a minute. It needs `pillow` and `z3-solver` (`py -m pip install`). Run it before
+every commit and quote its summary line. `full` adds clang-tidy over the sim (`src/.clang-tidy`;
+`py -m pip install clang-tidy`), the DLL build, the runner's determinism and its hash against the
+harness's, every GDScript compiled with its strict warnings as errors
+(`project/Tools/parse_check.gd`), a headless boot that submits every command, and MSVC's digests
+against g++'s: run it before calling a feature done.
 A refactor must leave the baseline alone. A change meant to alter behaviour re-records it with
 `check.py baseline` and puts the metric change in the commit message; the baseline is a record of
 what the sim does, not a target to tune toward.
