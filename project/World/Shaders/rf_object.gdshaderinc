@@ -1,6 +1,6 @@
 // Buildings and props: the body of object.gdshader and object_planet.gdshader. Vertex alpha picks the
 // part's colour: fixed (the mesh's own), wall (instance colour b) or tint (instance colour a: roofs,
-// sails, hulls).
+// sails, hulls). With RF_OUTLINE it is instead their outline pass (outline.gdshader).
 
 instance uniform float fade = 1.0;
 uniform bool windows = true;
@@ -50,6 +50,35 @@ void vertex() {
 	v_wnormal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
+#ifdef RF_OUTLINE
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
+uniform float strength = 1.0;
+uniform float threshold = 3.0; // metres of depth that make an edge
+
+float view_depth(vec2 uv, mat4 inv_proj) {
+	float d = texture(depth_tex, uv).r;
+	vec4 v = inv_proj * vec4(uv * 2.0 - 1.0, d, 1.0);
+	return -v.z / v.w;
+}
+
+// Object pixels on a silhouette against something farther away are darkened, giving the one-pixel
+// outlines of hand-made pixel art. Only the right and lower edges are drawn, away from the sun, so a
+// two-pixel tree keeps a lit side. Drawn over the object's own pixels, so terrain is never outlined.
+void fragment() {
+	if (fade < 0.999 && bayer4(FRAGCOORD.xy) >= fade) discard;
+	vec2 px = 1.0 / VIEWPORT_SIZE;
+	float edge = 0.0;
+	if (strength > 0.0) {
+		float d = view_depth(SCREEN_UV, INV_PROJECTION_MATRIX);
+		vec2 offs[2] = vec2[2](vec2(px.x, 0.0), vec2(0.0, px.y));
+		for (int i = 0; i < 2; i++) {
+			float dn = view_depth(SCREEN_UV + offs[i], INV_PROJECTION_MATRIX);
+			if (dn - d > threshold) edge = 1.0;
+		}
+	}
+	ALBEDO = mix(vec3(1.0), vec3(0.42, 0.40, 0.48), edge * strength);
+}
+#else
 void fragment() {
 	if (fade < 0.999 && bayer4(FRAGCOORD.xy) >= fade) discard;
 	float slot = COLOR.a;
@@ -73,3 +102,4 @@ void fragment() {
 	ALBEDO = to_linear(col);
 	SPECULAR = 0.0;
 }
+#endif

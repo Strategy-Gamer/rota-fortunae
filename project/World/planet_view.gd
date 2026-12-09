@@ -58,7 +58,7 @@ func _make_world() -> Object:
 	return PlanetWorld.new()
 
 func _shader(name: String) -> Shader:
-	if name in ["terrain", "ribbon", "object"]:
+	if name in ["terrain", "ribbon", "object", "outline"]:
 		return load("res://World/Shaders/%s_planet.gdshader" % name)
 	return super(name)
 
@@ -206,7 +206,6 @@ func _process(delta: float) -> void:
 	_terrain.visible = pages.base_ready()
 	_outline_mat.set_shader_parameter("strength", outline_strength)
 	_outline_mat.set_shader_parameter("threshold", 2.5 * float(1 << _level) + mpp * 2.0)
-	_outline.visible = outline_strength > 0.0
 
 	tp = Time.get_ticks_usec()
 	if show_objects:

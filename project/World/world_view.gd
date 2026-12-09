@@ -70,7 +70,6 @@ var _materials: Array = []
 var _family_mats := {}
 var _archetype_meshes: Array = []
 var _traffic := {}
-var _outline: MeshInstance3D
 var _outline_mat: ShaderMaterial
 var _labels: Control
 var _settlements: Array = []
@@ -172,14 +171,6 @@ func _build_pipeline() -> void:
 		_viewport.add_child(mi)
 		_ribbons.append(mi)
 
-	var quad := QuadMesh.new()
-	quad.size = Vector2(1, 1)
-	_outline = MeshInstance3D.new()
-	_outline.mesh = quad
-	_outline.custom_aabb = AABB(Vector3(-1e7, -1e7, -1e7), Vector3(2e7, 2e7, 2e7))
-	_outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_camera.add_child(_outline)
-
 func _make_world() -> Object:
 	return PhysicalWorld.new()
 
@@ -210,7 +201,9 @@ func _build_materials() -> void:
 	_materials.append_array([building, prop, smoke])
 	_outline_mat = ShaderMaterial.new()
 	_outline_mat.shader = _shader("outline")
-	_outline.material_override = _outline_mat
+	building.next_pass = _outline_mat
+	prop.next_pass = _outline_mat
+	_materials.append(_outline_mat)
 
 ## Random bytes the ground shader reads its land noise from: a lookup costs less than hashing per pixel.
 static func _noise_texture() -> ImageTexture:
@@ -500,7 +493,6 @@ func _process(delta: float) -> void:
 	set_uniform("rf_symbol_level", float(_level))
 	_outline_mat.set_shader_parameter("strength", outline_strength)
 	_outline_mat.set_shader_parameter("threshold", 2.5 * float(1 << _level) + mpp * 2.0)
-	_outline.visible = outline_strength > 0.0
 	for what in _ribbon_tiles:
 		var on: bool = _level <= TILED_RIBBONS[what][1]
 		if on != _ribbon_tiles_visible[what]:
