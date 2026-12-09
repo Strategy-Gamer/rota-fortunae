@@ -323,27 +323,31 @@ std::shared_ptr<const Route> Planet::trunk_half(int edge, bool from_b, int kind)
         // settle each point across the line onto even, dry ground, keeping the curve gentle
         const double min_wl = 256.0;
         const std::size_t n = X.size();
-        std::vector<float> H(n);
+        std::vector<float> H(n), wet(n);
         auto height_cost = [&](double x, double z, float& h) {
             float wl;
             ground(x, z, min_wl, p, h, wl, nullptr);
             return wl > h ? 1e5f : 0.f;
         };
-        for (std::size_t i = 0; i < n; ++i) height_cost(X[i], Z[i], H[i]);
+        for (std::size_t i = 0; i < n; ++i) wet[i] = height_cost(X[i], Z[i], H[i]);
+        std::vector<std::uint8_t> moved(n, 1); // whether each point moved when it was last settled
+        moved.front() = moved.back() = 0;
         const float grade = rail ? 6.f : 2.f;
         for (int it = 0; it < 3; ++it) {
             for (std::size_t i = 1; i + 1 < n; ++i) {
+                if (!moved[i - 1] && !moved[i] && !moved[i + 1]) continue; // the same inputs settle it the same way
                 const double tx = X[i + 1] - X[i - 1], tz = Z[i + 1] - Z[i - 1];
                 const double tl = std::max(1e-6, std::hypot(tx, tz));
                 const double nx = -tz / tl, nz = tx / tl;
                 const double mx = 0.5 * (X[i - 1] + X[i + 1]), mz = 0.5 * (Z[i - 1] + Z[i + 1]);
                 float best = std::numeric_limits<float>::max();
                 double bx = X[i], bz = Z[i];
-                float bh = H[i];
+                float bh = H[i], bw = wet[i];
                 for (int o = -2; o <= 2; ++o) {
                     const double cx = X[i] + nx * o * 120.0, cz = Z[i] + nz * o * 120.0;
-                    float h;
-                    float c = height_cost(cx, cz, h);
+                    float h = H[i];
+                    const float w = o == 0 ? wet[i] : height_cost(cx, cz, h);
+                    float c = w;
                     c += grade * (std::fabs(h - H[i - 1]) + std::fabs(H[i + 1] - h));
                     c += static_cast<float>(((cx - mx) * (cx - mx) + (cz - mz) * (cz - mz)) * 0.002);
                     if (c < best) {
@@ -351,11 +355,14 @@ std::shared_ptr<const Route> Planet::trunk_half(int edge, bool from_b, int kind)
                         bx = cx;
                         bz = cz;
                         bh = h;
+                        bw = w;
                     }
                 }
+                moved[i] = bx != X[i] || bz != Z[i];
                 X[i] = bx;
                 Z[i] = bz;
                 H[i] = bh;
+                wet[i] = bw;
             }
         }
         densify(X, Z, 4);
