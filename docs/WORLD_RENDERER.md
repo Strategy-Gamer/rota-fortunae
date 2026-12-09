@@ -106,7 +106,8 @@ it back must restore the original.
 - Every pattern (field strips, hedges, rows, a region's crowns) is drawn at its own size, or at
   the power of two of it that spans a few pixels, so an area keeps its mean colour. Over the second
   half of each octave of zoom the finer layout takes over element by element (parcel by parcel,
-  crown by crown), so a small zoom step changes little.
+  crown by crown), so a small zoom step changes little. The planet's fields are the exception
+  (§4.3).
 - Trees are part of the ground, never meshes: meshes were noisy, hid roads and rivers, and cost
   more than the shader does. A region draws crowns on a jittered lattice seen from above, each a
   species the climate favours, with their shadows. The planet draws their mean colour (§4.3).
@@ -262,6 +263,11 @@ reading at strategy zoom.
 - **Land use.** The land noise's octaves fade out between 1.5 and 4 pixels (a region's below 8),
   so woods and fields keep their patch size an octave further out instead of merging into masses
   soon after the view pulls back.
+- **Fields** are drawn at one size at every zoom, `MAP_FIELD_K` times life size, so they never lay
+  themselves out anew as the view zooms (a region's still take the power of two that spans a few
+  pixels). Pulling back, fields too thin to draw give way one by one to their block's main crop, and
+  blocks too small to draw to the place's, so farmland turns from strips to a patchwork of blocks to
+  plain colour without blurring.
 - **Trees** are one canopy colour: the mean of the climate's species, weighted by the ground their
   crowns would cover, over that share of the ground, with seasons, snow and a faint mottling fixed
   to the world. The Studio's Map style sliders set its shade and mottle.

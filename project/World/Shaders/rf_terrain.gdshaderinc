@@ -32,9 +32,11 @@ const float BLOCK_M = 380.0;        // field blocks and strips at field size 1
 const float STRIP_M = 34.0;
 const float FIELD_PX = 2.5;         // the narrowest a strip of fields is drawn
 const float PATCH_M = 128.0;        // the land noise's finest octave; each next is four times wider
+const float CROP_A_SHARE = 0.62;    // the share of fields growing the first of a place's two crops
 #ifdef RF_PLANET
 const float FADE_PX = 1.5;          // an octave of it fades out between this many pixels per lattice step
 const float FULL_PX = 4.0;          // and this many: on the map, woods break up into masses only far out
+const float MAP_FIELD_K = 8.0;      // the map draws fields this many times life size, at every zoom
 #else
 const float FADE_PX = 3.0;
 const float FULL_PX = 8.0;
@@ -115,6 +117,7 @@ struct Parcel {
 	float len;
 	float wid;
 	float edge;
+	vec2 seed; // the block's
 };
 
 // Whether the lanes between field blocks of layout fk span a pixel, and are drawn as lines.
@@ -161,6 +164,7 @@ Parcel parcel_at(vec2 p, vec2 pr, float block, float strip, bool edges) {
 		r.edge *= block;
 	}
 	r.bh = bh;
+	r.seed = seed;
 	float fa = floor(rf_layer_c(pr + (seed - p)).g * 255.0 + 0.5);
 	float angle = fa * (PI / 256.0) + (unit(rehash(r.bh, 2u)) - 0.5) * 0.25;
 	float ca = cos(angle);
@@ -233,12 +237,13 @@ vec3 natural_ground(float T, float ai, float wet, vec2 p, float season) {
 
 // A field's colour: its crop in season, its rows, and the orchards, hedges, baulks and lanes it has,
 // each drawn once it spans a pixel and otherwise blended in by the share of the field it covers.
-vec3 field_colour(Parcel P, vec2 p, vec2 r, float T, float laterite, float fk, float px, float season) {
+// share is the chance it grows the first of its two crops, and tone its block's brightness.
+vec3 field_colour(Parcel P, vec2 p, vec2 r, float T, float laterite, float fk, float px, float season, float share, float tone) {
 	int cb = int(floor(rf_layer_c(r + (P.c - p)).r * 255.0 + 0.5));
-	int crop = unit(rehash(P.ph, 5u)) < 0.62 ? (cb & 15) : (cb >> 4);
+	int crop = unit(rehash(P.ph, 5u)) < share ? (cb & 15) : (cb >> 4);
 	// cooler land ripens later, and every farmer keeps his own calendar
 	float month = season * 12.0 + (12.0 - T) * 0.08 + (unit(rehash(P.ph, 6u)) - 0.5) * 1.1;
-	vec3 fc = crop_colour(crop, month) * (0.93 + 0.14 * unit(rehash(P.ph, 7u)));
+	vec3 fc = crop_colour(crop, month) * (0.93 + 0.14 * unit(rehash(P.ph, 7u))) * tone;
 	if (crop == 5) fc *= 0.9 + 0.2 * step(0.5, fract(P.v / (6.0 * fk) + unit(rehash(P.ph, 8u))));
 	bool rows = crop == 2 || crop == 4 || crop == 7 || crop == 9 || crop == 11;
 	if (rows && px < 1.4) fc *= 0.86 + 0.14 * step(0.45, fract(P.v / 2.6));
@@ -287,6 +292,48 @@ vec3 field_colour(Parcel P, vec2 p, vec2 r, float T, float laterite, float fk, f
 	}
 	return fc;
 }
+
+#ifdef RF_PLANET
+
+// The ground around c, a block's seed or a point, drawn as one field with strips of this width.
+Parcel whole(vec2 c, uint h, float strip) {
+	Parcel q;
+	q.bh = h;
+	q.ph = h;
+	q.c = c;
+	q.u = 0.0;
+	q.v = 0.0;
+	q.wid = strip;
+	q.len = 4.0 * strip; // a strip's fields run two to six strips long
+	q.edge = 1e30;
+	q.seed = c;
+	return q;
+}
+
+// Fields at the map's one size, so they hold still as the view zooms. Pulling back, fields too thin to
+// draw give way one by one to their block's main crop, and blocks too small to draw to the place's.
+vec3 map_fields(vec2 p, vec2 r, float T, float laterite, float px, float season) {
+	float fk = MAP_FIELD_K;
+	float strip = STRIP_M * rf_field_size * fk;
+	float block = BLOCK_M * rf_field_size * fk;
+	float show_block = smoothstep(FADE_PX, FULL_PX, block / px);
+	if (show_block > 0.0) {
+		Parcel P = parcel_at(p, r, block, strip, lanes_drawn(fk));
+		if (unit(rehash(P.bh, 16u)) < show_block) {
+			// each block has its own mix of the two crops and its own brightness
+			float share = CROP_A_SHARE + (unit(rehash(P.bh, 14u)) - 0.5) * 0.64;
+			float tone = 0.96 + 0.08 * unit(rehash(P.bh, 15u));
+			if (unit(rehash(P.ph, 16u)) >= smoothstep(1.0, FIELD_PX, strip / px)) {
+				P = whole(P.seed, rehash(P.bh, 17u), strip);
+				share = step(0.5, share);
+			}
+			return field_colour(P, p, r, T, laterite, fk, px, season, share, tone);
+		}
+	}
+	return field_colour(whole(p, 0u, strip), p, r, T, laterite, fk, px, season, 1.0, 1.0);
+}
+
+#endif
 
 void vertex() {
 	vec2 xz = grid_origin + VERTEX.xz * grid_spacing;
@@ -370,6 +417,9 @@ void fragment() {
 		float scrub = 0.0;
 		bool garden = false;
 		if (land.x < A.r) {
+#ifdef RF_PLANET
+			col = map_fields(p, r, T, laterite, px, season);
+#else
 			vec2 ft = lod_blend(STRIP_M * rf_field_size, FIELD_PX);
 			float fk = ft.x;
 			Parcel P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk, lanes_drawn(fk));
@@ -378,7 +428,9 @@ void fragment() {
 				fk *= 0.5;
 				P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk, lanes_drawn(fk));
 			}
-			col = mix(wild_grass(T, ai, wet, season), field_colour(P, p, r, T, laterite, fk, px, season), rf_field_tone);
+			col = field_colour(P, p, r, T, laterite, fk, px, season, CROP_A_SHARE, 1.0);
+#endif
+			col = mix(wild_grass(T, ai, wet, season), col, rf_field_tone);
 		} else if (land.x > 1.0 - woods) {
 			vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), grain(p, 6.0, 51u));
 			floor_col = mix(floor_col, floor_col * vec3(1.05, 1.22, 0.85), laterite);
