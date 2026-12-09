@@ -276,7 +276,9 @@ reading at strategy zoom.
   themselves out anew as the view zooms (a region's still take the power of two that spans a few
   pixels). Pulling back, fields too thin to draw give way one by one to their block's main crop, and
   blocks too small to draw to the place's, so farmland turns from strips to a patchwork of blocks to
-  plain colour without blurring.
+  plain colour without blurring. The finer pages take their crops from the coarsest level that still
+  draws strips: crops follow thresholds (gardens near villages, rice on wet flats), which each level
+  would otherwise draw a texel's width apart.
 - **Trees** are one canopy colour: the mean of the climate's species, weighted by the ground their
   crowns would cover, over that share of the ground, with seasons, snow and a faint mottling fixed
   to the world. The Studio's Map style sliders set its shade and mottle.
