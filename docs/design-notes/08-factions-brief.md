@@ -1,5 +1,9 @@
 # Rota Fortunae: Factions, Domestic Politics & Rebellions
 
+> Source: a design brief, committed 2026-12-06, after note 07. Factions, exhaustion, government
+> response and rebellion. Its intent lives in [`../SECULAR_CYCLES.md`](../SECULAR_CYCLES.md), which
+> wins where they differ.
+
 **Status:** Proposed design and staged implementation brief  
 **Repository:** https://github.com/Strategy-Gamer/rota-fortunae  
 **Predecessor:** `rota_fortunae_satisfaction_radicalism_design.md`  

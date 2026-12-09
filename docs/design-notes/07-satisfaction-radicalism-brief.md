@@ -1,5 +1,9 @@
 # Rota Fortunae: Satisfaction, Radicalism & Secular Cycles
 
+> Source: a design brief, committed 2026-12-06. The revision that split Satisfaction, Radicalism and
+> Security before factions existed. Its intent lives in [`../SECULAR_CYCLES.md`](../SECULAR_CYCLES.md),
+> which wins where they differ.
+
 **Status:** Prototype design / implementation brief  
 **Scope:** Revise the existing secular-cycle feedback loop before implementing political factions, rebellions and civil wars.  
 **Repository:** https://github.com/Strategy-Gamer/rota-fortunae

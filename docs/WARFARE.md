@@ -96,8 +96,8 @@ all.
 **Autonomy** is a stock per region. It rises with distance from the capital, the region's foreign
 share and its own strength, an overloaded slot limit, and the overlord's weakness. It falls with
 the overlord's pressure at the seat, its legitimacy and its prestige. Autonomy sets the share of
-revenue and levies the region keeps. A high-autonomy region is the institutional defector of the
-factions design (§9–10): it joins a civil war as a unit. Past a threshold it becomes a client in
+revenue and levies the region keeps. A high-autonomy region is the institutional defector of
+[`SECULAR_CYCLES.md`](SECULAR_CYCLES.md) §4.7: it joins a civil war as a unit. Past a threshold it becomes a client in
 fact, a separate country. That is the main breakaway path.
 
 ### 3.4 Clients and tributaries

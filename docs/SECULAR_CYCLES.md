@@ -2,7 +2,10 @@
 
 > The canonical reference for how secular cycles are meant to behave in Rota Fortunae: target
 > trajectories, causal relationships, regime expectations, and verification standards. Synthesized
-> from the dev's design threads and `Planning/` sessions; conflicts resolved as of 2026-12-06.
+> from the dev's design threads and `Planning/` sessions; conflicts resolved as of 2026-12-09. The
+> satisfaction and faction design briefs this work came from
+> ([07](design-notes/07-satisfaction-radicalism-brief.md),
+> [08](design-notes/08-factions-brief.md)) are folded in here; where they differ, this document wins.
 >
 > For engine architecture, determinism, and current implementation details, see
 > [`DESIGN.md`](DESIGN.md). For implementation code, see
@@ -30,6 +33,13 @@
 - **Success makes the fall harder.** A larger, wealthier, or longer-expanding empire accumulates
   more elites and harder structural imbalances; when its crisis arrives, it should hit harder and
   last longer.
+- **Politics without characters.** Factions are interests organized around concrete aims, not
+  organizations: no leaders, parties, households, opinion networks, or faction resources
+  (treasuries, organization points, influence stocks) unless testing shows a concrete need.
+- **Not every crisis is a civil war, and no crisis is a resting state.** Not every faction rebels
+  and not every Fracture becomes a civil war. Favorable conditions can prolong or soften a phase,
+  and a long depression or intercycle with intermittent disorder and failed reconsolidation is
+  legitimate. A static equilibrium at low Security is not an intercycle.
 
 ---
 
@@ -75,13 +85,14 @@ Never conflate these quantities or route unrelated effects through the wrong one
 | Concept | Scope | Meaning | Key boundary |
 |---|---|---|---|
 | **Satisfaction** | Per pop class, per location | Slow-moving view of society at large and where it is going | *Not* government approval, nor a reaction to a passing law or scandal. Carries demographic inertia. |
-| **Faction Support** | Per pop class, per location (aggregated nationally) | Share actively prioritizing a concrete political aim | Distinct from radicalism: large peaceful factions and tiny radical factions coexist. |
+| **Faction Support** | Per pop class, per location (aggregated nationally) | Share actively prioritizing a concrete political aim | Distinct from radicalism: large peaceful factions and tiny radical factions coexist. A class's shares never sum past its population; national figures are population-weighted, never a mean of location percentages. |
 | **Radicalism** | Persistent per faction (and national structural aggregate) | Willingness to act by extraordinary or disruptive means | Faster than Satisfaction; can spike on acute grievances even when Satisfaction is high. |
 | **Conflict Exhaustion** | Persistent per pop class, per location | Memory of actual violence and war (not protest) | Suppresses active radicalization into calm lulls *without* healing Satisfaction or erasing demands. Survives faction turnover and ownership change. |
 | **Security** | Per location | Physical safety to live, farm, invest, and trade | Damaged only by *actual disorder* (`Violence`, `Rebellion`, war), never by dissatisfaction or protest alone. Recovers independently once safety returns. |
 | **Control** | Per location (derived from capital) | Effective administrative reach over terrain and sea | Halves roughly every ~1,750 km effective distance (~25% at ~3,500 km for pre-modern empires). Scales tax collection, policing reach, and access to state elite jobs. Distinct from Security. |
 | **Legitimacy** | Per country | Recognition of the state's right to rule and elite cooperation | Moderates political escalation and gates rebellion. Does *not* heal Satisfaction and should *not* gate elite biological reproduction. |
 | **Resilience** | Per country (derived) | Ability to withstand political pressure without rebellion or collapse | Gates escalation into rebellion/coup, without preventing advocacy, protest, or low-level violence. |
+| **Political influence / revolutionary power** | Per faction (derived) | Weight in ordinary politics / ability to take up arms | Both derived from support, with elites weighing more; never separate stocks. Laws and institutions may change influence, but disenfranchised commoners can still revolt. |
 
 ---
 
@@ -163,7 +174,12 @@ Never conflate these quantities or route unrelated effects through the wrong one
     must not buy off turmoil while elites remain un-cleared.
   - Eventually this turmoil input should come from a population-weighted aggregate of faction
     radicalism rather than a standalone country placeholder, while ensuring calm exhaustion troughs
-    do not falsely heal Satisfaction and restart population growth early.
+    do not falsely heal Satisfaction and restart population growth early. The aggregate weights
+    each faction's radicalism by its supporters over the whole population, unaligned included;
+    never the most radical faction, which would let a tiny extremist movement depress national
+    fertility. Until such an aggregate is validated, the country's structural radicalism keeps this
+    role. If replacing it breaks cycles, find the feedback that failed before retuning unrelated
+    systems, and never quietly change what Satisfaction means.
 - **Acute grievances vs. societal satisfaction:** A scandal, discriminatory law, or single-issue
   controversy should raise the relevant faction's Radicalism (allowing protest in a healthy,
   prosperous society) without causing lasting societal dissatisfaction or a secular crisis.
@@ -173,7 +189,31 @@ Never conflate these quantities or route unrelated effects through the wrong one
 - **Active politics in all phases:** Factions are country-level interests organized around concrete
   aims (such as expanding elite positions, land reform, tax changes, laws, institutions, regime
   change, autonomy, or independence) — no individual characters, leaders, or party machinery. They
-  exist and exert peaceful pressure even in Prosperity.
+  exist and exert peaceful pressure even in Prosperity. A faction can gain support, sway decisions,
+  radicalize, be satisfied, or dissolve without ever rebelling; existing is distinct from joining a
+  rebel coalition.
+- **Aims are generic types with a target.** `Enact Law` and `Enact Institution` are each one type
+  whose target is the law or institution, not a faction class per policy. Every aim defines when
+  it is eligible, why each class supports it, which grievances radicalize it, when it is
+  fulfilled, and which aims it cannot combine with. Start from a small set (an elite demand, a
+  commoner demand, a specific reform), never build a policy or diplomatic system only to add aims,
+  and never duplicate a country/aim/target combination.
+- **Support asks whether a class wants the aim,** from the conditions that make it attractive
+  (wages, land, elite opportunities, taxes, existing laws, culture). General Satisfaction affects
+  how engaged people are, not which aim they want. Support forms locally per class and aggregates
+  by population; a regional or separatist demand draws only on the population it concerns.
+  - Support persists and moves toward a target, so alignments have continuity, but inertia must
+    never keep a fulfilled or ineligible demand alive.
+  - Participation is exclusive, with an unaligned remainder: each person actively backs one cause
+    at most, so coalitions add supporters without double-counting. Prosperous societies are mostly
+    unaligned; crises raise participation. This is a provisional simplification (overlapping
+    sympathy with exclusive commitment at rebellion is the alternative), not a settled requirement.
+- **Faction radicalism** moves toward a target built from its own supporters' structural
+  grievances (a commoner reform movement does not radicalize because the elites are unhappy),
+  aim-specific grievances, and political circumstances. High Satisfaction keeps the structural
+  part small, while an issue grievance can still drive protest. Legitimacy governs willingness to
+  challenge the state and Resilience whether a challenge can become rebellion; never apply one
+  suppressive factor twice through correlated values.
 - **Activity spectrum:**
   - `Advocacy`: ordinary political pressure; no Security penalty.
   - `Protest`: demonstrations, strikes, civil disobedience; political pressure and modest fiscal
@@ -184,6 +224,15 @@ Never conflate these quantities or route unrelated effects through the wrong one
   - Movements do not have to pass sequentially through every tier and can de-escalate without
     disappearing. Damage scales with **actual local participation**, not radicalism alone (a tiny
     extremist minority at 100% radicalism cannot wreck a country).
+  - Rebellion also needs strength against the state's Resilience, so a resilient state can see
+    protest and violence without rebellion. A popular movement without elite backing can revolt,
+    but fights weaker and takes less territory.
+- **Conflict exhaustion** is a population-level memory, per class and location, of actual violence
+  and war; protest and advocacy do not build it. It decays over time, and a faction's effective
+  exhaustion comes from its supporters, so it survives faction turnover and changes of owner. It
+  is not a Satisfaction penalty: it lowers willingness to mobilize without healing Satisfaction or
+  Security, removing demands, or ending an active war. It is a simplification inspired by SRI
+  compartment models, not an implementation of one.
 - **Father-son waves (sawtooth cycles):**
   - Target period of **~30–50 years**, split roughly **half violent, half calm** (2–4 waves across
     a full Fracture).
@@ -194,10 +243,28 @@ Never conflate these quantities or route unrelated effects through the wrong one
   - Calm troughs must *not* erase underlying Satisfaction, faction demands, or the state's latent
     policing burden — otherwise a fractured state refills its treasury and buys off excess elites
     prematurely.
-- **Concessions:** Autonomous governments can concede to strong factions (patronage, land reform,
-  regime change), producing real fiscal or distributional trade-offs. Patronage only absorbs a
-  declining share of excess elites out of available treasury and must never mask underlying
-  structural overproduction.
+  - The intended pattern, possible rather than scripted (a peaceful Fracture may never reach the
+    conflict rows, and a long intercycle may repeat them without reconsolidating):
+
+    | Period | Satisfaction | Active radicalism | Exhaustion |
+    |---|---|---|---|
+    | Late Strain | Falling | Rising | Low |
+    | First conflict | Low | High | Rising |
+    | Relative calm | Low | Lower | High |
+    | Renewed disorder | Low | Rising | Falling |
+    | Structural recovery | Rising | Falling | Variable |
+
+- **Factions matter before they rebel.** Their strength pushes autonomous government decisions
+  through existing country mechanics. Autonomous governments can concede to strong factions
+  (patronage, land reform, regime change), producing real fiscal or distributional trade-offs, or
+  decline and defer. Patronage only absorbs a declining share of excess elites out of available
+  treasury and must never mask underlying structural overproduction.
+  - A fulfilled demand stops being a grievance, but does not remove broader dissatisfaction or
+    other factions; opposing constituencies react through ordinary factions. No negotiation
+    simulator.
+  - Later, Civilizational Will lets the civilization player sway a government's response or back a
+    movement within the intervention rules. A faction is never the player's to command, and backing
+    a successor over a failing empire is a legitimate strategy.
 
 ### 4.6 The state: treasury, legitimacy, suppression, and collapse
 
@@ -225,12 +292,27 @@ Never conflate these quantities or route unrelated effects through the wrong one
 
 - **Coalitions and escalation:** Compatible violent factions combine into a rebel coalition
   (conserving exclusive supporter counts) once revolutionary power overcomes state Resilience.
-  Decisive elite opposition in a collapsing capital can trigger a palace coup instead of a full
-  civil war.
-- **Geography of revolt:** Territory rebels from real local support, Control, and adjacency (and
-  eventually aligned administrative regions/subjects defecting as coherent units) — never an
-  arbitrary fixed share of the country, and low Control alone never makes an unsupportive location
-  join a rebellion.
+  Compatibility is checked across the whole coalition with simple, explicit incompatibilities
+  (centralizing a subject versus that subject's independence), and being compatible does not
+  oblige a faction to join. The coalition carries its factions' demands; after a victory, unmet
+  promises play out through ordinary factions. Decisive elite opposition in a collapsing capital
+  can trigger a palace coup instead of a full civil war.
+- **Geography of revolt:** Territory rebels from real local support, Control, and adjacency —
+  never an arbitrary fixed share of the country, and low Control alone never makes an unsupportive
+  location join a rebellion. A sympathetic location that fails to revolt stays loyal but can see
+  protest or violence.
+- **Institutional defection:** An administrative region (a vassal counted as owned territory, per
+  [`WARFARE.md`](WARFARE.md)) aligns with a faction mainly through elite support in its seat, as
+  its autonomy, Control and status allow, and can carry its whole territory into a rebellion even
+  where its people don't back it. Decentralizing makes a large empire governable and creates the
+  units that can defect or leave when the center weakens. Withholding cooperation (neutrality) is a
+  later extension.
+- **Secession and collapse:** A secessionist faction seeks to leave rather than to replace the
+  government, and weak authority can let it go peacefully. A collapsing regional administration can
+  become autonomous or sovereign without a conventional civil war.
+- **Rebel armies:** Distinguish existing forces that defect from forces the rebels raise; popular
+  support does not bring an equal share of the state's army. How wars are fought is
+  [`WARFARE.md`](WARFARE.md)'s.
 - **Multiple wars per Fracture:** Civil wars should leave room for multiple outbreaks inside one
   Fracture. A decisive civil war that clears or replaces the elite can legitimately end Fracture,
   while stalemates on low-Control frontiers should eventually produce **breakaways/secession** so
@@ -266,6 +348,56 @@ Whenever tuning or changing cycle, faction, or war rules, verify with `tools/cyc
    - **Ahistorically cheap, high-reach suppression** can suppress overt violence until an external
      shock disrupts it.
 
+### 5.1 What to measure
+
+Peak radicalism and minimum Security say little. Measure instead: how low population pressure gets
+in Fracture; how long net elite growth stays negative; whether the elite-position deficit closes
+before population pressure rebounds; the lags from wage recovery to Satisfaction recovery and from
+there to renewed growth; whether demographic recovery stays delayed when Security recovers early;
+and the timing and length of political waves. Read means and local extremes, since national
+averages hide local collapses.
+
+### 5.2 Faction scenarios
+
+Controlled scenarios on small synthetic maps, each with an expected behaviour. Those marked ✓ are
+in [`tests/factions_test.cpp`](../tests/factions_test.cpp); the cycle-level ones are the harness
+modes and robustness regimes above.
+
+| Scenario | Expected behaviour | |
+|---|---|---|
+| Prosperous body politic | Factions exist and press peacefully without radicalizing | ✓ |
+| Elite competition | The elite-oriented faction draws mainly elite support | ✓ |
+| Popular immiseration | The relevant commoner faction gains support; unrelated aims don't all gain | ✓ |
+| Cultural differentiation | Equal material conditions, different values: support differs for aims that values touch | |
+| Political controversy | A healthy society protests an issue without a secular crisis or Security loss, then calms | ✓ |
+| Exclusive participation | Shares stay within each population through mobility and deaths; national support is population-weighted | ✓ |
+| Fulfilled or ineligible demand | The faction dissolves, its supporters realign, other dissatisfaction persists | ✓ |
+| Tiny radical faction | Very radical, tiny support: limited disruption, no nationwide rebellion | ✓ |
+| Powerful moderate faction | Large support, low radicalism: real influence without violence | ✓ |
+| Resilient state | A large radical faction can protest or fight, but rebellion is far harder | ✓ |
+| Geographic concentration | Concentrated support damages its own locations, not the whole country | ✓ |
+| Exhaustion waves | Unresolved grievance: violence, a calm trough, renewed violence after exhaustion decays; exhaustion survives faction and owner change | ✓ |
+| Compatible coalition | Elite-position and land-reform factions rebel together with conserved supporters | |
+| Incompatible coalition | Opposing aims for the same target are never combined | |
+| Administrative defection | An aligned region carries its territory into revolt despite mixed local support | |
+| Popular uprising | A large commoner movement with little elite support revolts, constrained by local conditions | |
+| Loyal stronghold / uninvolved frontier | High Control with sympathy stays loyal; low Control without support never joins | ✓ |
+| Capital challenge | Decisive elite opposition in the capital can bring a coup | ✓ |
+| Secession | A strong regional independence demand under very weak authority can separate peacefully | |
+
+### 5.3 When a run goes wrong
+
+| Symptom | Look first at |
+|---|---|
+| Settles into permanent Strain | Strength and lag of Satisfaction → fertility; suppression starting too early or easing too fast |
+| Pressure falls but elites don't clear | Elite formation and demotion rates, the wage response, positions, and how long pressure stays low |
+| Population rebounds too soon | Satisfaction's recovery speed and target, or too little fertility suppression at moderately low Satisfaction |
+| Permanent depression | Whether Satisfaction has a path to recover, and whether lost capacity or elite pressure blocks it |
+| Security must stay near zero to work | A remaining direct dissatisfaction → Security path, or weak demographic correction |
+| Satisfied societies never protest | The missing issue-grievance input to the radicalism target |
+| Every dissatisfied society turns violent | The radicalism target, response rates, and the protest/violence threshold |
+| Disorder worsens population pressure | Capacity lost to disorder outweighing demographic relief; check the Security → economy feedback before adding violence |
+
 ---
 
 ## 6. Known gaps between current implementation and this spec
@@ -285,7 +417,12 @@ this spec except for these tracked gaps:
    exhaustion troughs without prematurely healing Satisfaction.
 4. **Food, goods, and epidemics are not implemented yet**, so population peaks near ~1.0× capacity
    rather than overshooting ~1.15–1.20× into food-shortage famines and disease mortality shocks.
-5. **Breakaways, conquest, and administrative regions are not implemented yet**, so civil-war
-   stalemates currently return occupied territory instead of fragmenting low-control frontiers.
+5. **Breakaways, conquest, administrative regions, institutional defection and secession are not
+   implemented yet**, so civil-war stalemates currently return occupied territory instead of
+   fragmenting low-control frontiers.
 6. **Tiny high-control states can occasionally simmer** before entering Fracture (~1–2% of runs);
    re-evaluate alongside breakaways and the elite-fertility / elite-income updates.
+7. **Three aims, without targets:** Expand Elite Positions, Land Reform and Change Regime, all
+   mutually compatible. There are no law, institution, taxation, territorial, autonomy or
+   independence aims, and no cultural values feed support, so the cultural, incompatible-coalition
+   and secession scenarios in §5.2 can't be tested yet.

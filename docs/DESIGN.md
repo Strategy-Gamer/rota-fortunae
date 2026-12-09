@@ -136,7 +136,10 @@ The `CommandType` enum in [`command.h`](../src/core/command.h) is shared by two 
 - **C++ is the source of truth.** GDScript reads the bound constants and never hard-codes numbers.
 - **Explicit numbers with domain gaps.** The ranges are documented on the enum itself.
 - **Never renumber or reuse an ID.** Saves, replays and networking depend on them. Retire an ID
-  by leaving a gap.
+  by leaving a gap. Every integer GDScript reads is bound from one table in
+  [`contracts.h`](../src/core/contracts.h), and [`contracts.txt`](../tools/contracts/contracts.txt)
+  records each value (and the draw streams); `tools/check.py` fails if one changes or goes
+  unrecorded.
 - **Keep payloads to integers and IDs.** No Godot object state, since a payload has to survive the
   network and a save file. `SimWorld` decodes the payload into plain named integers before any
   handler sees it, so the sim compiles without godot-cpp.
@@ -176,8 +179,8 @@ the yearly flows in and out of commoners and elites by phase. It builds generate
 faction, and civil-war sources in which every `const Fixed64` reads an environment override, so any
 constant can be swept without a rebuild or a game change. `--hold-radicalism`, `--grievance`,
 `--start-density` and `--growth` are test interventions. With none of them and nothing overridden, its
-final state hash equals the playtest runner's for the same seed and years: check that after
-changing either. The flows come from the **cycle ledger** (`World::cycle_ledger`), which the cycle rewrites every year
+final state hash equals the playtest runner's for the same seed and years; `tools/check.py full`
+checks it. The flows come from the **cycle ledger** (`World::cycle_ledger`), which the cycle rewrites every year
 and nothing in the sim reads, so it is derived and unhashed; it doubles as the hook for showing
 those flows in game.
 
@@ -196,14 +199,21 @@ those flows in game.
   never `int`/`size_t`, never floats.
 - **Derived data is not hashed**, for example `location_count` or the cycle ledger. Neither are
   presentation state such as render-dirty flags, or cold archives such as dead-country records.
+- **Each store lists its fields once** (`for_each_field`), and its initialization, `clear` and
+  `feed_hash` all read that list. A `sizeof` assert fails the build when a field is added outside
+  it, and `tests/wiring_test.cpp` checks that every field moves the hash.
+- **What must hold between ticks is code**, in [`invariants.cpp`](../src/core/invariants.cpp):
+  store sizes, slot bookkeeping, ownership and value ranges. Checked builds (`ROTA_CHECKED`, used
+  by `check.py` and the harness's `--checked`) abort at the first break, and the playtest runner
+  checks every year.
 
 **One integer code path on every compiler.** The game DLL builds with MSVC, which has no
 `__int128`, while the standalone tests build with g++. `Fixed64` multiply and divide (and
 `fmath::sqrt`) therefore use `detail::U128`, a 128-bit type built from 64-bit halves, on every
 compiler. **Never add `__int128`, compiler-specific branches or floats to fixed-point math**: two
 paths means two answers, and the tests would only prove one of them. Both test files print a
-digest of their results; after any fixed-point change, run them under g++ *and* MSVC and confirm
-the digests match.
+digest of their results, and `tools/check.py full` builds them with g++ *and* MSVC and compares
+the digests.
 
 **Keep hot-path products narrow.** Multiply and divide take a plain int64 path when the product
 fits in 64 bits, and the U128 path (with a 64-step long division) otherwise; both give the same
@@ -476,7 +486,8 @@ post-war exhaustion pulse, and returns occupied territory (no permanent border c
 
 **Cycle shape** (measure it with the cycle harness, §5). The target is the full cycle of about 150
 years that England, France and Rome show, driven by population and elites together; one near 80
-years would mean elites alone drive it. It runs about 165 today, and the elites swing three to four
+years would mean elites alone drive it. Read today's period from the harness (`cycle.py
+summary`, or the metrics recorded in `tools/check_baseline.json`); the elites swing three to four
 times over it.
 - **Strain lasts decades.** The population grows on, slowing, to a peak late in strain a little past
   the land's capacity, while the elites multiply severalfold; elite discontent turns radical only

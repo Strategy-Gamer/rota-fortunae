@@ -1,16 +1,9 @@
 // Standalone unit & scenario test suite for domestic factions, exhaustion, concessions,
 // rebel coalitions, coups, and civil war territory selection.
-// Covers docs/rota_fortunae_factions_design.md §12.1, §12.2, and §12.3 on controlled synthetic maps.
+// Covers the faction scenarios of docs/SECULAR_CYCLES.md §5.2 on controlled synthetic maps.
 //
-// Run from repo root:
-//   g++ -std=c++17 -O2 -Isrc tests/factions_test.cpp src/core/world.cpp src/core/command.cpp \
-//       src/countries/civil_war.cpp src/countries/control.cpp src/countries/countries.cpp \
-//       src/countries/country_state.cpp src/countries/country_systems.cpp src/countries/factions.cpp \
-//       src/countries/location_politics.cpp src/economy/location_economy.cpp \
-//       src/economy/location_secular_cycle.cpp src/economy/secular_cycle_system.cpp \
-//       src/map/geography.cpp src/map/map_builder.cpp src/queries/country_summary.cpp \
-//       src/queries/location_summary.cpp src/time/calendar.cpp src/time/synch_clock.cpp \
-//       src/time/time_progression.cpp src/utility/FixedMath.cpp -o factions_test && ./factions_test
+// Built and run by tools/check.py. By hand, from the repo root:
+//   g++ -std=c++17 -O2 -fno-exceptions -Isrc tests/factions_test.cpp src/{core,countries,economy,map,queries,scenario,time,utility}/*.cpp -o factions_test
 // Exit code = number of failures.
 
 #include "core/command.h"
