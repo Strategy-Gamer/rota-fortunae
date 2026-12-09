@@ -114,10 +114,13 @@ it back must restore the original.
 **Rendering.**
 - 3D is drawn into a low-resolution viewport and upscaled with nearest filtering. The
   orthographic camera snaps to that viewport's texels, so panning doesn't shimmer.
-- Lighting is toon-banded in `light()`, with a one-sided outline pass. The bands light every slope
-  that faces the sun like the plain, so the ground also carries a banded hillshade in its colour,
-  from the same exaggerated relief, or mountains would show only as rock and snow. The planet
-  skips the shadow pass.
+- Lighting is toon-banded in `light()`. The bands light every slope that faces the sun like the
+  plain, so the ground also carries a banded hillshade in its colour, from the same exaggerated
+  relief, or mountains would show only as rock and snow. The planet skips the shadow pass.
+- Buildings and props carry a second pass of their own (`outline.gdshader`) that darkens their
+  pixels where the depth buffer is farther away one pixel right or down, so objects are outlined
+  and the ground never is. Nothing reads Godot's normal-roughness buffer, so `project.godot`
+  turns the depth prepass off, which saves about half a millisecond a frame.
 - Terrain is one camera-following grid displaced in its vertex shader; water is drawn in the
   same shader. Rivers, roads and rails are ribbons draped on the drawn ground, each with a
   minimum width in pixels while it matters at the current zoom. A river is a pixel wider for every
@@ -166,7 +169,8 @@ history up to `f4ebe29`.
 Built once at load from the sim map, `height.png` and `locations.csv`, and kept resident: macro
 elevation and relief, distance to the coast, a climate field, drainage (a river network routed
 over the whole map), one seat per land location, and one trunk road per pair of neighbouring
-seats. It takes about 20 s and 500 MB. This is the only part whose memory grows with the map.
+seats. It takes about 13 s on a six-core CPU and 500 MB. Everything but the drainage flood runs
+on every core. This is the only part whose memory grows with the map.
 
 Location borders follow the sim's pixels, roughened by noise so the pixel staircase never shows,
 and a location's vegetation and topography blend into its neighbours' near the border. Each
@@ -289,6 +293,10 @@ reading at strategy zoom.
   engine threads of its own. Chunk and ribbon builds, which take far longer than a page, are held
   to a few in flight each so pages always find a thread. Making pages high priority instead was
   faster still, but took the threads the renderer culls with and caused 40 ms hitches.
+- **Redraws.** The planet's 3D viewport is drawn only on frames where the camera, a uniform or
+  the streamed content changed, and otherwise every `IDLE_REDRAW_S` for the rivers' flow and the
+  smoke. The streaming queues skip their work while the view and their contents are unchanged,
+  so a still view costs almost nothing.
 
 ### 4.4 Objects and ribbons
 
@@ -498,8 +506,10 @@ A label refresh now takes at most about 4 ms, on a level change.
 pages; with it, about 1.1 s, because the remade pages reuse their physical ground. (Measured at
 village zoom, before the strategy map.)
 
-**Frame cost.** With almost nothing streaming (across the date line, over the Sahara) a planet
-frame takes 3–4.5 ms. Olympus takes 1.4–4.5 ms at 3 screen pixels per render pixel and
+**Frame cost.** Over the benchmark's scenarios a moving planet frame averages 3.2 ms, 2.1 of it on
+the GPU and 1.3 on the main thread, and 1.6 ms across the date line, where little streams. A
+still view redraws its 3D only for the rivers' flow and the smoke (§4.3), so its frames cost a
+fraction of a millisecond. Olympus takes 1.4–4.5 ms at 3 screen pixels per render pixel and
 3.2–10.9 ms at 1 (`world_bench.gd`); the two haven't been compared at equal settings.
 
 ---
