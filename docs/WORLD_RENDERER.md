@@ -256,8 +256,9 @@ of sampling it at their centres: the relief octaves too fine for the page (which
 ground, and so thin fields and thicken woods, and loosen how closely land use follows it) and the
 seats and villages across the texel. Only on the coarsest pages, where placing every village would
 cost too much, are villages expected instead (by their expected nearness and built-up share). The view
-also eases land use and climate from its level into the next coarser one over each octave of zoom, so
-a level change moves their edges a little at a time instead of all at once. `lab.py planet ...
+also eases its ground (height, water, land use and climate) into the next coarser level over each
+octave of zoom, so a level change moves shores, slopes and edges a little at a time instead of all at
+once. `lab.py planet ...
 consistency=NAMES` prints every level's mean land use around each place and how far each level
 strays from the one finer than it.
 

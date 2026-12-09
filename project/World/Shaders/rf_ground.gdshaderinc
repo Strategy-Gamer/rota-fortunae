@@ -68,7 +68,9 @@ int rf_level_for(float scale_m) {
 }
 
 vec2 rf_hw(vec2 p, float scale_m) {
-	return textureLod(rf_vt_hw, vt_find(p, rf_level_for(scale_m)).uvw, 0.0).rg;
+	int level = rf_level_for(scale_m);
+	vec2 hw = textureLod(rf_vt_hw, vt_find(p, level).uvw, 0.0).rg;
+	return level == rf_vt_level && rf_vt_blend > 0.0 ? mix(hw, textureLod(rf_vt_hw, vt_find(p, level + 1).uvw, 0.0).rg, rf_vt_blend) : hw;
 }
 
 vec4 rf_layer_a(vec2 p) {
@@ -94,30 +96,38 @@ struct RfSite {
 	vec3 uvw;
 	float side_m; // the layer's width in metres, gutters included
 	vec3 uvw_up;  // on the next coarser level
+	float side_up_m;
 };
 
+// Its ground eases into the next level's over each octave of zoom, so a level change moves edges a
+// little at a time rather than all at once.
 RfSite rf_site(vec2 p) {
 	VtHit h = vt_find(p, rf_vt_level);
-	vec3 up = rf_vt_blend > 0.0 ? vt_find(p, rf_vt_level + 1).uvw : h.uvw;
-	return RfSite(p, h.uvw, VT_TEXEL0 * VT_PAGE_SIDE * exp2(float(h.level)), up);
+	VtHit up = h;
+	if (rf_vt_blend > 0.0) up = vt_find(p, rf_vt_level + 1);
+	return RfSite(p, h.uvw, VT_TEXEL0 * VT_PAGE_SIDE * exp2(float(h.level)), up.uvw, VT_TEXEL0 * VT_PAGE_SIDE * exp2(float(up.level)));
 }
 
 vec2 rf_site_hw(RfSite s) {
-	return textureLod(rf_vt_hw, s.uvw, 0.0).rg;
+	vec2 hw = textureLod(rf_vt_hw, s.uvw, 0.0).rg;
+	return rf_vt_blend > 0.0 ? mix(hw, textureLod(rf_vt_hw, s.uvw_up, 0.0).rg, rf_vt_blend) : hw;
+}
+
+vec4 rf_page_taps(vec3 uvw, float du) {
+	return vec4(textureLod(rf_vt_hw, uvw - vec3(du, 0.0, 0.0), 0.0).r, textureLod(rf_vt_hw, uvw + vec3(du, 0.0, 0.0), 0.0).r,
+		textureLod(rf_vt_hw, uvw - vec3(0.0, du, 0.0), 0.0).r, textureLod(rf_vt_hw, uvw + vec3(0.0, du, 0.0), 0.0).r);
 }
 
 // Heights d metres west, east, north and south of the site's point: from its own page while the gutter reaches.
 vec4 rf_site_slope_taps(RfSite s, float d) {
 	float du = d / s.side_m;
 	if (du * VT_PAGE_SIDE <= VT_PAGE_GUTTER - 0.5) {
-		return vec4(textureLod(rf_vt_hw, s.uvw - vec3(du, 0.0, 0.0), 0.0).r, textureLod(rf_vt_hw, s.uvw + vec3(du, 0.0, 0.0), 0.0).r,
-			textureLod(rf_vt_hw, s.uvw - vec3(0.0, du, 0.0), 0.0).r, textureLod(rf_vt_hw, s.uvw + vec3(0.0, du, 0.0), 0.0).r);
+		vec4 taps = rf_page_taps(s.uvw, du);
+		return rf_vt_blend > 0.0 ? mix(taps, rf_page_taps(s.uvw_up, d / s.side_up_m), rf_vt_blend) : taps;
 	}
 	return vec4(rf_hw(s.p - vec2(d, 0.0), rf_mpp).x, rf_hw(s.p + vec2(d, 0.0), rf_mpp).x, rf_hw(s.p - vec2(0.0, d), rf_mpp).x, rf_hw(s.p + vec2(0.0, d), rf_mpp).x);
 }
 
-// Land use and climate ease into the next level's over each octave of zoom, so a level change moves their
-// edges a little at a time rather than all at once.
 vec4 rf_site_a(RfSite s) {
 	vec4 a = textureLod(rf_vt_a, s.uvw, 0.0);
 	return rf_vt_blend > 0.0 ? mix(a, textureLod(rf_vt_a, s.uvw_up, 0.0), rf_vt_blend) : a;
