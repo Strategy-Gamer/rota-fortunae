@@ -85,7 +85,7 @@ struct Params {
     float coast_wander = 0.3f;        // how far coastlines stray from the sim map's, in sim pixels
     float valley_width = 900.f;
     float carve_depth = 5.f;
-    float forest_cover = 1.f;
+    float forest_cover = 1.25f;
     float rail_era = 2.8f;
     float rail_min_population = 6000.f; // both towns a railway joins
     float town_people = 1000.f;       // townspeople a seat needs to be drawn at the closest zoom
