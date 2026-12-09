@@ -96,9 +96,11 @@ cursor), right or middle drag to pan, Q/E to rotate by 45°, R/F to tilt, left c
 **Rendering.**
 - 3D is drawn into a low-resolution viewport and upscaled with nearest filtering. The
   orthographic camera snaps to that viewport's texels, so panning doesn't shimmer.
-- Lighting is toon-banded in `light()`. The bands light every slope that faces the sun like the
-  plain, so the ground also carries a banded hillshade in its colour, from the same exaggerated
-  relief, or mountains would show only as rock and snow. The planet skips the shadow pass.
+- Lighting is toon-banded: terrain and ribbons evaluate the same bands inline in unshaded shaders by
+  default (switching to `*_lit.gdshader` only when shadows are enabled), while buildings use
+  `light()`. The bands light every slope that faces the sun like the plain, so the ground also
+  carries a banded hillshade in its colour, from the same exaggerated relief, or mountains would
+  show only as rock and snow. The planet skips the shadow pass.
 - Buildings carry a second pass of their own (`outline.gdshader`) that darkens their
   pixels where the depth buffer is farther away one pixel right or down, so objects are outlined
   and the ground never is. Nothing reads Godot's normal-roughness buffer, so `project.godot`
@@ -117,10 +119,11 @@ cursor), right or middle drag to pan, Q/E to rotate by 45°, R/F to tilt, left c
 
 These live in two places and must change together:
 
-- Ribbon kinds (`RouteKind` in `ribbon.h`) ↔ `ribbon.gdshader`.
+- Ribbon kinds (`RouteKind` in `ribbon.h`) ↔ `rf_ribbon.gdshaderinc`.
 - The 16-float instance layout ↔ `rf_object.gdshaderinc` and `object_chunks.gd`; the planet's
   symbol scale (`REF_MPP`, `UNIT_PX`, `SHRINK` in `chunk.cpp`) ↔ `rf_object.gdshaderinc`.
-- Ground-layer packing ↔ `terrain.gdshader` and `rf_ground.gdshaderinc`.
+- Ground-layer packing (`hw` as `RGBA16F` height, water depth, `gx`, `gz` with an open-ocean
+  sentinel) ↔ `planet_world_api.cpp`, `rf_terrain.gdshaderinc` and `rf_ground.gdshaderinc`.
 - The planet's page geometry, origin tile and detail period ↔ `rf_ground.gdshaderinc` and
   `planet_view.gd`.
 - Which page level a symbol level draws on: `page_level_for_symbol` in `planet.h` ↔ `PAGE_BASE_MPP`
@@ -451,9 +454,10 @@ A label refresh now takes at most about 4 ms, on a level change.
 pages; with it, about 1.1 s, because the remade pages reuse their physical ground. (Measured at
 village zoom, before the strategy map.)
 
-**Frame cost.** Over the benchmark's scenarios a moving planet frame averages 3.2 ms, 2.1 of it on
-the GPU and 1.3 on the main thread, and 1.6 ms across the date line, where little streams. A
-still view doesn't redraw its 3D (§4.3), so its frames cost a fraction of a millisecond.
+**Frame cost.** Over the benchmark's scenarios on the EU5 map a moving planet frame averages 2.6 ms,
+0.9 of it on the GPU and 1.1 on the main thread (down from 4.3 ms frame, 2.2 ms GPU and 2.1 ms main
+thread), and 0.95 ms across the date line, where little streams. A still view doesn't redraw its 3D
+(§4.3), so its frames cost a fraction of a millisecond.
 
 ---
 
