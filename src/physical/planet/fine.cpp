@@ -572,8 +572,8 @@ std::shared_ptr<const Planet::GroundPage> Planet::ground_page(int level, int px,
     }
     const double t = texel_size(level);
     const double min_wl = 2.0 * t;
-    // data texel j is centred at (j + 0.5) texels from the page corner; the gutter is texel -1
-    const double ox = px * page_size(level) - 1.5 * t, oz = pz * page_size(level) - 1.5 * t; // centre of the ring outside the gutter
+    // data texel j is centred at (j + 0.5) texels from the page corner; the gutter starts at texel -PAGE_GUTTER
+    const double ox = px * page_size(level) - (PAGE_GUTTER + 0.5) * t, oz = pz * page_size(level) - (PAGE_GUTTER + 0.5) * t; // centre of the ring outside the gutter
     constexpr int G = PAGE_SIDE + 2;
     auto out = std::make_shared<GroundPage>();
     out->h.resize(static_cast<std::size_t>(G * G));
@@ -602,7 +602,7 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
     out->px = px;
     out->pz = pz;
     const double t = texel_size(level);
-    const double ox = px * page_size(level) - 1.5 * t, oz = pz * page_size(level) - 1.5 * t;
+    const double ox = px * page_size(level) - (PAGE_GUTTER + 0.5) * t, oz = pz * page_size(level) - (PAGE_GUTTER + 0.5) * t;
     constexpr int G = PAGE_SIDE + 2;
     const std::shared_ptr<const GroundPage> gp = ground_page(level, px, pz, p);
     const std::vector<float>& H = gp->h;

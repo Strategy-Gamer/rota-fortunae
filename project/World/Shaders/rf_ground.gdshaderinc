@@ -6,7 +6,7 @@ uniform float rf_fine_spacing = 30.0; // metres between the finest ground sample
 
 #ifdef RF_PLANET
 
-// One layer per resident page: PAGE_DATA texels plus a one-texel gutter from its neighbours.
+// One layer per resident page: PAGE_DATA texels plus a gutter of PAGE_GUTTER texels from its neighbours.
 uniform sampler2DArray rf_vt_hw : filter_linear, repeat_disable; // height, water surface
 uniform sampler2DArray rf_vt_a : filter_linear, repeat_disable;  // cultivated, forest, urban, pasture
 uniform sampler2DArray rf_vt_b : filter_linear, repeat_disable;  // temperature, aridity, wetness, rock
@@ -22,7 +22,8 @@ uniform float rf_depth_m = 1.0;     // the map's north-south extent
 // mirror src/physical/planet/planet.h
 const float VT_TEXEL0 = 16.0;
 const float VT_PAGE_DATA = 64.0;
-const float VT_PAGE_SIDE = 66.0;
+const float VT_PAGE_GUTTER = 2.0;
+const float VT_PAGE_SIDE = 68.0;
 const int VT_LEVELS = 11;
 uniform int rf_vt_window_x[VT_LEVELS]; // per level, table columns: a divisor of its pages around the world
 const float DETAIL_PERIOD = 1048576.0;
@@ -53,7 +54,7 @@ VtHit vt_find(vec2 p, int level) {
 		vec4 e = texelFetch(rf_vt_table, ivec2(pg.x % rf_vt_window_x[L], L * VT_WINDOW + (pg.y & (VT_WINDOW - 1))), 0);
 		if (e.a > 0.5 && int(e.g) == pg.x && int(e.b) == pg.y) {
 			vec2 f = loc - li;
-			hit = VtHit(vec3((1.0 + f * VT_PAGE_DATA) / VT_PAGE_SIDE, e.r), L, f);
+			hit = VtHit(vec3((VT_PAGE_GUTTER + f * VT_PAGE_DATA) / VT_PAGE_SIDE, e.r), L, f);
 			break;
 		}
 	}
@@ -84,6 +85,40 @@ vec4 rf_layer_c(vec2 p) {
 // Half the yearly temperature swing, which the planet's pages give per place.
 float rf_temp_swing(vec2 p) {
 	return rf_layer_c(p).a * SWING_MAX;
+}
+
+// The page a pixel's ground is read from, found once for every sample it takes about its point.
+struct RfSite {
+	vec2 p;
+	vec3 uvw;
+	float side_m; // the layer's width in metres, gutters included
+};
+
+RfSite rf_site(vec2 p) {
+	VtHit h = vt_find(p, rf_vt_level);
+	return RfSite(p, h.uvw, VT_TEXEL0 * VT_PAGE_SIDE * exp2(float(h.level)));
+}
+
+vec2 rf_site_hw(RfSite s) {
+	return textureLod(rf_vt_hw, s.uvw, 0.0).rg;
+}
+
+// Heights d metres west, east, north and south of the site's point: from its own page while the gutter reaches.
+vec4 rf_site_slope_taps(RfSite s, float d) {
+	float du = d / s.side_m;
+	if (du * VT_PAGE_SIDE <= VT_PAGE_GUTTER - 0.5) {
+		return vec4(textureLod(rf_vt_hw, s.uvw - vec3(du, 0.0, 0.0), 0.0).r, textureLod(rf_vt_hw, s.uvw + vec3(du, 0.0, 0.0), 0.0).r,
+			textureLod(rf_vt_hw, s.uvw - vec3(0.0, du, 0.0), 0.0).r, textureLod(rf_vt_hw, s.uvw + vec3(0.0, du, 0.0), 0.0).r);
+	}
+	return vec4(rf_hw(s.p - vec2(d, 0.0), rf_mpp).x, rf_hw(s.p + vec2(d, 0.0), rf_mpp).x, rf_hw(s.p - vec2(0.0, d), rf_mpp).x, rf_hw(s.p + vec2(0.0, d), rf_mpp).x);
+}
+
+vec4 rf_site_a(RfSite s) {
+	return textureLod(rf_vt_a, s.uvw, 0.0);
+}
+
+vec4 rf_site_b(RfSite s) {
+	return textureLod(rf_vt_b, s.uvw, 0.0);
 }
 
 bool rf_inside(vec2 p) {
@@ -125,6 +160,30 @@ vec4 rf_layer_c(vec2 p) {
 
 float rf_temp_swing(vec2 p) {
 	return rf_temp_amp;
+}
+
+struct RfSite {
+	vec2 p;
+};
+
+RfSite rf_site(vec2 p) {
+	return RfSite(p);
+}
+
+vec2 rf_site_hw(RfSite s) {
+	return rf_hw(s.p, rf_mpp);
+}
+
+vec4 rf_site_slope_taps(RfSite s, float d) {
+	return vec4(rf_hw(s.p - vec2(d, 0.0), rf_mpp).x, rf_hw(s.p + vec2(d, 0.0), rf_mpp).x, rf_hw(s.p - vec2(0.0, d), rf_mpp).x, rf_hw(s.p + vec2(0.0, d), rf_mpp).x);
+}
+
+vec4 rf_site_a(RfSite s) {
+	return rf_layer_a(s.p);
+}
+
+vec4 rf_site_b(RfSite s) {
+	return rf_layer_b(s.p);
 }
 
 bool rf_inside(vec2 p) {

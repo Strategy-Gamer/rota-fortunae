@@ -82,8 +82,8 @@ private:
         double lx, lz;
         Tap q;
         q.page = &page_at(x, z, lx, lz);
-        // data texel j is centred (j + 0.5) texels in; page index i = j + 1 past the gutter
-        const double u = lx / t_ + 0.5, v = lz / t_ + 0.5;
+        // data texel j is centred (j + 0.5) texels in; page index i = j + PAGE_GUTTER
+        const double u = lx / t_ + PAGE_GUTTER - 0.5, v = lz / t_ + PAGE_GUTTER - 0.5;
         const int i = static_cast<int>(std::floor(u)), j = static_cast<int>(std::floor(v));
         q.tx = static_cast<float>(u - i);
         q.tz = static_cast<float>(v - j);

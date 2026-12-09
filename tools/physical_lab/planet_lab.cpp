@@ -159,7 +159,7 @@ static std::array<float, 8> page_sample(Planet& P, int level, double x, double z
     const double t = texel_size(level), s = page_size(level);
     const int px = static_cast<int>(std::floor(x / s)), pz = static_cast<int>(std::floor(z / s));
     const std::shared_ptr<const PageData> pg = P.page(level, px, pz);
-    const double u = (x - px * s) / t + 0.5, v = (z - pz * s) / t + 0.5; // gutter texel 0 is centred half a texel outside
+    const double u = (x - px * s) / t + PAGE_GUTTER - 0.5, v = (z - pz * s) / t + PAGE_GUTTER - 0.5; // page texel PAGE_GUTTER is centred half a texel in
     const int i = static_cast<int>(std::floor(u)), j = static_cast<int>(std::floor(v));
     const float fu = static_cast<float>(u - i), fv = static_cast<float>(v - j);
     std::array<float, 8> r{};
@@ -214,9 +214,9 @@ static void consistency(Planet& P, const std::string& names, double box) {
             for (int pz = static_cast<int>(std::floor((g.seat_z - box / 2) / s)); pz <= static_cast<int>(std::floor((g.seat_z + box / 2) / s)); ++pz)
                 for (int px = static_cast<int>(std::floor((g.seat_x - box / 2) / s)); px <= static_cast<int>(std::floor((g.seat_x + box / 2) / s)); ++px) {
                     const std::shared_ptr<const PageData> pg = P.page(L, px, pz);
-                    for (int j = 1; j <= PAGE_DATA; ++j)
-                        for (int i = 1; i <= PAGE_DATA; ++i) {
-                            const double x = px * s + (i - 0.5) * t, z = pz * s + (j - 0.5) * t;
+                    for (int j = PAGE_GUTTER; j < PAGE_GUTTER + PAGE_DATA; ++j)
+                        for (int i = PAGE_GUTTER; i < PAGE_GUTTER + PAGE_DATA; ++i) {
+                            const double x = px * s + (i - PAGE_GUTTER + 0.5) * t, z = pz * s + (j - PAGE_GUTTER + 0.5) * t;
                             if (std::fabs(x - g.seat_x) > box / 2 || std::fabs(z - g.seat_z) > box / 2) continue;
                             auto h = [&](int a, int b) { return pg->hw[static_cast<std::size_t>((b * PAGE_SIDE + a) * 2)]; };
                             const double gx = (h(i + 1, j) - h(i - 1, j)) / (2 * t), gz = (h(i, j + 1) - h(i, j - 1)) / (2 * t);
