@@ -26,5 +26,16 @@ struct LocationEconomy {
 
     void clear();
     void feed_hash(rota::core::Hasher& h) const;
+
+    // Every field with its starting value: initialize, clear and the hash all read this list
+    template <typename Self, typename F>
+    static void for_each_field(Self& s, F&& f) {
+        f(s.capacity, DEFAULT_CAPACITY);
+        f(s.commoners, DEFAULT_CAPACITY * 6 / 10); // FinalSim's start
+        f(s.elites, DEFAULT_CAPACITY * 2 / 100);
+        f(s.commoner_wealth, Fixed64());
+        f(s.elite_wealth, Fixed64());
+    }
 };
+static_assert(sizeof(LocationEconomy) == 5 * sizeof(std::vector<int>), "a new field goes in for_each_field");
 }

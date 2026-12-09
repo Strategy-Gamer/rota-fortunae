@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
     if (controls.set_start) {
         auto& eco = w.location_economy;
         for (rota::map::LocationID loc = 0; loc < w.geography.location_count(); loc++) {
-            if (!w.countries.is_valid(w.location_politics.owner_country[loc])) continue;
+            if (!w.countries.is_valid(w.location_politics.owner(loc))) continue;
             eco.commoners[loc] = static_cast<std::uint32_t>((controls.start * static_cast<std::int64_t>(eco.capacity[loc])).raw_value() / rota::Fixed64::SCALE);
         }
     }

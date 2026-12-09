@@ -23,6 +23,18 @@ struct LocationSecularCycle {
 
     void clear();
     void feed_hash(rota::core::Hasher& h) const;
+
+    // Every field with its starting value: initialize, clear and the hash all read this list
+    template <typename Self, typename F>
+    static void for_each_field(Self& s, F&& f) {
+        f(s.commoner_satisfaction, Fixed64(1));
+        f(s.elite_satisfaction, Fixed64(1));
+        f(s.effective_radicalism, Fixed64());
+        f(s.local_violence, Fixed64());
+        f(s.security, Fixed64(1));
+        f(s.fertility, Fixed64(1));
+    }
 };
+static_assert(sizeof(LocationSecularCycle) == 6 * sizeof(std::vector<int>), "a new field goes in for_each_field");
 
 }

@@ -15,7 +15,7 @@ std::vector<CountrySummary> build_country_summaries(const rota::core::World& wor
 
     struct Sums {
         std::uint64_t commoners = 0;
-        Fixed64 positions, commoner_satisfaction, elite_satisfaction, effective_radicalism, exhaustion, security;
+        Fixed64 positions, commoner_satisfaction, elite_satisfaction, effective_radicalism, exhaustion;
         std::array<Fixed64, rota::countries::FACTION_AIM_COUNT> fac_commoners{};
         std::array<Fixed64, rota::countries::FACTION_AIM_COUNT> fac_elites{};
     };
@@ -25,7 +25,7 @@ std::vector<CountrySummary> build_country_summaries(const rota::core::World& wor
 
     const std::uint32_t location_count = world.geography.location_count();
     for (rota::map::LocationID loc = 0; loc < location_count; loc++) {
-        const rota::countries::CountryID c = world.location_politics.owner_country[loc];
+        const rota::countries::CountryID c = world.location_politics.owner(loc);
         if (!world.countries.is_valid(c)) continue;
         CountrySummary& s = out[c];
         Sums& t = sums[c];
@@ -40,12 +40,11 @@ std::vector<CountrySummary> build_country_summaries(const rota::core::World& wor
         t.elite_satisfaction    += cyc.elite_satisfaction[loc] * elites;
         t.effective_radicalism  += cyc.effective_radicalism[loc] * commoners;
         t.exhaustion            += fs.commoner_exhaustion[loc] * commoners;
-        t.security              += cyc.security[loc] * commoners;
         for (std::uint8_t a = 0; a < rota::countries::FACTION_AIM_COUNT; a++) {
             t.fac_commoners[a] += fs.commoner_support[loc][a] * commoners;
             t.fac_elites[a]    += fs.elite_support[loc][a] * elites;
         }
-        if (world.location_politics.occupier[loc] != rota::countries::INVALID_COUNTRY_ID) s.occupied += 1;
+        if (world.location_politics.occupier(loc) != rota::countries::INVALID_COUNTRY_ID) s.occupied += 1;
     }
 
     for (rota::countries::CountryID c = 0; c < slot_count; c++) {
@@ -87,7 +86,7 @@ std::vector<CountrySummary> build_country_summaries(const rota::core::World& wor
             f.radicalism = st.radicalism;
             if (t.commoners > 0) f.commoner_support = t.fac_commoners[a] / static_cast<std::int64_t>(t.commoners);
             if (s.elites > 0) f.elite_support = t.fac_elites[a] / static_cast<std::int64_t>(s.elites);
-            f.political_influence = std::clamp(milli(750) * f.elite_support + milli(250) * f.commoner_support, Fixed64(), Fixed64(1));
+            f.political_influence = rota::countries::political_influence(f.elite_support, f.commoner_support);
         }
 
         if (s.location_count == 0 || t.commoners == 0) continue;
@@ -96,10 +95,6 @@ std::vector<CountrySummary> build_country_summaries(const rota::core::World& wor
         s.elite_satisfaction    = t.elite_satisfaction / static_cast<std::int64_t>(s.elites);
         s.effective_radicalism  = t.effective_radicalism / commoners;
         s.exhaustion            = t.exhaustion / commoners;
-        if (c >= world.cycle_ledger.countries.size()) {
-            const Fixed64 mean_sec = t.security / commoners;
-            s.resilience = std::min({ s.legitimacy, s.elite_satisfaction, mean_sec });
-        }
         s.population_pressure = rota::economy::population_pressure_gauge(
             commoners, static_cast<std::int64_t>(s.capacity));
         s.elite_overproduction = rota::economy::elite_overproduction_gauge(

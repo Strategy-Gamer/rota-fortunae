@@ -1,41 +1,19 @@
 #include "countries/location_politics.h"
 
+#include "core/hash.h"
+
 namespace rota::countries {
 
-void LocationPolitics::initialize(
-    std::uint32_t location_count
-) {
-    owner_country.assign(
-        location_count,
-        INVALID_COUNTRY_ID
-    );
-    occupier.assign(location_count, INVALID_COUNTRY_ID);
+void LocationPolitics::initialize(std::uint32_t location_count) {
+    for_each_field(*this, [location_count](auto& values, const auto& init) { values.assign(location_count, init); });
 }
 
 void LocationPolitics::clear() {
-    owner_country.clear();
-    occupier.clear();
+    for_each_field(*this, [](auto& values, const auto&) { values.clear(); });
 }
 
-CountryID LocationPolitics::get_owner(
-    rota::map::LocationID location_id
-) const noexcept {
-    if (location_id >= owner_country.size()) {
-        return INVALID_COUNTRY_ID;
-    }
-
-    return owner_country[location_id];
-}
-
-void LocationPolitics::set_owner(
-    rota::map::LocationID location_id,
-    CountryID country_id
-) {
-    if (location_id >= owner_country.size()) {
-        return;
-    }
-
-    owner_country[location_id] = country_id;
+void LocationPolitics::feed_hash(rota::core::Hasher& h) const {
+    for_each_field(*this, [&h](const auto& values, const auto&) { rota::core::feed_values(h, values); });
 }
 
 }

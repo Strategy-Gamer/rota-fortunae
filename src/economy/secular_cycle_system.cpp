@@ -203,7 +203,7 @@ struct Pass {
 
     // Unowned land sits out the cycle
     bool owned(LocationID loc, CountryID& c) const {
-        c = w.location_politics.owner_country[loc];
+        c = w.location_politics.owner(loc);
         return w.countries.is_valid(c);
     }
 };
@@ -464,7 +464,7 @@ void phase(rota::core::World& w, CountryID c, const CountryYear& cy) {
 
 Fixed64 local_elite_positions(const rota::core::World& world, LocationID loc) {
     Fixed64 base = CULTIVATED_ELITE_OPPS * static_cast<std::int64_t>(world.location_economy.capacity[loc]);
-    const CountryID owner = world.location_politics.owner_country[loc];
+    const CountryID owner = world.location_politics.owner(loc);
     if (world.countries.is_valid(owner)) {
         base = base * (ONE - LAND_REFORM_ELITE_CUT * world.country_state.land_reform_level[owner]);
     }
@@ -473,7 +473,7 @@ Fixed64 local_elite_positions(const rota::core::World& world, LocationID loc) {
 
 Fixed64 elite_positions(const rota::core::World& world, LocationID loc, Fixed64 control, Fixed64 reached_country_elites) {
     const Fixed64 local = local_elite_positions(world, loc);
-    const CountryID owner = world.location_politics.owner_country[loc];
+    const CountryID owner = world.location_politics.owner(loc);
     if (!world.countries.is_valid(owner) || reached_country_elites <= ZERO) return local;
     const std::int64_t elites = world.location_economy.elites[loc];
     return local + world.country_state.state_positions[owner] * (control * elites / reached_country_elites);

@@ -70,7 +70,7 @@ std::vector<Fixed64> compute_control(const rota::core::World& w) {
             const auto [d, loc] = open.top();
             open.pop();
             if (d > distance[loc]) continue;
-            if (politics.owner_country[loc] == c && politics.controller(loc) == c) {
+            if (politics.owner(loc) == c && politics.controller(loc) == c) {
                 control[loc] = halving(Fixed64(d) / CONTROL_HALF_DISTANCE);
             }
 

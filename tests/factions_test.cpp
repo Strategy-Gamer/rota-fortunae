@@ -449,13 +449,13 @@ static void test_coalition_and_territory() {
     const auto rebels = rc::rebel_sides(w);
     const rc::CountryID r = rebels[c];
     expect("territory: rebel side created", r != rc::INVALID_COUNTRY_ID);
-    expect("territory: capital stays loyal", w.location_politics.occupier[0] == rc::INVALID_COUNTRY_ID);
-    expect("territory: high-control stronghold resists", w.location_politics.occupier[1] == rc::INVALID_COUNTRY_ID);
-    expect("territory: supportive core province revolts", w.location_politics.occupier[4] == r);
+    expect("territory: capital stays loyal", w.location_politics.occupier(0) == rc::INVALID_COUNTRY_ID);
+    expect("territory: high-control stronghold resists", w.location_politics.occupier(1) == rc::INVALID_COUNTRY_ID);
+    expect("territory: supportive core province revolts", w.location_politics.occupier(4) == r);
     expect("territory: low-control uninvolved loc does NOT join",
-        w.location_politics.occupier[7] == rc::INVALID_COUNTRY_ID);
+        w.location_politics.occupier(7) == rc::INVALID_COUNTRY_ID);
     expect("territory: owner_country unchanged (occupation only)",
-        w.location_politics.owner_country[4] == c);
+        w.location_politics.owner(4) == c);
 }
 
 // 13. Capital coup: decisive capital-elite opposition triggers Coup instead of civil war

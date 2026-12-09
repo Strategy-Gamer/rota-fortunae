@@ -46,8 +46,7 @@ std::uint64_t state_hash(const World& world) {
     world.calendar.feed_hash(h);
     h.feed(world.seed);
 
-    for (auto owner : world.location_politics.owner_country) h.feed(owner);
-    for (auto occupier : world.location_politics.occupier) h.feed(occupier);
+    world.location_politics.feed_hash(h);
 
     world.countries.feed_hash(h);
     world.country_state.feed_hash(h);

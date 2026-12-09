@@ -9,13 +9,13 @@ namespace rota::queries {
 LocationSummary build_location_summary(const rota::core::World& world, rota::map::LocationID loc){
     const auto& eco = world.location_economy;
     const auto& cyc = world.location_secular_cycle;
-    const rota::countries::CountryID owner = world.location_politics.owner_country[loc];
+    const rota::countries::CountryID owner = world.location_politics.owner(loc);
 
     const std::vector<Fixed64> control = rota::countries::compute_control(world);
     Fixed64 reached_elites;
     if (world.countries.is_valid(owner)) {
         for (rota::map::LocationID other = 0; other < world.geography.location_count(); other++) {
-            if (world.location_politics.owner_country[other] == owner) reached_elites += control[other] * static_cast<std::int64_t>(eco.elites[other]);
+            if (world.location_politics.owner(other) == owner) reached_elites += control[other] * static_cast<std::int64_t>(eco.elites[other]);
         }
     }
 

@@ -41,7 +41,7 @@ RGBImageData paint(const rota::core::World& world, F color) {
     result.bytes.resize(static_cast<std::size_t>(result.width) * 3);
 
     for (LocationID loc = 0; loc < result.width; loc++) {
-        const rota::countries::CountryID owner = world.location_politics.get_owner(loc);
+        const rota::countries::CountryID owner = world.location_politics.owner(loc);
         std::uint32_t packed;
         switch (world.geography.kind[loc]) {
             case LocationKind::Sea: packed = SEA_COLOR; break;
@@ -89,7 +89,7 @@ RGBImageData create_map_mode_palette(const rota::core::World& world, MapMode mod
             const std::vector<Fixed64> control = rota::countries::compute_control(world);
             std::vector<Fixed64> reached_elites(world.countries.alive.size());
             for (LocationID loc = 0; loc < world.geography.location_count(); loc++) {
-                const CountryID owner = world.location_politics.get_owner(loc);
+                const CountryID owner = world.location_politics.owner(loc);
                 if (world.countries.is_valid(owner)) reached_elites[owner] += control[loc] * static_cast<std::int64_t>(eco.elites[loc]);
             }
             return paint(world, [&](LocationID loc, CountryID c) {
@@ -119,7 +119,7 @@ RGBImageData create_map_mode_palette(const rota::core::World& world, MapMode mod
             return paint(world, [&](LocationID loc, CountryID c) {
                 if (rebels[c] == rota::countries::INVALID_COUNTRY_ID) return pack_rgb(0x8C, 0x8C, 0x82);
                 if (rota::countries::is_front(world, loc)) return pack_rgb(0xF5, 0x96, 0x1E);
-                return world.location_politics.occupier[loc] == rebels[c] ? pack_rgb(0xB4, 0x1E, 0x1E) : pack_rgb(0x3C, 0x78, 0xC8);
+                return world.location_politics.occupier(loc) == rebels[c] ? pack_rgb(0xB4, 0x1E, 0x1E) : pack_rgb(0x3C, 0x78, 0xC8);
             });
         }
 

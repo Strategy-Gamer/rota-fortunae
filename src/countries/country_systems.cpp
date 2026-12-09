@@ -59,12 +59,11 @@ void destroy_countries(rota::core::World& w) {
 
         const std::uint32_t location_count = w.geography.location_count();
         for (rota::map::LocationID loc = 0; loc < location_count; loc++) {
-            if (w.location_politics.get_owner(loc) == id) {
+            if (w.location_politics.owner(loc) == id) {
                 set_location_owner(w, loc, INVALID_COUNTRY_ID);
             }
-            if (w.location_politics.occupier[loc] == id) { // its occupations end with it
-                w.location_politics.occupier[loc] = INVALID_COUNTRY_ID;
-                w.render_dirty |= rota::core::DIRTY_POLITICAL;
+            if (w.location_politics.occupier(loc) == id) { // its occupations end with it
+                set_occupier(w, loc, INVALID_COUNTRY_ID);
             }
         }
 
@@ -88,7 +87,7 @@ void set_location_owner(
     rota::map::LocationID location_id,
     CountryID country_id
 ) {
-    const CountryID old_owner = w.location_politics.get_owner(location_id);
+    const CountryID old_owner = w.location_politics.owner(location_id);
     if (old_owner == country_id) {
         return;
     }
@@ -103,9 +102,18 @@ void set_location_owner(
         w.countries.location_count[country_id] += 1;
     }
 
-    w.location_politics.set_owner(location_id, country_id);
-    w.location_politics.occupier[location_id] = INVALID_COUNTRY_ID; // a change of owner ends any occupation
+    w.location_politics.owner_country_[location_id] = country_id;
+    w.location_politics.occupier_[location_id] = INVALID_COUNTRY_ID; // a change of owner ends any occupation
     w.factions.clear_location_support(location_id); // faction support is per owner; exhaustion stays with the people
+    w.render_dirty |= rota::core::DIRTY_POLITICAL;
+}
+
+void set_occupier(
+    rota::core::World& w,
+    rota::map::LocationID location_id,
+    CountryID country_id
+) {
+    w.location_politics.occupier_[location_id] = country_id;
     w.render_dirty |= rota::core::DIRTY_POLITICAL;
 }
 

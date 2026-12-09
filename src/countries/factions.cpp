@@ -164,12 +164,7 @@ void apply_aim_effect(rota::core::World& w, CountryID c, FactionAim aim, bool fr
 } // namespace
 
 void FactionStore::initialize_locations(std::uint32_t location_count) {
-    commoner_support.assign(location_count, {});
-    elite_support.assign(location_count, {});
-    commoner_exhaustion.assign(location_count, ZERO);
-    elite_exhaustion.assign(location_count, ZERO);
-    commoner_exhausted.assign(location_count, 0);
-    elite_exhausted.assign(location_count, 0);
+    for_each_location_field(*this, [location_count](auto& values, const auto& init) { values.assign(location_count, init); });
 }
 
 void FactionStore::reset_country(CountryID id) {
@@ -180,47 +175,34 @@ void FactionStore::reset_country(CountryID id) {
 }
 
 void FactionStore::clear_location_support(LocationID loc) {
-    if (loc < commoner_support.size()) {
-        commoner_support[loc] = {};
-        elite_support[loc] = {};
-    }
+    commoner_support[loc] = {};
+    elite_support[loc] = {};
 }
 
 void FactionStore::clear() {
     country_factions.clear();
-    commoner_support.clear();
-    elite_support.clear();
-    commoner_exhaustion.clear();
-    elite_exhaustion.clear();
-    commoner_exhausted.clear();
-    elite_exhausted.clear();
+    for_each_location_field(*this, [](auto& values, const auto&) { values.clear(); });
 }
 
 void FactionStore::feed_hash(rota::core::Hasher& h) const {
     h.feed(static_cast<std::uint32_t>(country_factions.size()));
-    for (const auto& arr : country_factions) {
-        for (const FactionState& f : arr) {
-            h.feed(f.active);
-            h.feed(f.activity);
-            h.feed(f.in_rebellion);
-            h.feed(f.radicalism.raw_value());
-            h.feed(f.grievance.raw_value());
-            h.feed(f.years_active);
-            h.feed(f.concession_cooldown);
-        }
-    }
-    const std::size_t loc_count = commoner_support.size();
-    h.feed(static_cast<std::uint32_t>(loc_count));
-    for (std::size_t i = 0; i < loc_count; i++) {
-        for (std::uint8_t a = 0; a < FACTION_AIM_COUNT; a++) {
-            h.feed(commoner_support[i][a].raw_value());
-            h.feed(elite_support[i][a].raw_value());
-        }
-        h.feed(commoner_exhaustion[i].raw_value());
-        h.feed(elite_exhaustion[i].raw_value());
-        h.feed(commoner_exhausted[i]);
-        h.feed(elite_exhausted[i]);
-    }
+    rota::core::feed_values(h, country_factions);
+    h.feed(static_cast<std::uint32_t>(commoner_support.size()));
+    for_each_location_field(*this, [&h](const auto& values, const auto&) { rota::core::feed_values(h, values); });
+}
+
+void feed_value(rota::core::Hasher& h, const FactionState& f) {
+    h.feed(f.active);
+    h.feed(f.activity);
+    h.feed(f.in_rebellion);
+    h.feed(f.radicalism.raw_value());
+    h.feed(f.grievance.raw_value());
+    h.feed(f.years_active);
+    h.feed(f.concession_cooldown);
+}
+
+Fixed64 political_influence(Fixed64 elite_support, Fixed64 commoner_support) {
+    return clamp01(INFLUENCE_ELITE_W * elite_support + INFLUENCE_COMMONER_W * commoner_support);
 }
 
 bool aims_compatible(FactionAim a, FactionAim b) {
@@ -310,7 +292,7 @@ void apply_civil_war_aftermath(rota::core::World& w, CountryID c, bool rebel_won
 
     const LocationID location_count = w.geography.location_count();
     for (LocationID loc = 0; loc < location_count; loc++) {
-        if (w.location_politics.owner_country[loc] == c) {
+        if (w.location_politics.owner(loc) == c) {
             add_war_exhaustion(w, loc, EXHAUST_POSTWAR_PULSE, EXHAUST_POSTWAR_PULSE);
         }
     }
@@ -349,7 +331,7 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
 
     // Pass 1: update local exclusive support shares toward aim appeals & aggregate nationally
     for (LocationID loc = 0; loc < location_count; loc++) {
-        const CountryID c = w.location_politics.owner_country[loc];
+        const CountryID c = w.location_politics.owner(loc);
         if (!w.countries.is_valid(c) || in.locations[c] <= 0) continue;
 
         const std::int64_t workers = std::max<std::int64_t>(eco.commoners[loc], 1);
@@ -494,7 +476,7 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
             rec.in_rebellion = f.in_rebellion;
             rec.commoner_support = nat_c;
             rec.elite_support = nat_e;
-            rec.political_influence = clamp01(INFLUENCE_ELITE_W * nat_e + INFLUENCE_COMMONER_W * nat_c);
+            rec.political_influence = political_influence(nat_e, nat_c);
             rec.revolutionary_power = clamp01(POWER_ELITE_W * nat_e + POWER_COMMONER_W * nat_c);
 
             if (!f.active) {
@@ -723,7 +705,7 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
 
     // Pass 3: local active radicalism, local political violence & violence-driven exhaustion
     for (LocationID loc = 0; loc < location_count; loc++) {
-        const CountryID c = w.location_politics.owner_country[loc];
+        const CountryID c = w.location_politics.owner(loc);
         if (!w.countries.is_valid(c) || in.locations[c] <= 0) continue;
 
         const auto& facs = fs.country_factions[c];

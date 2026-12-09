@@ -76,7 +76,21 @@ struct FactionStore {
     void clear_location_support(rota::map::LocationID loc);
     void clear();
     void feed_hash(rota::core::Hasher& h) const;
+
+    // Every per-location field with its starting value: initialize, clear and the hash read this list
+    template <typename Self, typename F>
+    static void for_each_location_field(Self& s, F&& f) {
+        f(s.commoner_support, std::array<Fixed64, FACTION_AIM_COUNT>{});
+        f(s.elite_support, std::array<Fixed64, FACTION_AIM_COUNT>{});
+        f(s.commoner_exhaustion, Fixed64());
+        f(s.elite_exhaustion, Fixed64());
+        f(s.commoner_exhausted, std::uint8_t{ 0 });
+        f(s.elite_exhausted, std::uint8_t{ 0 });
+    }
 };
+static_assert(sizeof(FactionStore) == 7 * sizeof(std::vector<int>), "a new field goes in for_each_location_field or the country fields");
+
+void feed_value(rota::core::Hasher& h, const FactionState& f);
 
 struct FactionYearInput {
     const std::vector<Fixed64>& wage;    // per LocationID
@@ -104,6 +118,9 @@ struct FactionYearOutput {
 };
 
 bool aims_compatible(FactionAim a, FactionAim b);
+
+// A faction's weight in ordinary politics, from its national shares of each class
+Fixed64 political_influence(Fixed64 elite_support, Fixed64 commoner_support);
 bool aim_eligible(const rota::core::World& w, CountryID c, FactionAim aim);
 
 // Enacts a faction's demand using country policy/legitimacy mechanics; returns false if inapplicable.

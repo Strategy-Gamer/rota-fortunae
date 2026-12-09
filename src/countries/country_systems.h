@@ -34,8 +34,16 @@ void mark_destroy_country(rota::core::World& w, CountryID id);
 // Destroys all marked countries, unowns their land and archives them
 void destroy_countries(rota::core::World& w);
 
-// The only write path for ownership, so location_count stays in sync
+// The only write path for ownership: keeps location_count and the capital in step, ends any
+// occupation and clears the location's faction support
 void set_location_owner(
+    rota::core::World& w,
+    rota::map::LocationID location_id,
+    CountryID country_id
+);
+
+// The only write path for occupation; INVALID_COUNTRY_ID ends it. Only the owner's rebel side occupies.
+void set_occupier(
     rota::core::World& w,
     rota::map::LocationID location_id,
     CountryID country_id

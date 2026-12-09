@@ -53,6 +53,24 @@ struct CountryState{
 
     void clear();
     void feed_hash(rota::core::Hasher& h) const;
+
+    // Every field with a new slot's value: reset, clear and the hash all read this list
+    template <typename Self, typename F>
+    static void for_each_field(Self& s, F&& f) {
+        f(s.legitimacy, Fixed64(1));
+        f(s.radicalism, Fixed64());
+        f(s.treasury, Fixed64());
+        f(s.state_positions, Fixed64());
+        f(s.phase, std::uint8_t{ PHASE_PROSPERITY });
+        f(s.patronage_boost, Fixed64());
+        f(s.land_reform_level, Fixed64());
+        f(s.rebellion_cooldown, std::uint32_t{ 0 });
+        f(s.rebel_coalition_mask, std::uint32_t{ 0 });
+        f(s.crises, std::array<Crisis, CRISIS_COUNT>{});
+    }
 };
+static_assert(sizeof(CountryState) == 10 * sizeof(std::vector<int>), "a new field goes in for_each_field");
+
+void feed_value(rota::core::Hasher& h, const Crisis& c);
 
 }

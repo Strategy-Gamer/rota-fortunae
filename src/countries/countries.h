@@ -62,6 +62,26 @@ struct CountryStore {
 
     void clear();
     void feed_hash(rota::core::Hasher& h) const;
+
+    enum SlotField : std::uint8_t {
+        HASHED = 1,        // authoritative, so in the state hash
+        RESET_ON_FREE = 2, // back to the new slot's value when the country dies
+    };
+
+    // Every per-slot field with a new slot's value: allocate, free, clear and the hash read this list
+    template <typename Self, typename F>
+    static void for_each_slot_field(Self& s, F&& f) {
+        f(s.alive, std::uint8_t{ 0 }, HASHED | RESET_ON_FREE);
+        f(s.marked_destroy, std::uint8_t{ 0 }, HASHED | RESET_ON_FREE);
+        f(s.generation, std::uint32_t{ 0 }, HASHED); // bumped on free instead
+        f(s.founded_year, std::uint32_t{ 0 }, HASHED | RESET_ON_FREE);
+        f(s.names, std::string(), RESET_ON_FREE);
+        f(s.display_color_rgb, std::uint32_t{ 0 }, HASHED | RESET_ON_FREE);
+        f(s.capital, rota::map::INVALID_LOCATION_ID, HASHED | RESET_ON_FREE);
+        f(s.rebels_against, INVALID_COUNTRY_ID, HASHED | RESET_ON_FREE);
+        f(s.location_count, std::uint32_t{ 0 }, RESET_ON_FREE); // derived
+    }
 };
+static_assert(sizeof(CountryStore) == 11 * sizeof(std::vector<int>), "a new field goes in for_each_slot_field");
 
 }

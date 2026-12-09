@@ -71,7 +71,7 @@ bool touches_revolting(const rota::core::World& w, LocationID loc, CountryID own
     const auto& g = w.geography;
     const auto& politics = w.location_politics;
     const auto rebel_neighbor = [&](LocationID other) {
-        return g.kind[other] == LocationKind::Land && politics.owner_country[other] == owner && revolting[other] != 0;
+        return g.kind[other] == LocationKind::Land && politics.owner(other) == owner && revolting[other] != 0;
     };
     for (std::uint32_t i = g.neighbor_offset[loc]; i < g.neighbor_offset[loc + 1]; i++) {
         const LocationID next = g.neighbors[i];
@@ -100,7 +100,7 @@ void ignite(
     std::vector<std::uint8_t> igniting_flag(slot_count, 0);
     for (const CountryID c : igniting) igniting_flag[c] = 1;
     const auto igniting_owner = [&](LocationID loc) {
-        const CountryID c = politics.owner_country[loc];
+        const CountryID c = politics.owner(loc);
         return w.countries.is_valid(c) && igniting_flag[c] ? c : INVALID_COUNTRY_ID;
     };
 
@@ -148,7 +148,7 @@ void ignite(
         if (added.empty()) break;
         for (const LocationID loc : added) {
             revolting[loc] = 1;
-            rising[politics.owner_country[loc]] += 1;
+            rising[politics.owner(loc)] += 1;
         }
     }
 
@@ -174,7 +174,7 @@ void ignite(
         const CountryID c = igniting_owner(loc);
         if (c == INVALID_COUNTRY_ID || rebels[c] == INVALID_COUNTRY_ID) continue;
         if (revolting[loc]) {
-            w.location_politics.occupier[loc] = rebels[c];
+            set_occupier(w, loc, rebels[c]);
         }
     }
     w.render_dirty |= rota::core::DIRTY_POLITICAL;
@@ -196,10 +196,10 @@ std::vector<CountryID> rebel_sides(const rota::core::World& w) {
 bool is_front(const rota::core::World& w, LocationID loc) {
     const auto& g = w.geography;
     const auto& politics = w.location_politics;
-    const CountryID owner = politics.owner_country[loc];
+    const CountryID owner = politics.owner(loc);
     const CountryID side = politics.controller(loc);
     const auto enemy = [&](LocationID other) {
-        return g.kind[other] == LocationKind::Land && politics.owner_country[other] == owner && politics.controller(other) != side;
+        return g.kind[other] == LocationKind::Land && politics.owner(other) == owner && politics.controller(other) != side;
     };
 
     for (std::uint32_t i = g.neighbor_offset[loc]; i < g.neighbor_offset[loc + 1]; i++) {
@@ -255,16 +255,16 @@ WarYear run_civil_wars(
     std::vector<Fixed64> loyal_strength(slot_count);
     std::vector<Fixed64> rebel_strength(slot_count);
     for (LocationID loc = 0; loc < location_count; loc++) {
-        const CountryID c = politics.owner_country[loc];
+        const CountryID c = politics.owner(loc);
         if (!fighting(c)) continue;
         const Fixed64 loc_power = Fixed64(static_cast<std::int64_t>(eco.elites[loc]))
             + WAR_COMMONER_WEIGHT * static_cast<std::int64_t>(eco.commoners[loc]);
-        (politics.occupier[loc] == rebels[c] ? rebel_strength : loyal_strength)[c] += loc_power;
+        (politics.occupier(loc) == rebels[c] ? rebel_strength : loyal_strength)[c] += loc_power;
     }
 
     std::vector<LocationID> taken;
     for (LocationID loc = 0; loc < location_count; loc++) {
-        const CountryID c = politics.owner_country[loc];
+        const CountryID c = politics.owner(loc);
         if (!warring(c)) continue;
         const Fixed64 x = intensity(w, c);
         out.elite_keep[loc] = ONE - WAR_ELITE_LOSS * x;
@@ -272,7 +272,7 @@ WarYear run_civil_wars(
         if (!fighting(c)) continue; // a war no rebels could rise for is fought at court
 
         const Fixed64 fierceness = std::max(milli(250), w.location_secular_cycle.effective_radicalism[loc]);
-        const bool rebel_held = politics.occupier[loc] == rebels[c];
+        const bool rebel_held = politics.occupier(loc) == rebels[c];
         if (!is_front(w, loc)) {
             if (rebel_held) {
                 out.commoner_keep[loc] = ONE - PILLAGE_COMMONER_LOSS * fierceness;
@@ -295,21 +295,21 @@ WarYear run_civil_wars(
         }
     }
     for (const LocationID loc : taken) { // after every roll, so no front falls twice in a year
-        const CountryID c = politics.owner_country[loc];
-        politics.occupier[loc] = politics.occupier[loc] == rebels[c] ? INVALID_COUNTRY_ID : rebels[c];
+        const CountryID c = politics.owner(loc);
+        set_occupier(w, loc, politics.occupier(loc) == rebels[c] ? INVALID_COUNTRY_ID : rebels[c]);
     }
     if (!taken.empty()) w.render_dirty |= rota::core::DIRTY_POLITICAL;
 
     // The war is decided when the rebels take the capital or hold nothing
     std::vector<std::uint32_t> rebel_held(slot_count, 0);
     for (LocationID loc = 0; loc < location_count; loc++) {
-        const CountryID c = politics.owner_country[loc];
-        if (fighting(c) && politics.occupier[loc] == rebels[c]) rebel_held[c] += 1;
+        const CountryID c = politics.owner(loc);
+        if (fighting(c) && politics.occupier(loc) == rebels[c]) rebel_held[c] += 1;
     }
     for (CountryID c = 0; c < slot_count; c++) {
         if (!fighting(c)) continue;
         const LocationID capital = w.countries.capital[c];
-        const bool capital_taken = capital != rota::map::INVALID_LOCATION_ID && politics.occupier[capital] == rebels[c];
+        const bool capital_taken = capital != rota::map::INVALID_LOCATION_ID && politics.occupier(capital) == rebels[c];
         if (capital_taken || rebel_held[c] == 0) {
             mark_destroy_country(w, rebels[c]);
             out.decided.push_back(c);

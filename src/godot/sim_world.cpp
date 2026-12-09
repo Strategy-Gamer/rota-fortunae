@@ -249,7 +249,7 @@ int SimWorld::get_location_owner(
     }
 
     const rota::countries::CountryID owner =
-        world.location_politics.get_owner(
+        world.location_politics.owner(
             static_cast<rota::map::LocationID>(
                 location_id
             )
