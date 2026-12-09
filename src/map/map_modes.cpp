@@ -4,6 +4,7 @@
 #include "countries/civil_war.h"
 #include "countries/control.h"
 #include "economy/secular_cycle_system.h"
+#include "queries/location_summary.h"
 #include "utility/packed_color.h"
 
 #include <algorithm>
@@ -87,13 +88,8 @@ RGBImageData create_map_mode_palette(const rota::core::World& world, MapMode mod
 
         case MapMode::EliteOverproduction: {
             const std::vector<Fixed64> control = rota::countries::compute_control(world);
-            std::vector<Fixed64> reached_elites(world.countries.alive.size());
-            for (LocationID loc = 0; loc < world.geography.location_count(); loc++) {
-                const CountryID owner = world.location_politics.owner(loc);
-                if (world.countries.is_valid(owner)) reached_elites[owner] += control[loc] * static_cast<std::int64_t>(eco.elites[loc]);
-            }
             return paint(world, [&](LocationID loc, CountryID c) {
-                const Fixed64 positions = rota::economy::elite_positions(world, loc, control[loc], reached_elites[c]);
+                const Fixed64 positions = rota::economy::elite_positions(world, loc, control[loc], rota::queries::last_state_share(world, c), eco.elites[loc]);
                 const Fixed64 e = rota::economy::elite_overproduction_gauge(static_cast<std::int64_t>(eco.elites[loc]) / positions);
                 return ramp(e, pack_rgb(0xF5, 0xF0, 0xE6), pack_rgb(0xD2, 0x64, 0x00));
             });

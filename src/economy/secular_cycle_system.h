@@ -13,9 +13,9 @@ void run_secular_cycle(rota::core::World& world);
 // Elite positions a location's own land provides
 Fixed64 local_elite_positions(const rota::core::World& world, rota::map::LocationID location);
 
-// Positions a location's elites hold or compete for: its own plus their share of the state's, by
-// control-weighted elites (the location's control, and the sum of control x elites over its owner)
-Fixed64 elite_positions(const rota::core::World& world, rota::map::LocationID location, Fixed64 control, Fixed64 reached_country_elites);
+// Positions a location's elites hold or compete for: its own, plus the state's in proportion to its
+// control x elites (state_share is the owner's state positions per control-weighted elite)
+Fixed64 elite_positions(const rota::core::World& world, rota::map::LocationID location, Fixed64 control, Fixed64 state_share, std::int64_t elites);
 
 // FinalSim's display gauges, in [0, 1]. Read-outs only: nothing in the cycle reads them.
 Fixed64 population_pressure_gauge(std::int64_t commoners, std::int64_t capacity);

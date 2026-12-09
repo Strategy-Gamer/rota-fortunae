@@ -40,6 +40,7 @@ struct CycleRecord {
     Fixed64 resilience;          // derived state resilience against rebellion
     Fixed64 overproduction;      // elites over baseline positions
     Fixed64 felt_overproduction; // elites over funded positions
+    Fixed64 state_share;         // state positions per control-weighted elite, as the cycle shared them out
     Fixed64 army_shortfall;
     Fixed64 patronage_boost;
     Fixed64 land_reform_level;

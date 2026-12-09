@@ -4,6 +4,7 @@
 
 #include "../utility/FixedDecimal.h"
 #include "../map/geography.h"
+#include "../countries/countries.h"
 
 namespace rota::core { struct World; }
 
@@ -16,7 +17,7 @@ struct LocationSummary {
     Fixed64         wealth;
     Fixed64         wealth_per_capita;  // Derived
     Fixed64         population_density; // commoners per head of carrying capacity
-    Fixed64         elite_positions;    // its land's plus its elites' share of the owner's
+    Fixed64         elite_positions;    // its land's plus its elites' share of the owner's, as last year's cycle shared them
     Fixed64         elite_overproduction; // the E gauge for this location
     Fixed64         commoner_satisfaction;
     Fixed64         elite_satisfaction;
@@ -30,4 +31,8 @@ struct LocationSummary {
     std::int32_t    controller;         // who holds it: the owner unless occupied; -1 = unowned
 };
 LocationSummary build_location_summary(const rota::core::World& world, rota::map::LocationID loc);
+
+// The state positions per control-weighted elite that last year's cycle gave a country; zero before
+// its first year
+Fixed64 last_state_share(const rota::core::World& world, rota::countries::CountryID country);
 }

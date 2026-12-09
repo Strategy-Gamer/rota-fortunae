@@ -359,7 +359,7 @@ void satisfaction(const Pass& p) {
         // commoners judge society by their wage and its structural turmoil, elites by the positions open to them
         const std::int64_t workers = workers_at(eco, loc);
         const std::int64_t elites = eco.elites[loc];
-        const Fixed64 felt = elites / (local_elite_positions(p.w, loc) + cy.state_share * p.control[loc] * elites);
+        const Fixed64 felt = elites / elite_positions(p.w, loc, p.control[loc], cy.state_share, elites);
         const Fixed64 wage_content = std::clamp((p.wage[loc] - MISERABLE_WAGE) / (SATISFIED_WAGE - MISERABLE_WAGE), ZERO, ONE);
         const Fixed64 commoner_target = std::max(ZERO, wage_content - TURMOIL_DISCONTENT * p.w.country_state.radicalism[c]);
         const Fixed64 elite_target = std::clamp(ONE - ELITE_DISCONTENT * (felt - ONE), ZERO, ONE);
@@ -406,7 +406,7 @@ void crisis_effects_and_elites(const Pass& p, const rc::WarYear& war) {
         // workers and positions as the economy and budget saw them, before this year's conflicts
         const std::int64_t workers = workers_at(eco, loc);
         const std::int64_t elites_before = eco.elites[loc];
-        const Fixed64 positions = local_elite_positions(p.w, loc) + cy.state_share * p.control[loc] * elites_before;
+        const Fixed64 positions = elite_positions(p.w, loc, p.control[loc], cy.state_share, elites_before);
 
         const std::int64_t commoners = eco.commoners[loc];
         const Fixed64 commoner_keep = cy.commoner_keep * war.commoner_keep[loc];
@@ -471,12 +471,8 @@ Fixed64 local_elite_positions(const rota::core::World& world, LocationID loc) {
     return base;
 }
 
-Fixed64 elite_positions(const rota::core::World& world, LocationID loc, Fixed64 control, Fixed64 reached_country_elites) {
-    const Fixed64 local = local_elite_positions(world, loc);
-    const CountryID owner = world.location_politics.owner(loc);
-    if (!world.countries.is_valid(owner) || reached_country_elites <= ZERO) return local;
-    const std::int64_t elites = world.location_economy.elites[loc];
-    return local + world.country_state.state_positions[owner] * (control * elites / reached_country_elites);
+Fixed64 elite_positions(const rota::core::World& world, LocationID loc, Fixed64 control, Fixed64 state_share, std::int64_t elites) {
+    return local_elite_positions(world, loc) + state_share * control * elites;
 }
 
 Fixed64 population_pressure_gauge(std::int64_t commoners, std::int64_t capacity) {
@@ -568,6 +564,7 @@ void run_secular_cycle(rota::core::World& world) {
         r.resilience = cy.resilience;
         r.overproduction = cy.overproduction;
         r.felt_overproduction = cy.felt_overproduction;
+        r.state_share = cy.state_share;
         r.army_shortfall = cy.army_shortfall;
         r.patronage_boost = world.country_state.patronage_boost[c];
         r.land_reform_level = world.country_state.land_reform_level[c];

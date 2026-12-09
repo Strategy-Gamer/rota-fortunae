@@ -378,8 +378,7 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
         const Fixed64 e_sat = cyc.elite_satisfaction[loc];
         const Fixed64 c_dis = ONE - c_sat;
         const Fixed64 e_dis = ONE - e_sat;
-        const Fixed64 local_pos = rota::economy::local_elite_positions(w, loc);
-        const Fixed64 felt = elites / (local_pos + in.state_share[c] * in.control[loc] * elites);
+        const Fixed64 felt = elites / rota::economy::elite_positions(w, loc, in.control[loc], in.state_share[c], elites);
         const Fixed64 wage = in.wage[loc];
         const Fixed64 legit = state.legitimacy[c];
 

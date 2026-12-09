@@ -6,18 +6,18 @@
 
 namespace rota::queries {
 
+Fixed64 last_state_share(const rota::core::World& world, rota::countries::CountryID country) {
+    const auto& ledger = world.cycle_ledger.countries;
+    return world.countries.is_valid(country) && country < ledger.size() ? ledger[country].state_share : Fixed64();
+}
+
 LocationSummary build_location_summary(const rota::core::World& world, rota::map::LocationID loc){
     const auto& eco = world.location_economy;
     const auto& cyc = world.location_secular_cycle;
     const rota::countries::CountryID owner = world.location_politics.owner(loc);
 
     const std::vector<Fixed64> control = rota::countries::compute_control(world);
-    Fixed64 reached_elites;
-    if (world.countries.is_valid(owner)) {
-        for (rota::map::LocationID other = 0; other < world.geography.location_count(); other++) {
-            if (world.location_politics.owner(other) == owner) reached_elites += control[other] * static_cast<std::int64_t>(eco.elites[other]);
-        }
-    }
+    const Fixed64 state_share = last_state_share(world, owner);
 
     LocationSummary s;
     s.commoners          = eco.commoners[loc];
@@ -29,7 +29,7 @@ LocationSummary build_location_summary(const rota::core::World& world, rota::map
         : Fixed64();
     s.capacity           = eco.capacity[loc];
     s.population_density = Fixed64(static_cast<std::int64_t>(s.commoners)) / static_cast<std::int64_t>(s.capacity);
-    s.elite_positions    = rota::economy::elite_positions(world, loc, control[loc], reached_elites);
+    s.elite_positions    = rota::economy::elite_positions(world, loc, control[loc], state_share, eco.elites[loc]);
     s.elite_overproduction = rota::economy::elite_overproduction_gauge(
         static_cast<std::int64_t>(s.elites) / s.elite_positions);
     s.commoner_satisfaction = cyc.commoner_satisfaction[loc];
