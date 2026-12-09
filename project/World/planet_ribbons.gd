@@ -8,12 +8,14 @@ extends RefCounted
 
 const ROADS_MAX_BAND := 3        # the coarsest tiles roads and railways are built in
 const ROADS_MAX_LEVEL := 9       # symbol levels that draw them; the ribbon shader thins them out before
+const RIVERS_GONE_MPP := 10000.0 # mirrors rf_ribbon.gdshaderinc: zoomed out past this, rivers draw nothing
 
 var planet                       # PlanetWorld
 var scenario: RID
 var materials: Array = []        # material RID per ribbon shader `what`: rivers, roads, railways
 var max_tiles := 700
 var max_in_flight := 3           # pages share the low-priority threads, and the ground comes first
+var apply_budget_ms := 3.0
 var origin_x := 0.0
 var origin_z := 0.0
 
@@ -29,6 +31,9 @@ var _bands := {}                 # what -> the band of its tiles the view wants
 var _frame := 0
 var _ranges := PackedInt64Array() # per kind wanted: what, band, i0, i1, j0, j1 of the last update
 var _quiet := false              # the last update had every tile it wanted, and nothing is in flight
+var _need_scan := true
+var _want: Array = []
+var _want_idx := 0
 var worked := false              # this frame's update did more than find nothing changed
 
 # diagnostics
@@ -43,9 +48,11 @@ static func key_of(what: int, band: int, tx: int, tz: int) -> int:
 func band_for(view_width: float) -> int:
 	return clampi(roundi(log(maxf(view_width / 3.0 / planet.ribbon_tile_size(0), 1e-6)) / log(4.0)), 0, planet.ribbon_bands() - 1)
 
-func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
+func update(x0: float, z0: float, x1: float, z1: float, level: int, mpp: float = 0.0) -> void:
 	var view_band := band_for(x1 - x0)
-	var bands := {0: view_band}
+	var bands := {}
+	if mpp < RIVERS_GONE_MPP:
+		bands[0] = view_band
 	if level <= ROADS_MAX_LEVEL:
 		bands[1] = mini(view_band, ROADS_MAX_BAND)
 		bands[2] = bands[1]
@@ -60,27 +67,39 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 		var j1 := mini(floori((z1 + margin) / size), ceili(planet.depth_m() / size) - 1)
 		i1 = mini(i1, i0 + ceili(planet.width_m() / size) - 1)
 		ranges.append_array([what, band, i0, i1, j0, j1])
-	worked = not _quiet or ranges != _ranges
-	if not worked:
+	var ranges_changed := ranges != _ranges
+	if not _need_scan and not ranges_changed and _quiet:
+		worked = false
 		return
-	_ranges = ranges
-	_frame += 1
-	_bands = bands
-	_needed.clear()
-	for r in range(0, ranges.size(), 6):
-		for j in range(ranges[r + 4], ranges[r + 5] + 1):
-			for i in range(ranges[r + 2], ranges[r + 3] + 1):
-				_needed[key_of(ranges[r], ranges[r + 1], i, j)] = [ranges[r], ranges[r + 1], i, j]
+	var applied_before := builds
+	if _need_scan or ranges_changed:
+		_ranges = ranges
+		_need_scan = false
+		_frame += 1
+		_bands = bands
+		_needed.clear()
+		_want.clear()
+		_want_idx = 0
+		for r in range(0, ranges.size(), 6):
+			for j in range(ranges[r + 4], ranges[r + 5] + 1):
+				for i in range(ranges[r + 2], ranges[r + 3] + 1):
+					var key := key_of(ranges[r], ranges[r + 1], i, j)
+					_needed[key] = [ranges[r], ranges[r + 1], i, j]
+					if not _tiles.has(key) or _stale.has(key):
+						_want.append(key)
 	_apply_results()
-	for key in _needed:
-		if _pending.size() >= max_in_flight:
-			break
-		if (not _tiles.has(key) or _stale.has(key)) and not _pending.has(key):
+	while _want_idx < _want.size() and _pending.size() < max_in_flight:
+		var key: int = _want[_want_idx]
+		_want_idx += 1
+		if (not _tiles.has(key) or _stale.has(key)) and not _pending.has(key) and _needed.has(key):
 			var v: Array = _needed[key]
 			_pending[key] = WorkerThreadPool.add_task(_build.bind(key, v[0], v[1], v[2], v[3]))
-	_update_visibility()
-	_evict()
-	_quiet = _pending.is_empty()
+	var changed := ranges_changed or builds != applied_before
+	if changed:
+		_update_visibility()
+		_evict()
+	_quiet = _want_idx >= _want.size() and _pending.is_empty()
+	worked = changed
 
 func _build(key: int, what: int, band: int, tx: int, tz: int) -> void:
 	var t := Time.get_ticks_usec()
@@ -91,7 +110,8 @@ func _build(key: int, what: int, band: int, tx: int, tz: int) -> void:
 	_mutex.unlock()
 
 func _apply_results() -> void:
-	while true:
+	var start := Time.get_ticks_usec()
+	while (Time.get_ticks_usec() - start) / 1000.0 < apply_budget_ms:
 		_mutex.lock()
 		var r = _results.pop_front() if not _results.is_empty() else null
 		_mutex.unlock()
@@ -104,6 +124,7 @@ func _apply_results() -> void:
 		build_ms += r[3]
 		if _redo.has(key):
 			_redo.erase(key)
+			_need_scan = true
 			continue
 		_free_tile(key)
 		_stale.erase(key)
@@ -182,6 +203,7 @@ func set_origin(x: float, z: float) -> void:
 ## Marks tiles the world rectangles reach out of date. Returns how many cached or in-flight tiles they reached.
 func invalidate(rects: Array[Rect2]) -> int:
 	_quiet = false
+	_need_scan = true
 	var w: float = planet.width_m()
 	var reach: float = planet.ribbon_reach()
 	var box := rects[0]
@@ -225,6 +247,9 @@ func wait_idle() -> void:
 func clear() -> void:
 	wait_idle()
 	_quiet = false
+	_need_scan = true
+	_want.clear()
+	_want_idx = 0
 	for key in _tiles.keys():
 		_free_tile(key)
 

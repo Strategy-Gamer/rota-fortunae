@@ -10,6 +10,7 @@ const float REF_MPP = 96.0;
 const float UNIT_PX = 8.0;
 const float SHRINK = 0.25;
 
+#ifndef RF_OUTLINE
 varying vec3 v_tint;
 varying vec3 v_wall;
 varying float v_lit;
@@ -19,15 +20,9 @@ varying float v_swing;
 varying float v_hash;
 varying vec3 v_wnormal;
 varying vec2 v_size;
+#endif
 
 void vertex() {
-	v_hash = fract(INSTANCE_CUSTOM.x);
-	v_tint = unpack_rgb(INSTANCE_CUSTOM.z);
-	v_lit = unpack_extra(INSTANCE_CUSTOM.z);
-	v_wall = unpack_rgb(INSTANCE_CUSTOM.w);
-	v_temp = unpack_extra(INSTANCE_CUSTOM.w) * 40.0 - 10.0;
-	v_season = season_at(MODEL_MATRIX[3].z);
-	v_swing = rf_temp_swing(MODEL_MATRIX[3].xz);
 	float scale = INSTANCE_CUSTOM.y;
 	if (scale < 0.0) {
 		// a planet settlement's building: it and its offset from the settlement's anchor scale with the view,
@@ -44,9 +39,18 @@ void vertex() {
 		float rise = rf_hw(at + shift, rf_mpp * 2.0).x - rf_hw(at, rf_mpp * 2.0).x;
 		VERTEX = VERTEX * f + inverse(mat3(MODEL_MATRIX)) * vec3(shift.x, rise * rf_exag, shift.y);
 	}
-	v_size = vec2(max(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[2].xyz)), MODEL_MATRIX[1].y) / max(scale, 1.0);
 	VERTEX.y += MODEL_MATRIX[3].y * (rf_exag - 1.0) / max(MODEL_MATRIX[1].y, 1e-4);
+#ifndef RF_OUTLINE
+	v_hash = fract(INSTANCE_CUSTOM.x);
+	v_tint = unpack_rgb(INSTANCE_CUSTOM.z);
+	v_lit = unpack_extra(INSTANCE_CUSTOM.z);
+	v_wall = unpack_rgb(INSTANCE_CUSTOM.w);
+	v_temp = unpack_extra(INSTANCE_CUSTOM.w) * 40.0 - 10.0;
+	v_season = season_at(MODEL_MATRIX[3].z);
+	v_swing = rf_temp_swing(MODEL_MATRIX[3].xz);
+	v_size = vec2(max(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[2].xyz)), MODEL_MATRIX[1].y) / max(scale, 1.0);
 	v_wnormal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+#endif
 }
 
 #ifdef RF_OUTLINE

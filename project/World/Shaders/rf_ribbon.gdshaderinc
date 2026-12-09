@@ -4,6 +4,7 @@
 
 uniform float rf_symbol_level = 0.0;
 uniform int what = 1; // 0 rivers, 1 roads, 2 railways
+uniform vec3 rf_flat_light = vec3(1.0); // ambient + sun * band(sun_dir.y), for unshaded ribbons
 
 const float RIVER_WIDE_KM2 = 4000.0; // drainage at which a river is drawn two pixels wide
 const float RIVERS_THIN_MPP = 4000.0; // zoomed out past this, rivers start to drop out
@@ -92,6 +93,10 @@ void fragment() {
 			col = mix(vec3(0.25, 0.24, 0.26), vec3(0.86, 0.84, 0.80), step(0.5, fract(v_dist / (px * 6.0))));
 		}
 	}
+#ifdef RF_UNSHADED
+	ALBEDO = to_linear(col) * rf_flat_light;
+#else
 	ALBEDO = to_linear(col);
 	SPECULAR = 0.0;
+#endif
 }

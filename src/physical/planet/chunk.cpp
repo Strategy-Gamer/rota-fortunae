@@ -51,7 +51,18 @@ public:
     }
     float height(double x, double z) const override { return hw(x, z, 0); }
     float water_level(double x, double z) const { return hw(x, z, 1); }
-    bool water(double x, double z) const { return hw(x, z, 0) < hw(x, z, 1) + 0.3f; }
+    std::pair<float, float> hw_pair(double x, double z) const {
+        Tap q = tap(x, z);
+        auto ch = [&](int c) {
+            auto at = [&](std::size_t o) { return q.page->hw[o * 2 + static_cast<std::size_t>(c)]; };
+            return lerp(lerp(at(q.o00), at(q.o10), q.tx), lerp(at(q.o01), at(q.o11), q.tx), q.tz);
+        };
+        return { ch(0), ch(1) };
+    }
+    bool water(double x, double z) const {
+        const auto [h, wl] = hw_pair(x, z);
+        return h < wl + 0.3f;
+    }
 
 private:
     struct Tap {
@@ -422,30 +433,59 @@ Ribbon Planet::ribbon_tile(int what, int band, int tx, int tz) {
 }
 
 std::vector<Label> Planet::labels(double x0, double z0, double x1, double z1, int k, int page_level, double mpp, int max_count) {
-    std::vector<Place> seats;
-    seats_in(x0, z0, x1, z1, seats);
-    std::vector<Label> out;
+    const Params p = params();
+    const float town_people = p.town_people;
+    const float min_pop = town_people * static_cast<float>(std::pow(zoom_out(std::max(k - SHOW_LEAD, 0)), SHOW_GROWTH));
     const double unit_px = UNIT_PX * std::pow(std::max(mpp / REF_MPP, 1.0), -SHRINK);
-    const float town_people = params().town_people;
-    for (const Place& s : seats) {
-        if (!shown_at(s.population, k, town_people)) continue;
-        int last = k;
-        while (last < 2 * MAX_SYMBOL_LEVEL && shown_at(s.population, last + 1, town_people)) ++last;  // past the last level too, to rank the largest
-        const double r = std::sqrt(buildings_at(s.population, k) / PI_F) + 0.5;
-        out.push_back({ locs_[s.location].name, s.x, s.z, 0.f, s.population, s.location, last - k, static_cast<float>(r * unit_px) });
+    std::vector<Label> out;
+    const int bins_x = W_ / 16;
+    const double bin_m = 16.0 * PIXEL_M;
+    const int bx0 = static_cast<int>(std::floor(x0 / bin_m)), bx1 = static_cast<int>(std::floor(x1 / bin_m));
+    const int bz0 = std::max(0, static_cast<int>(std::floor(z0 / bin_m))), bz1 = std::min((H_ - 1) / 16, static_cast<int>(std::floor(z1 / bin_m)));
+    {
+        std::shared_lock lock(state_mutex_);
+        for (int bz = bz0; bz <= bz1; ++bz) {
+            for (int bx = bx0; bx <= bx1; ++bx) {
+                const int wb = ((bx % bins_x) + bins_x) % bins_x;
+                const auto it = seat_bins_.find(static_cast<std::uint32_t>(bz) * 4096U + static_cast<std::uint32_t>(wb));
+                if (it == seat_bins_.end()) continue;
+                const double xshift = (bx - wb) * bin_m;
+                for (const std::uint32_t l : it->second) {
+                    const float pop = state_[l].population * urban_share(state_[l]);
+                    if (pop < min_pop) continue;
+                    const LocationGeo& g = locs_[l];
+                    const double sx = g.seat_x + xshift, sz = g.seat_z;
+                    if (sx < x0 || sx >= x1 || sz < z0 || sz >= z1) continue;
+                    if (buildings_at(pop, k) < 1.f) continue;
+                    int last = k;
+                    while (last < 2 * MAX_SYMBOL_LEVEL && shown_at(pop, last + 1, town_people)) ++last;
+                    const double r = std::sqrt(buildings_at(pop, k) / PI_F) + 0.5;
+                    out.push_back({ g.name, sx, sz, 0.f, pop, l, last - k, static_cast<float>(r * unit_px) });
+                }
+            }
+        }
     }
     std::sort(out.begin(), out.end(), [](const Label& a, const Label& b) { return a.population > b.population || (a.population == b.population && a.location < b.location); });
     if (static_cast<int>(out.size()) > max_count) out.resize(static_cast<std::size_t>(max_count));
-    for (Label& l : out) {
-        const auto [h, wl] = drawn_ground(l.x, l.z, page_level);
-        l.y = std::max(h, wl);
+    const int first = std::clamp(page_level, 0, PAGE_LEVELS - 1);
+    std::vector<int> lvls(out.size());
+    {
+        std::lock_guard lock(page_mutex_);
+        for (std::size_t i = 0; i < out.size(); ++i) lvls[i] = made_level_locked(out[i].x, out[i].z, first);
+    }
+    std::vector<PageGround> grounds;
+    grounds.reserve(static_cast<std::size_t>(PAGE_LEVELS - first));
+    for (int l = first; l < PAGE_LEVELS; ++l) grounds.emplace_back(*this, l, true);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const auto [h, wl] = grounds[static_cast<std::size_t>(lvls[i] - first)].hw_pair(out[i].x, out[i].z);
+        out[i].y = std::max(h, wl);
     }
     return out;
 }
 
 std::pair<float, float> Planet::drawn_ground(double x, double z, int level) {
     PageGround g(*this, made_level(x, z, level), true);  // labels and picking run on the main thread
-    return { g.height(x, z), g.water_level(x, z) };
+    return g.hw_pair(x, z);
 }
 
 bool Planet::ray_ground(const std::array<double, 3>& o, const std::array<double, 3>& d, float exag, int level, double step, float top,

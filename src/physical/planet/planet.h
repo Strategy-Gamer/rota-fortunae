@@ -183,6 +183,7 @@ public:
     void set_era(float era);
     Params params() const;
     void set_params(const Params& p);   // clears every derived cache; the whole view regenerates
+    std::uint64_t params_version() const { return params_version_.load(std::memory_order_relaxed); }
 
     // Generation, safe from any thread.
     std::shared_ptr<const PageData> page(int level, int px, int pz);
@@ -199,6 +200,7 @@ public:
     // The finest page level from level up whose page under (x, z) is already made: what the view
     // draws there while finer pages stream in.
     int made_level(double x, double z, int level);
+    int made_level_locked(double x, double z, int level);
     // The ground as drawn at a page level (height, water surface), read from the pages already made.
     std::pair<float, float> drawn_ground(double x, double z, int level);
     // Where a ray first meets that ground, the ray's y and the ground's scaled by exag; the march

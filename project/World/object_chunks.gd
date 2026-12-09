@@ -20,6 +20,7 @@ var apply_budget_ms := 4.0
 var level := 0
 var wrap_width := 0.0           # metres around the world
 var reach := PackedFloat64Array()  # per level, how far past a chunk its content reads
+var _chunk_sizes := PackedFloat64Array()
 var origin_x := 0.0             # world position drawn at the render origin
 var origin_z := 0.0
 
@@ -34,6 +35,8 @@ var _prev_level := -1
 var _frame := 0
 var _view := Vector4i(0, 0, -1, -1)  # chunk range of the last set_view; empty after want_nothing
 var _quiet := false             # settled, and nothing has changed since
+var _view_dirty := true
+var _fading := false
 var worked := false             # this frame's update did more than find nothing changed
 var build_ms_total := 0.0
 var builds := 0
@@ -54,15 +57,18 @@ func setup(w: PlanetWorld, scen: RID, archetype_meshes: Array, shadows: Array) -
 	casts_shadow = shadows
 	wrap_width = w.width_m()
 	reach.clear()
+	_chunk_sizes.clear()
 	for k in w.max_level() + 1:
 		reach.append(w.chunk_reach(k))
+		_chunk_sizes.append(w.chunk_size(k))
 
 func set_view(lvl: int, rect: Rect2) -> void:
-	if lvl != level:
+	var lvl_changed := lvl != level
+	if lvl_changed:
 		_prev_level = level
 		level = lvl
 		_quiet = false
-	var size: float = world.chunk_size(level)
+	var size: float = _chunk_sizes[level]
 	var margin := size * 0.5
 	var x0 := floori((origin_x + rect.position.x - margin) / size)
 	var x1 := floori((origin_x + rect.end.x + margin) / size)
@@ -72,10 +78,11 @@ func set_view(lvl: int, rect: Rect2) -> void:
 	z0 = maxi(z0, 0)
 	z1 = mini(z1, int(world.depth_m() / size))
 	var view := Vector4i(x0, z0, x1, z1)
-	if view == _view and _quiet:
+	if not lvl_changed and view == _view:
 		return
 	_view = view
 	_quiet = false
+	_view_dirty = true
 	_needed.clear()
 	for cz in range(z0, z1 + 1):
 		for cx in range(x0, x1 + 1):
@@ -87,18 +94,27 @@ func want_nothing() -> void:
 		return
 	_view = Vector4i(0, 0, -1, -1)
 	_quiet = false
+	_view_dirty = true
 	_needed.clear()
 
 func update(delta: float) -> void:
-	worked = not _quiet
-	if not worked:
+	if _quiet:
+		worked = false
 		return
 	_frame += 1
+	var builds_before := builds
 	_apply_results()
-	_request_builds()
-	_update_fades(delta)
-	_evict()
+	var applied := builds != builds_before
+	if _view_dirty or applied or _pending.size() < max_builds_in_flight:
+		_request_builds()
+	var did_fade := false
+	if _view_dirty or applied or _fading:
+		_update_fades(delta)
+		_evict()
+		_view_dirty = false
+		did_fade = true
 	_quiet = settled
+	worked = applied or did_fade
 
 func _request_builds() -> void:
 	# nearest-first is unnecessary at these chunk counts; stale chunks after missing ones
@@ -161,7 +177,7 @@ func _apply_results() -> void:
 
 # An item is [multimesh, instance].
 func _make_item(c: Dictionary, a: int, buf: PackedFloat32Array) -> Array:
-	var size: float = world.chunk_size(c.level)
+	var size: float = _chunk_sizes[c.level]
 	var mm := RenderingServer.multimesh_create()
 	RenderingServer.multimesh_set_mesh(mm, meshes[a])
 	RenderingServer.multimesh_allocate_data(mm, buf.size() / 16, RenderingServer.MULTIMESH_TRANSFORM_3D, false, true)
@@ -184,7 +200,7 @@ func set_origin(x: float, z: float) -> void:
 	origin_z = z
 	for key in _chunks:
 		var c: Dictionary = _chunks[key]
-		var t := _corner_transform(c, world.chunk_size(c.level))
+		var t := _corner_transform(c, _chunk_sizes[c.level])
 		for it in c.items:
 			RenderingServer.instance_set_transform(it[1], t)
 
@@ -201,6 +217,7 @@ func _update_fades(delta: float) -> void:
 	instances_visible = 0
 	chunks_visible = 0
 	settled = covered and _pending.is_empty()
+	_fading = false
 	for key in _chunks:
 		var c: Dictionary = _chunks[key]
 		var target := 0.0
@@ -211,7 +228,10 @@ func _update_fades(delta: float) -> void:
 		if _needed.has(key):
 			c.used = _frame
 		c.fade = move_toward(c.fade, target, step)
-		if c.fade != target or c.stale and _needed.has(key):
+		if c.fade != target:
+			_fading = true
+			settled = false
+		elif c.stale and _needed.has(key):
 			settled = false
 		if c.fade != c.shown:
 			var visible: bool = c.fade > 0.0
@@ -249,6 +269,7 @@ func _free_chunk(c: Dictionary) -> void:
 ## Returns how many cached or in-flight chunks they reach.
 func invalidate(rects: Array) -> int:
 	_quiet = false
+	_view_dirty = true
 	var n := 0
 	var box: Rect2 = rects[0]
 	for r: Rect2 in rects:
@@ -292,6 +313,8 @@ func clear() -> void:
 	_results.clear()
 	_mutex.unlock()
 	_quiet = false
+	_view_dirty = true
+	_fading = false
 	for key in _chunks:
 		_free_chunk(_chunks[key])
 	_chunks.clear()

@@ -25,6 +25,9 @@ var _levels := 0
 var _top := 0
 var window_x := PackedInt32Array()  # per level, table columns: a divisor of its pages around the world, so pages across the date line never share a slot
 var _reach := PackedFloat64Array()  # per level: how far past a page its content reads
+var _page_sizes := PackedFloat64Array()
+var _pages_x := PackedInt32Array()
+var _pages_z := PackedInt32Array()
 var _table: Image
 var _table_dirty := false
 var _slot_key := PackedInt64Array()  # table slot -> key of the page it points at, -1 if none
@@ -39,7 +42,10 @@ var _results: Array = []
 var _mutex := Mutex.new()
 var _frame := 0
 var _victims: Array = []
-var _victims_frame := -1
+var _want: Array = []
+var _want_idx := 0
+var _last_level := -1
+var _need_scan := true
 var _base: Array = []                # keys of the top level
 var _base_ready := false
 var _ranges := PackedInt64Array()    # per wanted level: level, i0, i1, j0, j1 of the last update
@@ -71,14 +77,21 @@ func setup(p) -> void:
 	_top = _levels - 1
 	_reach.clear()
 	window_x.clear()
+	_page_sizes.clear()
+	_pages_x.clear()
+	_pages_z.clear()
 	for l in _levels:
 		_reach.append(planet.page_reach(l))
+		_page_sizes.append(planet.page_size(l))
+		var nx: int = planet.pages_x(l)
+		_pages_x.append(nx)
+		_pages_z.append(planet.pages_z(l))
 		var w := WINDOW
-		while planet.pages_x(l) % w != 0:
+		while nx % w != 0:
 			w -= 1
 		window_x.append(w)
 	var side: int = planet.page_side()
-	var blank_hw := Image.create_empty(side, side, false, Image.FORMAT_RGF)
+	var blank_hw := Image.create_empty(side, side, false, Image.FORMAT_RGBAH)
 	var blank := Image.create_empty(side, side, false, Image.FORMAT_RGBA8)
 	var hw_images: Array[Image] = []
 	var images: Array[Image] = []
@@ -110,6 +123,10 @@ func setup(p) -> void:
 			_base.append(key_of(_top, px, pz))
 	_base_ready = false
 	_quiet = false
+	_need_scan = true
+	_want.clear()
+	_want_idx = 0
+	_victims.clear()
 
 ## True once the whole coarsest level is resident: from then on every point of the map draws, as
 ## base pages are never evicted.
@@ -124,85 +141,92 @@ func base_ready() -> bool:
 func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 	var ranges := PackedInt64Array()
 	for l in range(mini(level + COARSER_LEVELS, _top - 1), level - 1, -1):
-		var size: float = planet.page_size(l)
+		var size: float = _page_sizes[l]
 		var ring := RING if l == level else 0
 		var i0 := floori(x0 / size) - ring
 		var i1 := floori(x1 / size) + ring
 		var j0 := maxi(floori(z0 / size) - ring, 0)
-		var j1 := mini(floori(z1 / size) + ring, planet.pages_z(l) - 1)
-		i1 = mini(i1, i0 + planet.pages_x(l) - 1)
+		var j1 := mini(floori(z1 / size) + ring, _pages_z[l] - 1)
+		i1 = mini(i1, i0 + _pages_x[l] - 1)
 		ranges.append_array([l, i0, i1, j0, j1])
-	worked = not _quiet or ranges != _ranges
-	if not worked:
+	var ranges_changed := ranges != _ranges or level != _last_level
+	if not _need_scan and not ranges_changed and _quiet:
+		worked = false
 		return
-	_ranges = ranges
-	_frame += 1
-	var want: Array = []
-	var stale_base: Array = []           # still drawing, so refreshed after the view's own pages
-	if not base_ready() or _stale_base():
-		for key in _base:
-			var layer: int = _layer_of.get(key, -1)
-			if layer < 0:
-				want.append(key)
-				continue
-			_point(key, layer)
-			if _stale.has(key):
-				stale_base.append(key)
-	var cx := (x0 + x1) * 0.5
-	var cz := (z0 + z1) * 0.5
-	var now := Time.get_ticks_usec()
-	_wanted.clear()
-	needed = 0
-	needed_level = 0
-	missing = 0
-	outdated = 0
-	for r in range(0, ranges.size(), 5):
-		var l := ranges[r]
-		var i0 := ranges[r + 1]
-		var i1 := ranges[r + 2]
-		var j0 := ranges[r + 3]
-		var j1 := ranges[r + 4]
-		var size: float = planet.page_size(l)
-		var nx: int = planet.pages_x(l)
-		var near: Array = []
-		for j in range(j0, j1 + 1):
-			for i in range(i0, i1 + 1):
-				var key := key_of(l, posmod(i, nx), j)
-				needed += 1
-				_wanted[key] = true
-				if l == level:
-					needed_level += 1
+	var uploaded_before := uploads
+	if _need_scan or ranges_changed or not base_ready():
+		_ranges = ranges
+		_last_level = level
+		_need_scan = false
+		_frame += 1
+		_want.clear()
+		_want_idx = 0
+		var stale_base: Array = []           # still drawing, so refreshed after the view's own pages
+		if not base_ready() or _stale_base():
+			for key in _base:
 				var layer: int = _layer_of.get(key, -1)
-				if layer >= 0:
-					_used[layer] = _frame
-					_point(key, layer)
-					if not _stale.has(key):
-						continue
-					outdated += 1
-				elif l == level:
-					missing += 1
-					if not _missing_since.has(key):
-						_missing_since[key] = now
-				var dx := (i + 0.5) * size - cx
-				var dz := (j + 0.5) * size - cz
-				near.append([dx * dx + dz * dz, key])
-		near.sort()
-		for e in near:
-			want.append(e[1])
-	if level + COARSER_LEVELS >= _top:
-		outdated += stale_base.size()  # the coarsest level is one the view draws
-	want.append_array(stale_base)
-	for key in _missing_since.keys():
-		if not _wanted.has(key):
-			_missing_since.erase(key)
+				if layer < 0:
+					_want.append(key)
+					continue
+				_point(key, layer)
+				if _stale.has(key):
+					stale_base.append(key)
+		var cx := (x0 + x1) * 0.5
+		var cz := (z0 + z1) * 0.5
+		var now := Time.get_ticks_usec()
+		_wanted.clear()
+		needed = 0
+		needed_level = 0
+		missing = 0
+		outdated = 0
+		for r in range(0, ranges.size(), 5):
+			var l := ranges[r]
+			var i0 := ranges[r + 1]
+			var i1 := ranges[r + 2]
+			var j0 := ranges[r + 3]
+			var j1 := ranges[r + 4]
+			var size: float = _page_sizes[l]
+			var nx: int = _pages_x[l]
+			var near: Array = []
+			for j in range(j0, j1 + 1):
+				for i in range(i0, i1 + 1):
+					var key := key_of(l, posmod(i, nx), j)
+					needed += 1
+					_wanted[key] = true
+					if l == level:
+						needed_level += 1
+					var layer: int = _layer_of.get(key, -1)
+					if layer >= 0:
+						_used[layer] = _frame
+						_point(key, layer)
+						if not _stale.has(key):
+							continue
+						outdated += 1
+					elif l == level:
+						missing += 1
+						if not _missing_since.has(key):
+							_missing_since[key] = now
+					var dx := (i + 0.5) * size - cx
+					var dz := (j + 0.5) * size - cz
+					near.append([dx * dx + dz * dz, key])
+			near.sort()
+			for e in near:
+				_want.append(e[1])
+		if level + COARSER_LEVELS >= _top:
+			outdated += stale_base.size()  # the coarsest level is one the view draws
+		_want.append_array(stale_base)
+		for key in _missing_since.keys():
+			if not _wanted.has(key):
+				_missing_since.erase(key)
 	_apply_results()
-	for key in want:
-		if _pending.size() >= max_in_flight:
-			break
+	while _want_idx < _want.size() and _pending.size() < max_in_flight:
+		var key: int = _want[_want_idx]
+		_want_idx += 1
 		# a result applied above may have made it resident
 		if not _pending.has(key) and (not _layer_of.has(key) or _stale.has(key)):
 			_request(key)
-	_quiet = want.is_empty() and _pending.is_empty()
+	_quiet = _want_idx >= _want.size() and _pending.is_empty() and base_ready()
+	worked = ranges_changed or uploads != uploaded_before or _table_dirty
 	if _table_dirty:
 		table.update(_table)
 		_table_dirty = false
@@ -240,18 +264,20 @@ func _apply_results() -> void:
 		generate_ms += r[2]
 		if _redo.has(key):
 			_redo.erase(key)
+			_need_scan = true
 			continue
 		var images: Array = r[1]
 		if images.is_empty():
 			continue
 		var layer: int = _layer_of.get(key, -1)
-		if layer < 0:
+		var was_resident := layer >= 0
+		if not was_resident:
 			layer = _allocate()
 			if layer < 0:
 				continue
 			_layer_of[key] = layer
 			_key_at[layer] = key
-		_used[layer] = maxi(_used[layer], _frame - 1)
+		_used[layer] = _frame if _wanted.has(key) else maxi(_used[layer], _frame - 1)
 		var t := Time.get_ticks_usec()
 		hw.update_layer(images[0], layer)
 		layer_a.update_layer(images[1], layer)
@@ -259,8 +285,13 @@ func _apply_results() -> void:
 		layer_c.update_layer(images[3], layer)
 		upload_ms += (Time.get_ticks_usec() - t) / 1000.0
 		uploads += 1
+		var was_stale := _stale.has(key)
 		_stale.erase(key)
 		_point(key, layer)
+		if not was_resident and _wanted.has(key) and (key >> 40) == _last_level:
+			missing = maxi(0, missing - 1)
+		if was_stale and (_wanted.has(key) or ((key >> 40) == _top and _last_level + COARSER_LEVELS >= _top)):
+			outdated = maxi(0, outdated - 1)
 		if not _wanted.has(key) and (key >> 40) != _top:
 			wasted += 1
 		if _missing_since.has(key):
@@ -271,20 +302,20 @@ func _apply_results() -> void:
 func _allocate() -> int:
 	if not _free.is_empty():
 		return _free.pop_back()
-	if _victims_frame != _frame:
-		_victims_frame = _frame
-		_victims.clear()
+	for pass_i in 2:
+		while not _victims.is_empty():
+			var layer: int = _victims.pop_back() % LAYERS
+			if _key_at[layer] >= 0 and _used[layer] < _frame:
+				_evict(layer)
+				return layer
+		if pass_i == 1:
+			break
 		for layer in LAYERS:
 			var key := _key_at[layer]
 			if key >= 0 and _used[layer] < _frame and (key >> 40) != _top:
 				_victims.append(_used[layer] * LAYERS + layer)
 		_victims.sort()
 		_victims.reverse()
-	while not _victims.is_empty():
-		var layer: int = _victims.pop_back() % LAYERS
-		if _key_at[layer] >= 0 and _used[layer] < _frame:
-			_evict(layer)
-			return layer
 	return -1
 
 func _evict(layer: int) -> void:
@@ -316,6 +347,7 @@ func _point(key: int, layer: int) -> void:
 ## arrive. Returns how many resident or in-flight pages they reached.
 func invalidate(rects: Array[Rect2]) -> int:
 	_quiet = false
+	_need_scan = true
 	var w: float = planet.width_m()
 	var box := rects[0]
 	for r in rects:
@@ -333,7 +365,7 @@ func invalidate(rects: Array[Rect2]) -> int:
 
 ## Whether a page, widened by how far its content reads (PlanetWorld.page_reach), meets any rectangle.
 func _touches(key: int, rects: Array[Rect2], box: Rect2, w: float) -> bool:
-	var size: float = planet.page_size(key >> 40)
+	var size: float = _page_sizes[key >> 40]
 	var page := Rect2(((key >> 20) & 0xFFFFF) * size, (key & 0xFFFFF) * size, size, size).grow(_reach[key >> 40])
 	for shift in [0.0, -w, w]:
 		var p := Rect2(page.position + Vector2(shift, 0.0), page.size)

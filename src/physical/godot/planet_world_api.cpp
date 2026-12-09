@@ -65,6 +65,101 @@ PackedByteArray bytes_of(const void* data, std::size_t n) {
     return b;
 }
 
+std::uint16_t float_to_half(float f) {
+    if (f > 65504.f) f = 65504.f;
+    else if (f < -65504.f) f = -65504.f;
+    std::uint32_t x;
+    std::memcpy(&x, &f, 4);
+    const std::uint32_t sign = (x >> 16) & 0x8000U;
+    const std::int32_t exp = static_cast<std::int32_t>((x >> 23) & 0xFFU) - 127 + 15;
+    std::uint32_t mant = x & 0x7FFFFFU;
+    if (exp <= 0) {
+        if (exp < -10) return static_cast<std::uint16_t>(sign);
+        mant |= 0x800000U;
+        const std::uint32_t shift = static_cast<std::uint32_t>(14 - exp);
+        return static_cast<std::uint16_t>(sign | ((mant + (1U << (shift - 1)) - 1U + ((mant >> shift) & 1U)) >> shift));
+    }
+    if (exp >= 31) return static_cast<std::uint16_t>(sign | 0x7BFFU);
+    const std::uint32_t half = sign | (static_cast<std::uint32_t>(exp) << 10) | (mant >> 13);
+    const std::uint32_t round = mant & 0x1FFFU;
+    return static_cast<std::uint16_t>(half + (round > 0x1000U || (round == 0x1000U && (half & 1U)) ? 1U : 0U));
+}
+
+// Packs (h, wl - h, gx, gz) into RGBA16F; open-water texels >3 texels from land set gx=1000 so the
+// terrain shader skips surf taps across open ocean.
+PackedByteArray pack_hw_half(const std::vector<float>& hw, float texel_m) {
+    constexpr int S = pl::PAGE_SIDE;
+    constexpr int N = pl::PAGE_TEXELS;
+    std::array<std::uint8_t, N> land{};
+    bool any_land = false;
+    for (int k = 0; k < N; ++k) {
+        if (hw[static_cast<std::size_t>(k) * 2] >= hw[static_cast<std::size_t>(k) * 2 + 1]) {
+            land[static_cast<std::size_t>(k)] = 1;
+            any_land = true;
+        }
+    }
+    PackedByteArray out;
+    out.resize(static_cast<int64_t>(N) * 8);
+    auto* dst = reinterpret_cast<std::uint16_t*>(out.ptrw());
+    const std::uint16_t SENTINEL = float_to_half(1000.f);
+    if (!any_land) {
+        for (int k = 0; k < N; ++k) {
+            const float h = hw[static_cast<std::size_t>(k) * 2];
+            const float wl = hw[static_cast<std::size_t>(k) * 2 + 1];
+            dst[k * 4] = float_to_half(h);
+            dst[k * 4 + 1] = float_to_half(wl - h);
+            dst[k * 4 + 2] = SENTINEL;
+            dst[k * 4 + 3] = 0;
+        }
+        return out;
+    }
+    // separable radius-3 dilation of land texels so every pixel within 2 texels of land keeps real gradients
+    std::array<std::uint8_t, N> tmp{};
+    for (int j = 0; j < S; ++j) {
+        const int row = j * S;
+        for (int i = 0; i < S; ++i) {
+            const int i0 = i > 3 ? i - 3 : 0, i1 = i + 3 < S ? i + 3 : S - 1;
+            std::uint8_t v = 0;
+            for (int u = i0; u <= i1; ++u) v |= land[static_cast<std::size_t>(row + u)];
+            tmp[static_cast<std::size_t>(row + i)] = v;
+        }
+    }
+    std::array<std::uint8_t, N> near_land{};
+    for (int j = 0; j < S; ++j) {
+        const int j0 = j > 3 ? j - 3 : 0, j1 = j + 3 < S ? j + 3 : S - 1;
+        for (int i = 0; i < S; ++i) {
+            std::uint8_t v = 0;
+            for (int w = j0; w <= j1; ++w) v |= tmp[static_cast<std::size_t>(w * S + i)];
+            near_land[static_cast<std::size_t>(j * S + i)] = v;
+        }
+    }
+    const float inv_t = 1.f / texel_m;
+    const float inv_2t = 0.5f * inv_t;
+    for (int j = 0; j < S; ++j) {
+        const int ju = j > 0 ? j - 1 : 0, jd = j + 1 < S ? j + 1 : S - 1;
+        const float inv_dz = (jd - ju) == 2 ? inv_2t : inv_t;
+        for (int i = 0; i < S; ++i) {
+            const int k = j * S + i;
+            const float h = hw[static_cast<std::size_t>(k) * 2];
+            const float wl = hw[static_cast<std::size_t>(k) * 2 + 1];
+            dst[k * 4] = float_to_half(h);
+            dst[k * 4 + 1] = float_to_half(wl - h);
+            if (near_land[static_cast<std::size_t>(k)]) {
+                const int il = i > 0 ? i - 1 : 0, ir = i + 1 < S ? i + 1 : S - 1;
+                const float inv_dx = (ir - il) == 2 ? inv_2t : inv_t;
+                const float gx = std::clamp((hw[static_cast<std::size_t>(j * S + ir) * 2] - hw[static_cast<std::size_t>(j * S + il) * 2]) * inv_dx, -100.f, 100.f);
+                const float gz = std::clamp((hw[static_cast<std::size_t>(jd * S + i) * 2] - hw[static_cast<std::size_t>(ju * S + i) * 2]) * inv_dz, -100.f, 100.f);
+                dst[k * 4 + 2] = float_to_half(gx);
+                dst[k * 4 + 3] = float_to_half(gz);
+            } else {
+                dst[k * 4 + 2] = SENTINEL;
+                dst[k * 4 + 3] = 0;
+            }
+        }
+    }
+    return out;
+}
+
 String to_godot(const std::string& s) { return String::utf8(s.c_str()); }
 
 } // namespace
@@ -139,7 +234,8 @@ Array PlanetWorld::page_images(int level, int px, int pz) {
     ERR_FAIL_INDEX_V(pz, planet_->pages_z(level), Array());
     const auto page = planet_->page(level, px, pz);
     Array out;
-    out.push_back(Image::create_from_data(pl::PAGE_SIDE, pl::PAGE_SIDE, false, Image::FORMAT_RGF, bytes_of(page->hw.data(), page->hw.size() * sizeof(float))));
+    out.push_back(Image::create_from_data(pl::PAGE_SIDE, pl::PAGE_SIDE, false, Image::FORMAT_RGBAH,
+        pack_hw_half(page->hw, static_cast<float>(pl::texel_size(level)))));
     for (const auto* v : { &page->a, &page->b, &page->c }) out.push_back(Image::create_from_data(pl::PAGE_SIDE, pl::PAGE_SIDE, false, Image::FORMAT_RGBA8, bytes_of(v->data(), v->size())));
     return out;
 }
@@ -299,6 +395,8 @@ float PlanetWorld::get_param(const String& key) const {
     return d->ref(p);
 }
 
+int64_t PlanetWorld::params_version() const { return static_cast<int64_t>(planet_->params_version()); }
+
 Array PlanetWorld::inspect(double x, double z) {
     Array out;
     if (!planet_->loaded()) return out;
@@ -383,6 +481,7 @@ void PlanetWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_params"), &PlanetWorld::get_params);
     ClassDB::bind_method(D_METHOD("set_param", "key", "value"), &PlanetWorld::set_param);
     ClassDB::bind_method(D_METHOD("get_param", "key"), &PlanetWorld::get_param);
+    ClassDB::bind_method(D_METHOD("params_version"), &PlanetWorld::params_version);
     ClassDB::bind_method(D_METHOD("inspect", "x", "z"), &PlanetWorld::inspect);
     ClassDB::bind_method(D_METHOD("stats"), &PlanetWorld::stats);
 }

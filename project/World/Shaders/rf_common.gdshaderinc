@@ -81,6 +81,7 @@ float temperature_now(float annual, float season, float swing) {
 	return annual - swing * cos(2.0 * PI * (season - 0.04));
 }
 
+#ifndef RF_UNSHADED
 // Toon lighting: a few hard bands, so terrain and objects read as pixel art. Shadowed parts keep
 // only the (cool) ambient light.
 void light() {
@@ -88,3 +89,4 @@ void light() {
 	float band = l > 0.5 ? 1.0 : (l > 0.2 ? 0.66 : (l > 0.03 ? 0.36 : 0.0));
 	DIFFUSE_LIGHT += LIGHT_COLOR * band / PI;
 }
+#endif

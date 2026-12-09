@@ -49,7 +49,7 @@ public:
     double ribbon_reach() const;
 
     // generation
-    Array page_images(int level, int px, int pz);  // [height+water RGF, A, B, C RGBA8], PAGE_SIDE square
+    Array page_images(int level, int px, int pz);  // [height+depth+grad RGBAH, A, B, C RGBA8], PAGE_SIDE square
     int max_level() const;
     double chunk_size(int level) const;
     Dictionary build_chunk(int level, int cx, int cz); // positions relative to the chunk's corner
@@ -76,6 +76,7 @@ public:
     Array get_params() const;
     bool set_param(const String& key, float value);
     float get_param(const String& key) const;
+    int64_t params_version() const;
 
     // inspection and diagnostics
     Array inspect(double x, double z);

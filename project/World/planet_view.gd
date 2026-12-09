@@ -18,8 +18,8 @@ const MIN_MPP := 100.0          # the closest gameplay view
 const MAX_MPP := 40000.0
 const SYMBOL_BASE_MPP := 3.0    # metres per pixel at which level-0 objects are drawn at their size
 const PAGE_BASE_MPP := 9.0      # metres per pixel at which the finest pages are drawn; planet.h page_level_for_symbol matches
-const GRID_N := 384             # terrain grid quads per side
-const TREE_PARAMS := ["tree_spacing", "tree_size", "lone_trees", "shrubs", "garden_trees", "hedgerows", "orchard_spacing"]  # backend parameters the ground shader draws trees with
+const GRID_X := 384             # terrain grid quads along the longer view axis
+const GRID_Z := 288             # terrain grid quads along the shorter view axis
 const NOISE_N := 256            # mirrors rf_terrain.gdshaderinc
 const ZOOM_STEP := 1.25         # per wheel notch
 const ZOOM_EASE_S := 0.07       # time constant of the eased zoom
@@ -86,10 +86,18 @@ var _sun: DirectionalLight3D
 var _env: Environment
 var _terrain: MeshInstance3D
 var _terrain_mat: ShaderMaterial
+var _terrain_shader_unshaded: Shader
+var _terrain_shader_lit: Shader
+var _ribbon_shader_unshaded: Shader
+var _ribbon_shader_lit: Shader
 var _ribbon_mats: Array = []
 var _materials: Array = []
+var _vt_materials: Array = []
 var _uniforms := {}             # name -> the value every material last got
 var _uniforms_changed := false
+var _params_ver := -1
+var _cached_tree_size := 1.0
+var _cached_tree_spacing := 8.0
 var _family_mats := {}
 var _archetype_meshes: Array = []
 var _outline_mat: ShaderMaterial
@@ -105,11 +113,22 @@ var _view_rect := Rect2()
 var _queued_params := {}
 var _regen_at := -1
 var _label_items := {}          # location -> {name, em, size, width, x, y, z, lift, population, alpha, alive}
+var _label_em := {}             # location -> measured em width, cached across fades/zooms
 var _label_order: Array = []    # locations, largest first
 var _labels_age := INF
 var _labels_level := -1
 var _labels_fading := false
 var _drawn: Array = []          # what the last 3D frame was drawn from
+var _grid_spacing := 10.0
+var _terrain_uniforms := {}
+var _vt_oi := PackedVector2Array()
+var _vt_of := PackedVector2Array()
+var _vt_nmask := PackedInt32Array()
+var _vt_wmask := PackedInt32Array()
+var _vt_origin_key := Vector2(INF, INF)
+var _vt_active_key := Vector3(INF, INF, -1.0)
+var _season_key := Vector3(INF, INF, INF) # season, tree_size, tree_spacing
+var _mpp_key := -1.0
 var _dirty: Array = []          # [land, roads] rectangles of each recent change, oldest first
 var _change := {}               # the change followed until the view settles
 
@@ -172,9 +191,9 @@ func _build_pipeline() -> void:
 	_camera.current = true
 
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(GRID_N, GRID_N)
-	plane.subdivide_width = GRID_N - 1
-	plane.subdivide_depth = GRID_N - 1
+	plane.size = Vector2(GRID_X, GRID_Z)
+	plane.subdivide_width = GRID_X - 1
+	plane.subdivide_depth = GRID_Z - 1
 	_terrain = MeshInstance3D.new()
 	_terrain.mesh = plane
 	_terrain.custom_aabb = AABB(Vector3(-1e7, -1e5, -1e7), Vector3(2e7, 2e5, 2e7))
@@ -183,39 +202,81 @@ func _build_pipeline() -> void:
 
 func _build_materials() -> void:
 	_terrain_mat = ShaderMaterial.new()
-	_terrain_mat.shader = _shader("terrain")
+	_terrain_shader_unshaded = _shader("terrain")
+	_terrain_shader_lit = _shader("terrain_lit")
+	_terrain_mat.shader = _terrain_shader_unshaded
 	_terrain.material_override = _terrain_mat
-	_terrain_mat.set_shader_parameter("rf_noise", _noise_texture())
+	var noises := _noise_textures()
+	_terrain_mat.set_shader_parameter("rf_noise", noises[0])
+	_terrain_mat.set_shader_parameter("rf_noise_128", noises[1])
+	_terrain_mat.set_shader_parameter("rf_crop_lut", _crop_lut_texture())
 	_materials.append(_terrain_mat)
+	_vt_materials.append(_terrain_mat)
+	_ribbon_shader_unshaded = _shader("ribbon")
+	_ribbon_shader_lit = _shader("ribbon_lit")
 	for i in 3:
 		var m := ShaderMaterial.new()
-		m.shader = _shader("ribbon")
+		m.shader = _ribbon_shader_unshaded
 		m.set_shader_parameter("what", i)
 		_ribbon_mats.append(m)
 		_materials.append(m)
+		_vt_materials.append(m)
 	var building := ShaderMaterial.new()
 	building.shader = _shader("object")
 	var smoke := ShaderMaterial.new()
 	smoke.shader = _shader("smoke")
 	_family_mats = {0: building, 1: smoke}
 	_materials.append_array([building, smoke])
+	_vt_materials.append(building)
 	_outline_mat = ShaderMaterial.new()
 	_outline_mat.shader = _shader("outline")
 	building.next_pass = _outline_mat
 	_materials.append(_outline_mat)
+	_vt_materials.append(_outline_mat)
 
 static func _shader(name: String) -> Shader:
 	return load("res://World/Shaders/%s.gdshader" % name)
 
 ## Random bytes the ground shader reads its land noise from: a lookup costs less than hashing per pixel.
-static func _noise_texture() -> ImageTexture:
+## Returns [256x256, top-left 128x128] so the widest octave also uses hardware bilinear wrap.
+static func _noise_textures() -> Array[ImageTexture]:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1
 	var bytes := PackedByteArray()
 	bytes.resize(NOISE_N * NOISE_N * 4)
 	for i in NOISE_N * NOISE_N:
 		bytes.encode_u32(i * 4, rng.randi())
-	return ImageTexture.create_from_image(Image.create_from_data(NOISE_N, NOISE_N, false, Image.FORMAT_RGBA8, bytes))
+	var img256 := Image.create_from_data(NOISE_N, NOISE_N, false, Image.FORMAT_RGBA8, bytes)
+	var img128 := img256.get_region(Rect2i(0, 0, NOISE_N / 2, NOISE_N / 2))
+	return [ImageTexture.create_from_image(img256), ImageTexture.create_from_image(img128)]
+
+## Pre-baked 128x12 seasonal crop colour table (mirrors rf_terrain.gdshaderinc), avoiding a 66-vec3 shader array.
+static func _crop_lut_texture() -> ImageTexture:
+	const KEYS := [
+		[Color(0.53, 0.54, 0.34), Color(0.42, 0.61, 0.27), Color(0.74, 0.71, 0.34), Color(0.87, 0.79, 0.52), Color(0.56, 0.43, 0.31), Color(0.55, 0.50, 0.34)], # grain
+		[Color(0.56, 0.57, 0.36), Color(0.50, 0.67, 0.31), Color(0.85, 0.79, 0.45), Color(0.89, 0.83, 0.60), Color(0.60, 0.47, 0.33), Color(0.58, 0.54, 0.36)], # barley
+		[Color(0.50, 0.42, 0.33), Color(0.53, 0.47, 0.34), Color(0.42, 0.57, 0.28), Color(0.31, 0.49, 0.22), Color(0.40, 0.47, 0.22), Color(0.64, 0.44, 0.22)], # vineyard
+		[Color(0.57, 0.57, 0.38), Color(0.55, 0.58, 0.36), Color(0.63, 0.58, 0.40), Color(0.66, 0.58, 0.42), Color(0.64, 0.57, 0.41), Color(0.58, 0.57, 0.38)], # olive
+		[Color(0.50, 0.56, 0.34), Color(0.50, 0.64, 0.32), Color(0.46, 0.62, 0.30), Color(0.52, 0.58, 0.32), Color(0.52, 0.58, 0.32), Color(0.52, 0.55, 0.34)], # orchard
+		[Color(0.50, 0.44, 0.33), Color(0.47, 0.55, 0.32), Color(0.40, 0.60, 0.30), Color(0.42, 0.58, 0.28), Color(0.55, 0.55, 0.32), Color(0.50, 0.46, 0.33)], # gardens
+		[Color(0.50, 0.44, 0.34), Color(0.42, 0.56, 0.60), Color(0.45, 0.70, 0.35), Color(0.36, 0.66, 0.26), Color(0.80, 0.74, 0.38), Color(0.70, 0.62, 0.44)], # rice
+		[Color(0.55, 0.45, 0.33), Color(0.58, 0.46, 0.32), Color(0.52, 0.60, 0.34), Color(0.36, 0.56, 0.26), Color(0.87, 0.86, 0.80), Color(0.60, 0.52, 0.40)], # cotton
+		[Color(0.55, 0.60, 0.38), Color(0.48, 0.66, 0.32), Color(0.46, 0.68, 0.30), Color(0.74, 0.73, 0.44), Color(0.55, 0.64, 0.34), Color(0.56, 0.60, 0.38)], # hay
+		[Color(0.64, 0.56, 0.40), Color(0.54, 0.42, 0.30), Color(0.52, 0.56, 0.32), Color(0.30, 0.52, 0.20), Color(0.76, 0.66, 0.40), Color(0.66, 0.58, 0.42)], # maize
+		[Color(0.40, 0.60, 0.26), Color(0.42, 0.62, 0.26), Color(0.40, 0.64, 0.26), Color(0.38, 0.62, 0.24), Color(0.55, 0.62, 0.32), Color(0.62, 0.58, 0.36)], # sugar cane
+	]
+	const W := 128
+	var img := Image.create_empty(W, 12, false, Image.FORMAT_RGBA8)
+	for crop in 12:
+		for x in W:
+			var col := Color(0.24, 0.44, 0.22) # tea
+			if crop < 11:
+				var m := ((x + 0.5) / float(W)) * 6.0
+				var i := int(floor(m)) % 6
+				var t := smoothstep(0.55, 0.9, m - floor(m))
+				col = (KEYS[crop][i] as Color).lerp(KEYS[crop][(i + 1) % 6], t)
+			img.set_pixel(x, crop, col)
+	return ImageTexture.create_from_image(img)
 
 ## Builds one mesh per archetype from the backend's procedural assets.
 func _build_archetypes() -> void:
@@ -240,6 +301,23 @@ func set_uniform(name: String, value) -> void:
 	_uniforms_changed = true
 	for m in _materials:
 		m.set_shader_parameter(name, value)
+
+func _set_vt_uniform(name: String, value) -> void:
+	var old = _uniforms.get(name)
+	if typeof(old) == typeof(value) and old == value:
+		return
+	_uniforms[name] = value
+	_uniforms_changed = true
+	for m in _vt_materials:
+		m.set_shader_parameter(name, value)
+
+func _set_terrain_uniform(name: String, value) -> void:
+	var old = _terrain_uniforms.get(name)
+	if typeof(old) == typeof(value) and old == value:
+		return
+	_terrain_uniforms[name] = value
+	_uniforms_changed = true
+	_terrain_mat.set_shader_parameter(name, value)
 
 func _resize_viewport() -> void:
 	if _viewport == null:
@@ -273,16 +351,31 @@ func load_planet() -> String:
 	ribbons.scenario = _viewport.find_world_3d().scenario
 	ribbons.materials = _ribbon_mats.map(func(m: ShaderMaterial): return m.get_rid())
 	_build_archetypes()
-	set_uniform("rf_vt_hw", pages.hw)
-	set_uniform("rf_vt_a", pages.layer_a)
-	set_uniform("rf_vt_b", pages.layer_b)
-	set_uniform("rf_vt_c", pages.layer_c)
-	set_uniform("rf_vt_table", pages.table)
-	set_uniform("rf_vt_pages_x", world.pages_x(0))
-	set_uniform("rf_vt_window_x", pages.window_x)
-	set_uniform("rf_depth_m", world.depth_m())
-	set_uniform("rf_sea_level", 0.0)
-	set_uniform("rf_drought", 0.4)
+	_set_vt_uniform("rf_vt_hw", pages.hw)
+	_set_terrain_uniform("rf_vt_a", pages.layer_a)
+	_set_terrain_uniform("rf_vt_b", pages.layer_b)
+	_set_vt_uniform("rf_vt_c", pages.layer_c)
+	_set_vt_uniform("rf_vt_table", pages.table)
+	_set_vt_uniform("rf_vt_pages_x", world.pages_x(0))
+	_set_vt_uniform("rf_vt_window_x", pages.window_x)
+	_vt_nmask.clear()
+	_vt_wmask.clear()
+	for l in world.page_levels():
+		var nx: int = world.pages_x(l)
+		_vt_nmask.append((nx - 1) if (nx > 0 and (nx & (nx - 1)) == 0) else -1)
+		var wx: int = pages.window_x[l]
+		_vt_wmask.append((wx - 1) if (wx > 0 and (wx & (wx - 1)) == 0) else -1)
+	_set_vt_uniform("rf_vt_nmask", _vt_nmask)
+	_set_vt_uniform("rf_vt_wmask", _vt_wmask)
+	_vt_origin_key = Vector2(INF, INF)
+	_vt_active_key = Vector3(INF, INF, -1.0)
+	_season_key = Vector3(INF, INF, INF)
+	_mpp_key = -1.0
+	_params_ver = -1
+	_label_em.clear()
+	_set_vt_uniform("rf_depth_m", world.depth_m())
+	_set_terrain_uniform("rf_sea_level", 0.0)
+	_set_terrain_uniform("rf_drought", 0.4)
 	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED  # _request_render draws it
 	loaded = true
 	load_ms = Time.get_ticks_msec() - t
@@ -383,16 +476,22 @@ func _process(delta: float) -> void:
 	set_uniform("rf_exag", exaggeration())
 	set_uniform("rf_symbol_level", float(_level))
 	set_uniform("rf_era", world.get_era())
-	for key in TREE_PARAMS:
-		set_uniform("rf_" + key, world.get_param(key))
-	set_uniform("rf_field_size", world.get_param("field_size"))
-	set_uniform("rf_field_tone", world.get_param("field_tone"))
-	set_uniform("rf_vt_level", vt_level)
+	var pv: int = world.params_version()
+	if pv != _params_ver:
+		_params_ver = pv
+		_cached_tree_size = world.get_param("tree_size")
+		_cached_tree_spacing = world.get_param("tree_spacing")
+		for key in ["lone_trees", "shrubs", "garden_trees", "hedgerows", "orchard_spacing", "field_size", "field_tone"]:
+			_set_terrain_uniform("rf_" + key, world.get_param(key))
+	_set_vt_uniform("rf_vt_level", vt_level)
 	var blend := clampf(_log2(maxf(mpp, 1e-3) / PAGE_BASE_MPP) - vt_level + 0.5, 0.0, 1.0) if vt_level < world.page_levels() - 1 else 0.0
-	set_uniform("rf_vt_blend", blend)
-	set_uniform("rf_fine_spacing", 16.0 * pow(2.0, vt_level + blend))
-	set_uniform("rf_origin_tiles", Vector2(origin_x / ORIGIN_TILE, origin_z / ORIGIN_TILE))
-	set_uniform("rf_detail_origin", Vector2(fposmod(origin_x, DETAIL_PERIOD), fposmod(origin_z, DETAIL_PERIOD)))
+	_set_vt_uniform("rf_vt_blend", blend)
+	_set_terrain_uniform("rf_fine_spacing", 16.0 * pow(2.0, vt_level + blend))
+	_set_vt_uniform("rf_origin_tiles", Vector2(origin_x / ORIGIN_TILE, origin_z / ORIGIN_TILE))
+	_update_vt_origin_uniforms()
+	_update_terrain_precomputed_uniforms()
+	_set_terrain_uniform("rf_detail_origin", Vector2(fposmod(origin_x, DETAIL_PERIOD), fposmod(origin_z, DETAIL_PERIOD)))
+	_set_terrain_uniform("rf_grid_vt_level", clampi(roundi(_log2(maxf(_grid_spacing, 1e-3) / 16.0)), vt_level, world.page_levels() - 1))
 	_terrain_mat.set_shader_parameter("rf_vt_debug", vt_debug)
 	_terrain.visible = pages.base_ready()
 	_outline_mat.set_shader_parameter("strength", outline_strength)
@@ -406,7 +505,7 @@ func _process(delta: float) -> void:
 	chunks.update(delta)
 	phase_ms.chunks = (Time.get_ticks_usec() - tp) / 1000.0
 	tp = Time.get_ticks_usec()
-	ribbons.update(x0, z0, x1, z1, _level)
+	ribbons.update(x0, z0, x1, z1, _level, mpp)
 	phase_ms.ribbons = (Time.get_ticks_usec() - tp) / 1000.0
 	tp = Time.get_ticks_usec()
 	_labels_age += delta
@@ -421,6 +520,109 @@ func _process(delta: float) -> void:
 	if not _change.is_empty() and settled():
 		_finish_change()
 	frame_ms = (Time.get_ticks_usec() - t0) / 1000.0
+
+func _update_vt_origin_uniforms() -> void:
+	var ot := Vector2(origin_x / ORIGIN_TILE, origin_z / ORIGIN_TILE)
+	if ot != _vt_origin_key:
+		_vt_origin_key = ot
+		var levels: int = world.page_levels()
+		_vt_oi.resize(levels)
+		_vt_of.resize(levels)
+		for l in levels:
+			var o := ot * (ORIGIN_TILE / (1024.0 * float(1 << l)))
+			var fi := o.floor()
+			_vt_oi[l] = fi
+			_vt_of[l] = o - fi
+		_set_vt_uniform("rf_vt_oi", _vt_oi)
+		_set_vt_uniform("rf_vt_of", _vt_of)
+	var ak := Vector3(ot.x, ot.y, float(vt_level))
+	if ak != _vt_active_key:
+		_vt_active_key = ak
+		var l0 := vt_level
+		var l1 := mini(l0 + 1, world.page_levels() - 1)
+		_set_vt_uniform("rf_vt0_oi", _vt_oi[l0])
+		_set_vt_uniform("rf_vt0_of", _vt_of[l0])
+		_set_vt_uniform("rf_vt0_inv_page", 1.0 / (1024.0 * float(1 << l0)))
+		_set_vt_uniform("rf_vt0_inv_side", 1.0 / (1088.0 * float(1 << l0)))
+		_set_vt_uniform("rf_vt0_nmask", _vt_nmask[l0])
+		_set_vt_uniform("rf_vt0_wmask", _vt_wmask[l0])
+		_set_vt_uniform("rf_vt0_row", l0 << 6)
+		_set_vt_uniform("rf_vt1_inv_side", 1.0 / (1088.0 * float(1 << l1)))
+		_set_vt_uniform("rf_vt1_wmask", _vt_wmask[l1])
+		_set_vt_uniform("rf_vt1_row", l1 << 6)
+
+func _update_terrain_precomputed_uniforms() -> void:
+	if mpp != _mpp_key:
+		_mpp_key = mpp
+		const LAND_W := [0.1408, 0.1971, 0.2759, 0.3863]
+		var a := [0.0, 0.0, 0.0, 0.0]
+		var variance := 0.0
+		var s := 128.0
+		for j in 4:
+			a[j] = LAND_W[j] * smoothstep(1.0, 2.67, s / mpp)
+			variance += (LAND_W[j] * LAND_W[j]) if j == 3 else (a[j] * a[j])
+			s *= 4.0
+		_set_terrain_uniform("rf_land_a", Vector4(a[0], a[1], a[2], a[3]))
+		_set_terrain_uniform("rf_land_inv_norm", 1.0 / (0.2153 * sqrt(variance)))
+		_set_terrain_uniform("rf_mottle_a", Vector3(
+			smoothstep(1.5, 4.0, 384.0 / mpp),
+			smoothstep(1.5, 4.0, 1536.0 / mpp),
+			smoothstep(1.5, 4.0, 6144.0 / mpp)))
+		const GRAIN_SIZES := [24.0, 14.0, 11.0, 10.0, 6.0, 4.0, 3.0]
+		var ginv := PackedFloat32Array()
+		ginv.resize(7)
+		for i in 7:
+			var sz: float = GRAIN_SIZES[i]
+			ginv[i] = 1.0 / (sz * pow(2.0, maxf(0.0, ceilf(_log2(2.0 * mpp / sz)))))
+		_set_terrain_uniform("rf_grain_inv", ginv)
+
+	var tree_size := _cached_tree_size
+	var tree_spacing := _cached_tree_spacing
+	var sk := Vector3(season, tree_size, tree_spacing)
+	if sk == _season_key:
+		return
+	_season_key = sk
+	var s_n := season
+	var s_s := fposmod(season + 0.5, 1.0)
+	_set_terrain_uniform("rf_grass_summer", Vector2(
+		smoothstep(0.4, 0.52, s_n) * (1.0 - smoothstep(0.75, 0.86, s_n)),
+		smoothstep(0.4, 0.52, s_s) * (1.0 - smoothstep(0.75, 0.86, s_s))))
+	_set_terrain_uniform("rf_grass_winter", Vector2(
+		1.0 - smoothstep(0.12, 0.28, s_n) + smoothstep(0.86, 0.98, s_n),
+		1.0 - smoothstep(0.12, 0.28, s_s) + smoothstep(0.86, 0.98, s_s)))
+	_set_terrain_uniform("rf_season_cos", Vector2(cos(2.0 * PI * (s_n - 0.04)), cos(2.0 * PI * (s_s - 0.04))))
+
+	const SP_CROWN := [13.0, 10.0, 12.0, 5.0, 8.0, 9.0, 5.0, 6.0, 16.0, 12.0, 4.0]
+	const SP_STAND := [0.95, 0.9, 0.7, 0.6, 0.8, 0.55, 0.6, 0.85, 1.0, 0.3, 0.25]
+	var inv_sp2 := 1.0 / (tree_spacing * tree_spacing)
+	var areas := PackedFloat32Array()
+	areas.resize(11)
+	for i in 11:
+		var r: float = 0.5 * SP_CROWN[i] * tree_size
+		areas[i] = SP_STAND[i] * minf(1.0, PI * r * r * inv_sp2)
+	_set_terrain_uniform("rf_sp_area", areas)
+	var sr := 0.5 * SP_CROWN[6] * tree_size
+	_set_terrain_uniform("rf_shrub_area", minf(1.0, PI * sr * sr * inv_sp2))
+
+	var leaf_n := minf(smoothstep(0.22, 0.36, s_n), 1.0 - smoothstep(0.84, 0.95, s_n))
+	var leaf_s := minf(smoothstep(0.22, 0.36, s_s), 1.0 - smoothstep(0.84, 0.95, s_s))
+	var r0n := 0.5 * SP_CROWN[0] * tree_size * lerpf(0.55, 1.0, leaf_n)
+	var r0s := 0.5 * SP_CROWN[0] * tree_size * lerpf(0.55, 1.0, leaf_s)
+	var r7n := 0.5 * SP_CROWN[7] * tree_size * lerpf(0.55, 1.0, leaf_n)
+	var r7s := 0.5 * SP_CROWN[7] * tree_size * lerpf(0.55, 1.0, leaf_s)
+	_set_terrain_uniform("rf_sp_area0_cold", Vector2(SP_STAND[0] * minf(1.0, PI * r0n * r0n * inv_sp2), SP_STAND[0] * minf(1.0, PI * r0s * r0s * inv_sp2)))
+	_set_terrain_uniform("rf_sp_area7_cold", Vector2(SP_STAND[7] * minf(1.0, PI * r7n * r7n * inv_sp2), SP_STAND[7] * minf(1.0, PI * r7s * r7s * inv_sp2)))
+	_set_terrain_uniform("rf_sp_col0_n", _decid_col(Vector3(0.302, 0.478, 0.173), s_n, leaf_n))
+	_set_terrain_uniform("rf_sp_col0_s", _decid_col(Vector3(0.302, 0.478, 0.173), s_s, leaf_s))
+	_set_terrain_uniform("rf_sp_col7_n", _decid_col(Vector3(0.361, 0.541, 0.220), s_n, leaf_n))
+	_set_terrain_uniform("rf_sp_col7_s", _decid_col(Vector3(0.361, 0.541, 0.220), s_s, leaf_s))
+
+static func _decid_col(base: Vector3, t: float, leaf: float) -> Vector3:
+	var sp := smoothstep(0.24, 0.32, t) * (1.0 - smoothstep(0.38, 0.46, t))
+	var au := smoothstep(0.76, 0.82, t) * (1.0 - smoothstep(0.92, 0.97, t))
+	var c := base.lerp(base * Vector3(1.12, 1.18, 0.9), sp)
+	c = c.lerp(Vector3(0.8, 0.5, 0.17), au)
+	return c.lerp(Vector3(0.44, 0.38, 0.32), 1.0 - leaf)
 
 ## Draws the 3D view only when anything in it changed: nothing on the map moves by itself. Returns
 ## whether the camera or the viewport changed.
@@ -474,18 +676,29 @@ func _update_camera() -> void:
 		rect = rect.expand(p)
 	_view_rect = rect
 
-	# terrain grid: power-of-two spacing, snapped so vertices stay put while panning
-	var extent := maxf(rect.size.x, rect.size.y)
-	var spacing := maxf(extent / (GRID_N - 2), mpp * 3.0)
+	# terrain grid: power-of-two spacing, snapped so vertices stay put while panning; long axis tracks view
+	var swap := rect.size.y > rect.size.x
+	var long_ext := maxf(rect.size.x, rect.size.y)
+	var short_ext := minf(rect.size.x, rect.size.y)
+	var spacing := maxf(maxf(long_ext / (GRID_X - 2), short_ext / (GRID_Z - 2)), mpp * 3.0)
 	spacing = pow(2.0, ceilf(_log2(spacing)))
 	var centre := rect.get_center()
-	var origin := (centre / spacing).floor() * spacing - Vector2(GRID_N, GRID_N) * 0.5 * spacing
-	# PlaneMesh vertices run from -N/2 to N/2
-	_terrain_mat.set_shader_parameter("grid_origin", origin + Vector2(GRID_N, GRID_N) * 0.5 * spacing)
+	_grid_spacing = spacing
+	_terrain_mat.set_shader_parameter("grid_origin", (centre / spacing).floor() * spacing)
 	_terrain_mat.set_shader_parameter("grid_spacing", spacing)
+	_terrain_mat.set_shader_parameter("rf_grid_swap", swap)
+	var pad := spacing * 2.0
+	_terrain_mat.set_shader_parameter("rf_grid_clip", Vector4(rect.position.x - pad, rect.position.y - pad, rect.end.x + pad, rect.end.y + pad))
 
 	_sun.directional_shadow_max_distance = _camera.far
 	_sun.shadow_enabled = shadows
+	var want_shader := _terrain_shader_lit if shadows else _terrain_shader_unshaded
+	if _terrain_mat.shader != want_shader:
+		_terrain_mat.shader = want_shader
+		var want_ribbon := _ribbon_shader_lit if shadows else _ribbon_shader_unshaded
+		for m in _ribbon_mats:
+			m.shader = want_ribbon
+		_uniforms_changed = true
 
 func _update_light() -> void:
 	# sun elevation from the hour; azimuth fixed relative to the view so relief always reads
@@ -505,6 +718,21 @@ func _update_light() -> void:
 	_env.background_color = Color(0.08, 0.12, 0.19).lerp(Color(0.02, 0.03, 0.07), night)
 	set_uniform("rf_night", night)
 	set_uniform("rf_sun_dir", to_sun)
+	var sc := _sun.light_color.srgb_to_linear() * _sun.light_energy
+	var ac := _env.ambient_light_color.srgb_to_linear() * _env.ambient_light_energy
+	var sun_v := Vector3(sc.r, sc.g, sc.b)
+	var amb_v := Vector3(ac.r, ac.g, ac.b)
+	_set_terrain_uniform("rf_sun_light", sun_v)
+	_set_terrain_uniform("rf_ambient_light", amb_v)
+	var ly := clampf(to_sun.y, 0.0, 1.0)
+	var band_up := 1.0 if ly > 0.5 else (0.66 if ly > 0.2 else (0.36 if ly > 0.03 else 0.0))
+	var flat_light := amb_v + sun_v * band_up
+	var old_fl = _uniforms.get("rf_flat_light")
+	if typeof(old_fl) != TYPE_VECTOR3 or old_fl != flat_light:
+		_uniforms["rf_flat_light"] = flat_light
+		_uniforms_changed = true
+		for m in _ribbon_mats:
+			m.set_shader_parameter("rf_flat_light", flat_light)
 
 # ---------------------------------------------------------------- the mock simulation
 
@@ -705,8 +933,12 @@ func _refresh_labels(x0: float, z0: float, x1: float, z1: float) -> void:
 		var fs: int = LABEL_SIZES[mini(l.rank, LABEL_SIZES.size() - 1)]
 		var e: Dictionary = _label_items.get(l.location, {})
 		if e.is_empty() or e.name != l.name:
-			var ref: int = LABEL_SIZES[-1]  # a name's width scales with the font size, so it is measured once
-			e = {"name": l.name, "em": font.get_string_size(l.name, HORIZONTAL_ALIGNMENT_LEFT, -1, ref).x / ref, "alpha": e.get("alpha", 0.0)}
+			var em: float = _label_em.get(l.location, -1.0)
+			if em < 0.0:
+				var ref: int = LABEL_SIZES[-1]  # a name's width scales with the font size, so it is measured once
+				em = font.get_string_size(l.name, HORIZONTAL_ALIGNMENT_LEFT, -1, ref).x / ref
+				_label_em[l.location] = em
+			e = {"name": l.name, "em": em, "alpha": e.get("alpha", 0.0)}
 			_label_items[l.location] = e
 		e.size = fs
 		e.width = e.em * fs
