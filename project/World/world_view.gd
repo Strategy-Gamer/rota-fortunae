@@ -67,6 +67,8 @@ var _ribbon_mats: Array = []
 var _ribbon_tiles := {}          # what -> [[mesh, instance], ...] on the RenderingServer
 var _ribbon_tiles_visible := {}  # what -> bool
 var _materials: Array = []
+var _uniforms := {}              # name -> the value every material last got
+var _uniforms_changed := false
 var _family_mats := {}
 var _archetype_meshes: Array = []
 var _traffic := {}
@@ -237,6 +239,11 @@ func family_material(family: int) -> ShaderMaterial:
 	return _family_mats[family]
 
 func set_uniform(name: String, value) -> void:
+	var old = _uniforms.get(name)
+	if typeof(old) == typeof(value) and old == value:
+		return
+	_uniforms[name] = value
+	_uniforms_changed = true
 	for m in _materials:
 		m.set_shader_parameter(name, value)
 

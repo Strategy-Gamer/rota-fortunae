@@ -27,6 +27,7 @@ const PLANET_DIR := "res://World/Planet"
 const HEIGHT_OFFSET := 12000.0  # tools/world_import/build_planet.py
 const HEIGHT_SCALE := 2.0
 const DIRTY_KEPT := 8
+const IDLE_REDRAW_S := 0.1      # how often a still view redraws, for the rivers' flow and the smoke
 const EVERYWHERE := Rect2(-1e12, -1e12, 2e12, 2e12)
 
 ## A change to the world has been drawn everywhere the view looks: what it reached and what it cost.
@@ -49,8 +50,10 @@ var _label_items := {}          # location -> {name, em, size, width, x, y, z, l
 var _label_order: Array = []    # locations, largest first
 var _labels_age := INF
 var _labels_level := -1
-var _labels_drawn_us := 0
 var labels_drawn := 0
+var _labels_fading := false
+var _drawn: Array = []          # what the last 3D frame was drawn from
+var _drawn_us := 0
 var _dirty: Array = []          # [land, roads] rectangles of each recent change, oldest first
 var _change := {}               # the change followed until the view settles
 
@@ -104,6 +107,7 @@ func load_planet() -> String:
 	set_uniform("rf_depth_m", world.depth_m())
 	set_uniform("rf_sea_level", 0.0)
 	set_uniform("rf_drought", 0.4)
+	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED  # _request_render draws it
 	loaded = true
 	load_ms = Time.get_ticks_msec() - t
 	frame_world(world.width_m() * 0.5, world.depth_m() * 0.5, 0.0)
@@ -219,13 +223,31 @@ func _process(delta: float) -> void:
 	phase_ms.ribbons = (Time.get_ticks_usec() - tp) / 1000.0
 	tp = Time.get_ticks_usec()
 	_labels_age += delta
+	var refreshed := false
 	if pages.base_ready() and (_labels_age >= LABEL_SECONDS or _labels_level != _level):  # before, their ground is made on this thread
 		_refresh_labels(x0, z0, x1, z1)
-	_labels.queue_redraw()
+		refreshed = true
+	var moved := _request_render()
+	if moved or refreshed or _labels_fading or show_chunks or show_dirty:
+		_labels.queue_redraw()
 	phase_ms.labels = (Time.get_ticks_usec() - tp) / 1000.0
 	if not _change.is_empty() and settled():
 		_finish_change()
 	frame_ms = (Time.get_ticks_usec() - t0) / 1000.0
+
+## Draws the 3D view when anything in it changed, and otherwise only a few times a second. Returns
+## whether the camera or the viewport changed.
+func _request_render() -> bool:
+	var now := Time.get_ticks_usec()
+	var state := [_camera.transform, _camera.size, _camera.near, _camera.far, _viewport.size, _display.position,
+		_terrain.visible, vt_debug, outline_strength]
+	var moved := state != _drawn
+	if moved or _uniforms_changed or pages.worked or ribbons.worked or chunks.worked or now - _drawn_us >= IDLE_REDRAW_S * 1e6:
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_drawn = state
+		_drawn_us = now
+	_uniforms_changed = false
+	return moved
 
 # ---------------------------------------------------------------- the mock simulation
 
@@ -373,14 +395,13 @@ func _draw_labels() -> void:
 				_draw_world_rect(r, Color(1.0, 0.25, 0.2, a), 2.0)
 			for r: Rect2 in _dirty[i][1]:
 				_draw_world_rect(r, Color(1.0, 0.8, 0.2, a), 2.0)
-	var now := Time.get_ticks_usec()
-	var fade := clampf((now - _labels_drawn_us) / 1e6 / LABEL_FADE_S, 0.0, 1.0)
-	_labels_drawn_us = now
+	var fade := clampf(get_process_delta_time() / LABEL_FADE_S, 0.0, 1.0)
 	var font := get_theme_default_font()
 	var screen := Rect2(Vector2(), size)
 	var taken := {}   # grid cell -> boxes placed over it
 	var gone: Array = []
 	labels_drawn = 0
+	_labels_fading = false
 	# largest first, each above its symbol unless a larger one's label is there already
 	for id in _label_order:
 		var e: Dictionary = _label_items[id]
@@ -390,7 +411,9 @@ func _draw_labels() -> void:
 		var placed: bool = e.alive and screen.intersects(box) and not _label_overlaps(taken, box)
 		if placed:
 			_label_take(taken, box)
-		e.alpha = move_toward(e.alpha, 1.0 if placed else 0.0, fade)
+		var goal := 1.0 if placed else 0.0
+		e.alpha = move_toward(e.alpha, goal, fade)
+		_labels_fading = _labels_fading or e.alpha != goal
 		if e.alpha <= 0.0:
 			if not e.alive:
 				gone.append(id)

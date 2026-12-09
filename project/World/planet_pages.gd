@@ -41,6 +41,10 @@ var _frame := 0
 var _victims: Array = []
 var _victims_frame := -1
 var _base: Array = []                # keys of the top level
+var _base_ready := false
+var _ranges := PackedInt64Array()    # per wanted level: level, i0, i1, j0, j1 of the last update
+var _quiet := false                  # the last update wanted nothing it lacked, and nothing is in flight
+var worked := false                  # this frame's update did more than find nothing changed
 
 # diagnostics
 var needed := 0                 # pages the view wants
@@ -104,29 +108,46 @@ func setup(p) -> void:
 	for pz in planet.pages_z(_top):
 		for px in planet.pages_x(_top):
 			_base.append(key_of(_top, px, pz))
+	_base_ready = false
+	_quiet = false
 
-## True once the whole coarsest level is resident: from then on every point of the map draws.
+## True once the whole coarsest level is resident: from then on every point of the map draws, as
+## base pages are never evicted.
 func base_ready() -> bool:
-	for key in _base:
-		if not _layer_of.has(key):
-			return false
-	return true
+	if not _base_ready:
+		_base_ready = _base.all(func(key): return _layer_of.has(key))
+	return _base_ready
 
 ## Wants the pages that draw the world rectangle [x0, x1) x [z0, z1) at a page level: the view's own
 ## level with a ring around it, and the coarser levels under it. Coarse pages and pages near the
 ## centre are made first, and out-of-date pages of the coarsest level last.
 func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
+	var ranges := PackedInt64Array()
+	for l in range(mini(level + COARSER_LEVELS, _top - 1), level - 1, -1):
+		var size: float = planet.page_size(l)
+		var ring := RING if l == level else 0
+		var i0 := floori(x0 / size) - ring
+		var i1 := floori(x1 / size) + ring
+		var j0 := maxi(floori(z0 / size) - ring, 0)
+		var j1 := mini(floori(z1 / size) + ring, planet.pages_z(l) - 1)
+		i1 = mini(i1, i0 + planet.pages_x(l) - 1)
+		ranges.append_array([l, i0, i1, j0, j1])
+	worked = not _quiet or ranges != _ranges
+	if not worked:
+		return
+	_ranges = ranges
 	_frame += 1
 	var want: Array = []
 	var stale_base: Array = []           # still drawing, so refreshed after the view's own pages
-	for key in _base:
-		var layer: int = _layer_of.get(key, -1)
-		if layer < 0:
-			want.append(key)
-			continue
-		_point(key, layer)
-		if _stale.has(key):
-			stale_base.append(key)
+	if not base_ready() or _stale_base():
+		for key in _base:
+			var layer: int = _layer_of.get(key, -1)
+			if layer < 0:
+				want.append(key)
+				continue
+			_point(key, layer)
+			if _stale.has(key):
+				stale_base.append(key)
 	var cx := (x0 + x1) * 0.5
 	var cz := (z0 + z1) * 0.5
 	var now := Time.get_ticks_usec()
@@ -135,15 +156,14 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 	needed_level = 0
 	missing = 0
 	outdated = 0
-	for l in range(mini(level + COARSER_LEVELS, _top - 1), level - 1, -1):
+	for r in range(0, ranges.size(), 5):
+		var l := ranges[r]
+		var i0 := ranges[r + 1]
+		var i1 := ranges[r + 2]
+		var j0 := ranges[r + 3]
+		var j1 := ranges[r + 4]
 		var size: float = planet.page_size(l)
-		var ring := RING if l == level else 0
-		var i0 := floori(x0 / size) - ring
-		var i1 := floori(x1 / size) + ring
-		var j0 := maxi(floori(z0 / size) - ring, 0)
-		var j1 := mini(floori(z1 / size) + ring, planet.pages_z(l) - 1)
 		var nx: int = planet.pages_x(l)
-		i1 = mini(i1, i0 + nx - 1)
 		var near: Array = []
 		for j in range(j0, j1 + 1):
 			for i in range(i0, i1 + 1):
@@ -182,9 +202,16 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 		# a result applied above may have made it resident
 		if not _pending.has(key) and (not _layer_of.has(key) or _stale.has(key)):
 			_request(key)
+	_quiet = want.is_empty() and _pending.is_empty()
 	if _table_dirty:
 		table.update(_table)
 		_table_dirty = false
+
+func _stale_base() -> bool:
+	for key in _stale:
+		if key >> 40 == _top:
+			return true
+	return false
 
 func _request(key: int) -> void:
 	requests += 1
@@ -288,6 +315,7 @@ func _point(key: int, layer: int) -> void:
 ## Marks pages the world rectangles reach out of date: they keep drawing until their replacements
 ## arrive. Returns how many resident or in-flight pages they reached.
 func invalidate(rects: Array[Rect2]) -> int:
+	_quiet = false
 	var w: float = planet.width_m()
 	var box := rects[0]
 	for r in rects:

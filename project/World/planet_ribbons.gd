@@ -25,9 +25,11 @@ var _stale := {}                 # tiles whose content is out of date; they draw
 var _results: Array = []
 var _mutex := Mutex.new()
 var _needed := {}                # key -> [what, band, tx, tz]
-var _band := -1
 var _bands := {}                 # what -> the band of its tiles the view wants
 var _frame := 0
+var _ranges := PackedInt64Array() # per kind wanted: what, band, i0, i1, j0, j1 of the last update
+var _quiet := false              # the last update had every tile it wanted, and nothing is in flight
+var worked := false              # this frame's update did more than find nothing changed
 
 # diagnostics
 var builds := 0
@@ -42,15 +44,14 @@ func band_for(view_width: float) -> int:
 	return clampi(roundi(log(maxf(view_width / 3.0 / planet.ribbon_tile_size(0), 1e-6)) / log(4.0)), 0, planet.ribbon_bands() - 1)
 
 func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
-	_frame += 1
-	_band = band_for(x1 - x0)
-	_bands = {0: _band}
+	var view_band := band_for(x1 - x0)
+	var bands := {0: view_band}
 	if level <= ROADS_MAX_LEVEL:
-		_bands[1] = mini(_band, ROADS_MAX_BAND)
-		_bands[2] = _bands[1]
-	_needed.clear()
-	for what in _bands:
-		var band: int = _bands[what]
+		bands[1] = mini(view_band, ROADS_MAX_BAND)
+		bands[2] = bands[1]
+	var ranges := PackedInt64Array()
+	for what in bands:
+		var band: int = bands[what]
 		var size: float = planet.ribbon_tile_size(band)
 		var margin := size * 0.25
 		var i0 := floori((x0 - margin) / size)
@@ -58,9 +59,18 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 		var j0 := maxi(floori((z0 - margin) / size), 0)
 		var j1 := mini(floori((z1 + margin) / size), ceili(planet.depth_m() / size) - 1)
 		i1 = mini(i1, i0 + ceili(planet.width_m() / size) - 1)
-		for j in range(j0, j1 + 1):
-			for i in range(i0, i1 + 1):
-				_needed[key_of(what, band, i, j)] = [what, band, i, j]
+		ranges.append_array([what, band, i0, i1, j0, j1])
+	worked = not _quiet or ranges != _ranges
+	if not worked:
+		return
+	_ranges = ranges
+	_frame += 1
+	_bands = bands
+	_needed.clear()
+	for r in range(0, ranges.size(), 6):
+		for j in range(ranges[r + 4], ranges[r + 5] + 1):
+			for i in range(ranges[r + 2], ranges[r + 3] + 1):
+				_needed[key_of(ranges[r], ranges[r + 1], i, j)] = [ranges[r], ranges[r + 1], i, j]
 	_apply_results()
 	for key in _needed:
 		if _pending.size() >= max_in_flight:
@@ -70,6 +80,7 @@ func update(x0: float, z0: float, x1: float, z1: float, level: int) -> void:
 			_pending[key] = WorkerThreadPool.add_task(_build.bind(key, v[0], v[1], v[2], v[3]))
 	_update_visibility()
 	_evict()
+	_quiet = _pending.is_empty()
 
 func _build(key: int, what: int, band: int, tx: int, tz: int) -> void:
 	var t := Time.get_ticks_usec()
@@ -170,6 +181,7 @@ func set_origin(x: float, z: float) -> void:
 
 ## Marks tiles the world rectangles reach out of date. Returns how many cached or in-flight tiles they reached.
 func invalidate(rects: Array[Rect2]) -> int:
+	_quiet = false
 	var w: float = planet.width_m()
 	var reach: float = planet.ribbon_reach()
 	var box := rects[0]
@@ -212,6 +224,7 @@ func wait_idle() -> void:
 
 func clear() -> void:
 	wait_idle()
+	_quiet = false
 	for key in _tiles.keys():
 		_free_tile(key)
 

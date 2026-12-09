@@ -34,6 +34,9 @@ var _mutex := Mutex.new()
 var _needed := {}
 var _prev_level := -1
 var _frame := 0
+var _view := Vector4i(0, 0, -1, -1)  # chunk range of the last set_view; empty after want_nothing
+var _quiet := false             # settled, and nothing has changed since
+var worked := false             # this frame's update did more than find nothing changed
 var build_ms_total := 0.0
 var builds := 0
 var instances_visible := 0
@@ -56,6 +59,7 @@ func set_view(lvl: int, rect: Rect2) -> void:
 	if lvl != level:
 		_prev_level = level
 		level = lvl
+		_quiet = false
 	var size: float = world.chunk_size(level)
 	var margin := size * 0.5
 	var x0 := floori((origin_x + rect.position.x - margin) / size)
@@ -69,6 +73,11 @@ func set_view(lvl: int, rect: Rect2) -> void:
 		x1 = mini(x1, int(world.width_m() / size))
 	z0 = maxi(z0, 0)
 	z1 = mini(z1, int(world.depth_m() / size))
+	var view := Vector4i(x0, z0, x1, z1)
+	if view == _view and _quiet:
+		return
+	_view = view
+	_quiet = false
 	_needed.clear()
 	for cz in range(z0, z1 + 1):
 		for cx in range(x0, x1 + 1):
@@ -76,15 +85,23 @@ func set_view(lvl: int, rect: Rect2) -> void:
 
 ## Fades every chunk out, as when the view is too far out for objects; they stay cached.
 func want_nothing() -> void:
+	if _needed.is_empty() and _quiet:
+		return
+	_view = Vector4i(0, 0, -1, -1)
+	_quiet = false
 	_needed.clear()
 
 func update(delta: float) -> void:
+	worked = not _quiet
+	if not worked:
+		return
 	_frame += 1
 	_apply_results()
 	if not paused:
 		_request_builds()
 	_update_fades(delta)
 	_evict()
+	_quiet = settled
 
 func _request_builds() -> void:
 	# nearest-first is unnecessary at these chunk counts; stale chunks after missing ones
@@ -237,6 +254,7 @@ func _free_chunk(c: Dictionary) -> void:
 ## Marks chunks overlapping the changed rectangles for rebuilding; old content stays until the new is ready.
 ## Returns how many cached or in-flight chunks they reach.
 func invalidate(rects: Array) -> int:
+	_quiet = false
 	var n := 0
 	var box: Rect2 = rects[0]
 	for r: Rect2 in rects:
@@ -287,6 +305,7 @@ func wait_idle() -> void:
 
 func clear() -> void:
 	wait_idle()
+	_quiet = false
 	for key in _chunks:
 		_free_chunk(_chunks[key])
 	_chunks.clear()
