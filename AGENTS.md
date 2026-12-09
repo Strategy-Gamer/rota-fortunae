@@ -144,6 +144,10 @@ when a turn would end on sources it hasn't passed.
 3. **Unit tests,** only for self-contained code with independently known answers. For example,
    `FixedMath` is checked against `<cmath>`.
 
+`tools/evals/evals.py` replays agent tasks (a stuck fracture, a new store, a new command, scope,
+a locked DLL) in throwaway worktrees and grades them, for after a change to these rules or a skill.
+Each run is a real agent session, so only run one when the dev asks.
+
 Agents can't judge fun or feel. For UI and pacing changes, tell the dev exactly what to look at.
 For sim behavior, diagnose with traces before you change a rule.
 
