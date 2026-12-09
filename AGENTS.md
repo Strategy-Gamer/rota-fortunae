@@ -59,7 +59,8 @@ write most of the code and the dev reads every diff.
    indexes, palettes, totals) is derived and must be rebuildable.
 6. **Editing `godot-cpp/`.** It's a vendored submodule. Never touch it.
 7. **Editing `Planning/` models.** That's the dev's design workspace: read it freely, but edit the
-   Python models only when asked.
+   Python models only when asked, and then put a `Dev-Approved:` trailer on the commit (the lint
+   rejects your commits that touch them, or `godot-cpp`, without one).
 8. **Killing the dev's Godot editor.** If the build can't overwrite the DLL, the editor probably
    has it locked. Tell the dev rather than killing the process.
 
@@ -67,11 +68,14 @@ write most of the code and the dev reads every diff.
 
 Most features cross the whole stack. Before calling one done, say which of these applied:
 
-- **Store:** in `World`, `clear`, initialization, and the state hash.
+- **Store:** in `World`, `clear`, initialization, and the state hash. Each store lists its fields
+  once (`for_each_field`), and a `sizeof` assert stops a field added outside the list. If the store
+  promises something between ticks, check it in `src/core/invariants.cpp`.
 - **System:** called from the tick driver (`TimeProgression`) at an explicit point in the order.
   Never from GDScript.
-- **Player actions:** a command (an ID plus a handler in `src/core/command.cpp`). GDScript
-  describes a change and C++ applies it. There are no direct setters from GDScript.
+- **Player actions:** a command (an ID plus a handler in `src/core/command.cpp`, bound through
+  `src/core/contracts.h` and recorded in `tools/contracts/contracts.txt`). GDScript describes a
+  change and C++ applies it. There are no direct setters from GDScript.
 - **Reads:** through a query in `src/queries/`. Cross the boundary with a few coarse calls, not
   per-entity loops.
 - **Visibility:** if it's meant to be seen, it's on a panel or map mode, and the code that changes
@@ -91,24 +95,34 @@ The tools work but aren't on PATH. Run these from the repo root:
   countries=8 years=300 runs=2 out=<scratchpad>/run.csv` in place of `--quit-after`. It generates
   a seeded scenario and writes each country's yearly trajectory and the state hash to CSV. It
   prints the final year, and with `runs` above 1 it checks determinism (exit code 1 if runs
-  diverge). A few hundred years takes milliseconds.
+  diverge). It checks the sim's invariants every year, and refuses a DLL that wasn't built from the
+  current `src/` (the editor holding the DLL is the usual cause). 300 years takes about ten seconds.
 - **Cycle harness** (for tuning the secular cycle): `py tools/cycle_harness/cycle.py run <name>
-  [--no-crises] [KNOB=VALUE ...]`, then `summary`, `compare` or `trace` on the run names. It
-  builds itself with g++, runs 4 seeds x 600 years in seconds, and reports the cycle's shape and
-  every population and elite flow by phase. Any `const Fixed64` in the cycle or civil-war source
-  is a knob; `knobs` lists them. With no knobs overridden, its printed hash must equal the
-  playtest runner's for the same seed and years.
-- **Standalone C++ tests:** each file in `tests/` has its compile line in its header (g++ from
-  `C:/msys64/mingw64/bin`). Put binaries in the scratchpad, not the repo.
-- **MSVC (the game's compiler):** run `cl` from a shell set up by `"C:/Program Files
-  (x86)/Microsoft Visual Studio/18/BuildTools/VC/Auxiliary/Build/vcvars64.bat"`. That script
-  needs `C:/Program Files (x86)/Microsoft Visual Studio/Installer` on PATH. After a fixed-point
-  change, build the `tests/` files with both compilers and check that the printed digests match
-  (`docs/DESIGN.md` §6).
+  [--no-crises] [--checked] [KNOB=VALUE ...]`, then `summary`, `compare` or `trace` on the run
+  names. It builds itself with g++, runs 4 seeds x 600 years in about twenty seconds, and reports
+  the cycle's shape and every population and elite flow by phase. Every `const Fixed64` written on
+  one line at column 0 in the cycle, civil-war or faction source is a knob; `knobs` lists them.
+  `--checked` adds the invariants and sanitizers. With no knobs overridden, its printed hash must
+  equal the playtest runner's for the same seed, countries and years.
+- **Checks:** `py tools/check.py fast|full|baseline`, below. Tests live in `tests/`; `check.py`
+  builds them all (g++ from `C:/msys64/mingw64/bin`, into `build/check`), so a new test needs no
+  build line.
+- **MSVC (the game's compiler):** `cl` needs a shell set up by `"C:/Program Files
+  (x86)/Microsoft Visual Studio/18/BuildTools/VC/Auxiliary/Build/vcvars64.bat"`, which needs
+  `C:/Program Files (x86)/Microsoft Visual Studio/Installer` on PATH. `check.py full` does this to
+  compare the fixed-point digests with g++'s (`docs/DESIGN.md` §6).
 
 ## Verifying
 
-Prefer the checks that resemble play, in this order:
+`py tools/check.py fast` runs the lint, the contract check, every test in a checked build, and the
+checked harness in all three modes against the recorded baseline, in under a minute. Run it before
+every commit and quote its summary line. `full` adds the DLL build, the runner's determinism and its
+hash against the harness's, and MSVC's digests against g++'s: run it before calling a feature done.
+A refactor must leave the baseline alone. A change meant to alter behaviour re-records it with
+`check.py baseline` and puts the metric change in the commit message; the baseline is a record of
+what the sim does, not a target to tune toward.
+
+`check.py` says the code holds together. Whether the sim behaves takes these, in this order:
 
 1. **Run the playtest runner** over simulated years and read the trajectories. Try several
    seeds, because behavior that only works on one seed isn't working. For secular-cycle work,
@@ -140,12 +154,14 @@ For sim behavior, diagnose with traces before you change a rule.
   decisions. `docs/SECULAR_CYCLES.md` is authoritative for how secular cycles, factions, and
   rebellions are meant to behave (target shapes, causal rules, and verification regimes).
   `docs/WARFARE.md` is authoritative for war, subjects, and holding territory, including how
-  civil-war fronts are fought. Before adding a paragraph, ask what the dev would get wrong without
-  it.
+  civil-war fronts are fought. `docs/WORLD_RENDERER.md` is authoritative for the physical-world
+  renderer. Before adding a paragraph, ask what the dev would get wrong without it.
 - Don't list fields, methods or constants, narrate control flow, or keep file catalogs. Those
   drift, and the code already records them. Link to the source instead.
 - When a decision changes, rewrite the affected text. Don't append a second account.
-- `docs/design-notes/` is raw research material, not authoritative.
+- `docs/design-notes/` is raw research material, not authoritative. That includes the two design
+  briefs (07, 08) that the secular-cycle and faction work came from; `SECULAR_CYCLES.md` carries
+  their intent. A new doc in `docs/` goes in this list or in `design-notes/` (the lint checks).
 - Don't commit plans, research notes or scratch files. Keep them outside the repo.
 
 ## Where code lives

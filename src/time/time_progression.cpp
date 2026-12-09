@@ -34,15 +34,12 @@ void TimeProgression::advance_years(rota::core::World& world, uint32_t years){
     }
 }
 void TimeProgression::advance_day(rota::core::World& world){
-    //uint32_t curr_month = world.calendar.get_month();
     uint32_t curr_year = world.calendar.get_year();
 
     world.calendar.add_date(0, 1); // Increment calendar day
     on_daily(world);
 
-    // TODO: Monthly
-    // if(curr_month != world.calendar.get_month())
-    // on_monthly(world);
+    // TODO: call on_monthly when the month changes, once the calendar has months and a system needs them
 
     if(curr_year != world.calendar.get_year()) {
         on_yearly(world);

@@ -1,0 +1,38 @@
+{
+  "config": {
+    "seeds": 3,
+    "years": 500,
+    "countries": 12,
+    "harness": "checked"
+  },
+  "digests": {
+    "fixed_decimal_test": "battery digest: b8ad1557c9ec4a53",
+    "fixed_math_test": "digest: 7597f0f69e7cc1d5"
+  },
+  "modes": {
+    "default": {
+      "hashes": [
+        "s0 hash -5519224876253532003 year 501",
+        "s1 hash 6951193792264374718 year 501",
+        "s2 hash 592175747275022989 year 501"
+      ],
+      "metrics": "default          P/S/F 0.32/0.25/0.42  period 193.0 (P 58.0 S 42.5 F 93.0)  E swing 3.13 peak 2.89  pop swing 1.48 peak 1.02  fracture pop x0.69 (25y x0.91)  wars/fracture 0:5 1:19 2:28 3+:20  crises/century S 0.0 F 2.3  fractures>=120y 0"
+    },
+    "no-crises": {
+      "hashes": [
+        "s0 hash 5029640394784220412 year 501",
+        "s1 hash -6906015021341261469 year 501",
+        "s2 hash 3886659659952910728 year 501"
+      ],
+      "metrics": "no-crises        P/S/F 0.32/0.25/0.43  period 198.0 (P 58.0 S 42.0 F 98.0)  E swing 3.13 peak 2.89  pop swing 1.5 peak 1.02  fracture pop x0.68 (25y x0.92)  wars/fracture 0:72 1:0 2:0 3+:0  crises/century S 0.0 F 0.0  fractures>=120y 0"
+    },
+    "peaceful": {
+      "hashes": [
+        "s0 hash -7931026099930370020 year 501",
+        "s1 hash 1267785007720931704 year 501",
+        "s2 hash -5726132008143853660 year 501"
+      ],
+      "metrics": "peaceful         P/S/F 0.26/0.25/0.49  period 192.5 (P 42.0 S 41.0 F 110.0)  E swing 2.98 peak 2.96  pop swing 1.37 peak 1.01  fracture pop x0.74 (25y x0.92)  wars/fracture 0:72 1:0 2:0 3+:0  crises/century S 0.0 F 0.0  fractures>=120y 0"
+    }
+  }
+}
