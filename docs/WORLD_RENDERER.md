@@ -292,7 +292,7 @@ reading at strategy zoom.
   of its own, skipping water, so a port spreads along its shore. Ranks are measured at the closest
   zoom's scale, so the shape holds as the view pulls back. Size, castle, walls and cathedrals follow
   the townspeople and the era. A seat is drawn while its townspeople reach the `town_people`
-  parameter scaled by a power of the zoom, so small towns drop out first and great cities stay at
+  parameter scaled by a power of the zoom one symbol level nearer in, so small towns drop out first and great cities stay at
   continent zoom. Villages are land use, not symbols.
 - **Roads** between two seats carry the coarsest symbol level at which both are drawn, and the
   ribbon shader shows each only up to its level, wider between greater towns, so roads thin out

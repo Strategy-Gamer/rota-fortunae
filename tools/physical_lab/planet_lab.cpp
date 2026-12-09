@@ -35,7 +35,7 @@ static std::string read_file(const std::string& path) {
 // What a view needs, chosen as PlanetView chooses it (project/World/planet_view.gd).
 constexpr double VIEW_W = 1600.0, VIEW_H = 900.0, PITCH_STRETCH = 1.3;
 constexpr double SYMBOL_BASE_MPP = 1.5;
-constexpr int ROADS_MAX_BAND = 3, ROADS_MAX_LEVEL = 8; // planet_ribbons.gd
+constexpr int ROADS_MAX_BAND = 3, ROADS_MAX_LEVEL = 9; // planet_ribbons.gd
 
 struct View {
     std::string name;

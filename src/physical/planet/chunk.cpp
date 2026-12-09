@@ -27,6 +27,7 @@ constexpr double UNIT_PX = 8.0;            // pixels between neighbouring buildi
 constexpr double SHRINK = 0.25;            // that spacing on screen falls as (mpp / REF_MPP)^-SHRINK
 constexpr double CELL_M = 11.0;            // the life-size plot a building's dims() fill, drawn one unit wide
 constexpr float SHOW_GROWTH = 1.1f;        // how many more townspeople a seat needs further out, as a power of the zoom
+constexpr int SHOW_LEAD = 1;               // symbol levels a seat stays drawn past where its townspeople alone would drop it
 constexpr int MAX_BUILDINGS = 120;
 constexpr float CASTLE_PEOPLE = 30000.f;   // towns this large have a castle, and walls before WALL_ERA
 constexpr float CATHEDRALS_PEOPLE = 100000.f;
@@ -113,7 +114,7 @@ float buildings_at(float people, int k) {
 }
 
 bool shown_at(float people, int k, float town_people) {
-    return people >= town_people * static_cast<float>(std::pow(zoom_out(k), SHOW_GROWTH)) && buildings_at(people, k) >= 1.f;
+    return people >= town_people * static_cast<float>(std::pow(zoom_out(std::max(k - SHOW_LEAD, 0)), SHOW_GROWTH)) && buildings_at(people, k) >= 1.f;
 }
 
 // The largest settlement's radius at level k, in level units, walls included.

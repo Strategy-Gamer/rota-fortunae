@@ -7,7 +7,7 @@ extends RefCounted
 ## band fills in, the old one stays on screen.
 
 const ROADS_MAX_BAND := 3        # the coarsest tiles roads and railways are built in
-const ROADS_MAX_LEVEL := 8       # symbol levels that draw them; the ribbon shader thins them out before
+const ROADS_MAX_LEVEL := 9       # symbol levels that draw them; the ribbon shader thins them out before
 
 var planet                       # PlanetWorld
 var scenario: RID

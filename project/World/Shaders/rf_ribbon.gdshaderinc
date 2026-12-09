@@ -6,8 +6,8 @@ uniform float rf_symbol_level = 0.0;
 uniform int what = 1; // 0 rivers, 1 roads, 2 railways
 
 const float RIVER_WIDE_KM2 = 4000.0; // drainage at which a river is drawn two pixels wide
-const float RIVERS_THIN_MPP = 2000.0; // zoomed out past this, rivers start to drop out
-const float RIVERS_GONE_MPP = 5000.0; // and past this, none is drawn
+const float RIVERS_THIN_MPP = 4000.0; // zoomed out past this, rivers start to drop out
+const float RIVERS_GONE_MPP = 10000.0; // and past this, none is drawn
 const float RIVER_MAX_KM2 = 6e6;      // more than any river drains
 
 varying float v_across;
@@ -30,6 +30,7 @@ void vertex() {
 		// importance is the drainage area at the river's end, km2; a pixel wider for every threefold of it
 		float show_from = 20.0 * exp2(lvl);
 #ifdef RF_PLANET
+		show_from *= 0.5; // the map keeps each river an octave further out
 		// zoomed out past the rivers' range they thin out, smallest first, until none is left
 		float gone = clamp(log2(rf_mpp / RIVERS_THIN_MPP) / log2(RIVERS_GONE_MPP / RIVERS_THIN_MPP), 0.0, 1.0);
 		show_from = exp2(mix(log2(show_from), log2(RIVER_MAX_KM2), gone));
