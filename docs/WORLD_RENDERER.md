@@ -1,12 +1,11 @@
 # Physical world renderer
 
-> The map as a landscape: isometric pixel art of terrain, rivers, forests, fields, towns, roads
-> and traffic that change with the simulation's state. The **planet** draws the sim's whole map as
-> one streamed strategy map, from the whole map in to about 100 m per pixel; it is the foundation
-> of the game's physical map. **Regions** draw one georeferenced area generated whole (Olympus),
-> down to single buildings, and remain the art test bed. Both run standalone on mock sim data and
-> are not yet wired into the game. This doc records the decisions, measurements and traps; the
-> code is the reference for everything else.
+> The map as a landscape: isometric pixel art of terrain, rivers, forests, fields, towns and roads
+> that change with the simulation's state. The **planet** draws the sim's whole map as one
+> streamed strategy map, from the whole map in to about 100 m per pixel; it is the foundation of
+> the game's physical map. It runs standalone on mock sim data and is not yet wired into the game.
+> This doc records the decisions, measurements and traps; the code is the reference for
+> everything else.
 
 ---
 
@@ -25,25 +24,14 @@ py tools/world_import/build_planet.py
 ```
 
 It also writes `locations.csv`, which is committed: the per-location geography the planet reads as
-mock sim data (§6).
-
-**Olympus heights.** The demo region's heightmap is fetched, not committed (it's 3.4 MB):
-
-```
-py tools/world_import/fetch_region.py project/World/Regions/olympus --name "Olympus and the Thermaic Gulf" --lon 22.0 23.7 --lat 39.8 40.95 --zoom 11 --bathymetry-zoom 10
-```
-
-It merges into the existing `region.json`, keeping its curated places, river inflows and views.
-The data needs credits; see [`tools/world_import/ATTRIBUTION.md`](../tools/world_import/ATTRIBUTION.md).
+mock sim data (§5). The data needs credits; see
+[`tools/world_import/ATTRIBUTION.md`](../tools/world_import/ATTRIBUTION.md).
 
 | Tool | Command | What it's for |
 |---|---|---|
-| **Rota World Studio** | `<godot> --path project res://World/studio.tscn` | "Rota world" (the planet) or a region. Every backend parameter live, the mock sim, go-to by location name, the "why" inspector, debug layers, streaming and change diagnostics with a frame-time graph, map-style sliders, archetype previews, A/B, screenshots, benchmarks |
+| **Rota World Studio** | `<godot> --path project res://World/studio.tscn` | The planet with every backend parameter live, the mock sim, go-to by location name, the "why" inspector, debug overlays, streaming and change diagnostics with a frame-time graph, map-style sliders, A/B, screenshots, benchmarks |
 | **Planet shots** | `<godot> --path project -s res://World/Tools/planet_shots.gd -- out=<dir> [views=world@0,Innsbruck@400,Innsbruck@100] [debug=0\|1\|2] [overlay=0\|1]` | Screenshots along a camera path of `Location@mpp[/yaw/pitch]`; each waits until the view is complete and prints how long that took. `overlay=1` saves the window, labels included |
-| **Planet benchmark** | `<godot> --path project -s res://World/Tools/planet_bench.gd -- out=<dir> [scenarios=europe,continents,zoom,unseen,revisit,terrain,change,dateline]` | Scripted camera paths over the gameplay zoom range at a player's speed: frame times, late frames and hitches, how much of the view's ground is at full detail and how long new ground takes to get there, generation work and memory per leg; CSV and JSON. With `region=olympus` it measures the region renderer's load and change instead |
-| **Region shots** | `<godot> --path project -s res://World/Tools/world_shots.gd -- out=<dir> [region=olympus \| procedural=7 climate=arid] [views=a,b] [set=key:value,...]` | Repeatable screenshots of a region's named views or `name@lon/lat/mpp[/yaw/pitch]`; prints the content hash |
-| **Region benchmark** | `<godot> --path project -s res://World/Tools/world_bench.gd -- out=<dir> [region=… \| procedural=…] [settings=low,medium,high,native] [views=…]` | Frame times, GPU time, primitives and draw calls per setting and view, still and panning |
-| **Lab** | `py tools/physical_lab/lab.py <region \| procedural:SEED> <out_dir> [key=value ...]` | The region backend without Godot, built with g++ `-Wall -Wextra`: stage timings, content hash, a PNG per layer |
+| **Planet benchmark** | `<godot> --path project -s res://World/Tools/planet_bench.gd -- out=<dir> [scenarios=europe,continents,zoom,unseen,revisit,terrain,change,dateline]` | Scripted camera paths over the gameplay zoom range at a player's speed: frame times, late frames and hitches, how much of the view's ground is at full detail and how long new ground takes to get there, generation work and memory per leg; CSV and JSON |
 | **Planet lab** | `py tools/physical_lab/lab.py planet <out_dir> [path=NAME@MPP,...] [era=E] [change=FACTOR] [consistency=NAME,... box=M]` | The planet backend without Godot: what each view along a path generates and what it costs. `change` scales the last view's location's people and checks localized regeneration against a full one (§4.7). `consistency` prints every page level's mean land use and slope around each place, and how far each level strays from the finer one (§4.2) |
 
 Shots and benchmarks need a window. Under `--headless` nothing renders and they never settle.
@@ -51,24 +39,20 @@ Shots and benchmarks need a window. Under `--headless` nothing renders and they 
 Studio and view controls: WASD or arrows to pan, wheel to zoom (eased, holding the ground under the
 cursor), right or middle drag to pan, Q/E to rotate by 45°, R/F to tilt, left click to inspect.
 
-**Determinism check:** run shots twice with the same arguments and compare the printed content
-hashes. With `set=population:10` (or any other mock-sim key) the hash must change, and changing
-it back must restore the original.
-
 ---
 
 ## 2. The boundary with the simulation
 
-- **A separate library with its own API classes.** `src/physical` builds `rota_physical`, which
-  registers `PlanetWorld` (the planet) and `PhysicalWorld` (a region). This is a deliberate
+- **A separate library with its own API class.** `src/physical` builds `rota_physical`, which
+  registers `PlanetWorld`. This is a deliberate
   exception to "a single Godot API object" (DESIGN §13). The renderer has to evolve, be profiled
   and be thrown away without touching `SimWorld`.
 - **It reads the sim and never writes back.** The planet loads the sim's own map with the sim's
   loader ([`map_builder`](../src/map/map_builder.h)): location IDs per pixel, adjacency, straits,
   terrain. Per-location state arrives through [`WorldState`](../src/physical/world_state.h), the
-  whole seam: population, agriculture, forestry, infrastructure, wealth, industry, plus the era,
-  season and traffic. The sim never sees anything the renderer derives: villages, fields, trees,
-  roads. A mock fills `WorldState` today (§6).
+  whole seam: population, agriculture, forestry, infrastructure, wealth, industry. The era is set
+  for the whole world and the season is the view's. The sim never sees anything the renderer
+  derives: villages, fields, trees, roads. A mock fills `WorldState` today (§5).
 - **Floats are allowed here**, because none of this is authoritative. Generation is deterministic
   for a given binary: the same inputs give the same content, and remaking a page or chunk
   reproduces it bit for bit (the planet lab checks this on every change experiment). It is **not**
@@ -78,7 +62,7 @@ it back must restore the original.
 
 ---
 
-## 3. What both renderers share
+## 3. Principles
 
 **Identity comes from position, never from iteration order.**
 - Every placement decision hashes a position (or a settlement's seed) with a salt for that kind
@@ -92,8 +76,7 @@ it back must restore the original.
 - Level *k* = round(log2(metres per pixel / 3)). Level-*k* chunks are 1024·2^k m across, so
   instance counts per screen stay roughly flat at every zoom, and chunks crossfade (dithered)
   across a level change.
-- A region draws its towns' real buildings, merged into representatives as the view pulls back
-  (§5). The planet draws each settlement as a map symbol (§4.3).
+- The planet draws each settlement as a map symbol (§4.3).
 
 **The ground keeps its look as the view zooms.**
 - Each land use covers the share of the ground its layer gives it, in patches of a noise fixed in
@@ -103,14 +86,12 @@ it back must restore the original.
   octave of the noise fades out smoothly as it shrinks towards a pixel, instead of aliasing, and
   each octave is warped by a noise of its own size so patch edges stay organic. The noise comes
   from a texture of random bytes, which costs far less than hashing per pixel.
-- Every pattern (field strips, hedges, rows, a region's crowns) is drawn at its own size, or at
-  the power of two of it that spans a few pixels, so an area keeps its mean colour. Over the second
-  half of each octave of zoom the finer layout takes over element by element (parcel by parcel,
-  crown by crown), so a small zoom step changes little. The planet's fields are the exception
-  (§4.3).
+- Every pattern (hedges, orchard rows) is drawn at its own size, or at the power of two of it that
+  spans a few pixels, so an area keeps its mean colour. Over the second half of each octave of zoom
+  the finer layout takes over element by element, so a small zoom step changes little. Fields are
+  the exception (§4.3).
 - Trees are part of the ground, never meshes: meshes were noisy, hid roads and rivers, and cost
-  more than the shader does. A region draws crowns on a jittered lattice seen from above, each a
-  species the climate favours, with their shadows. The planet draws their mean colour (§4.3).
+  more than the shader does. The planet draws their mean colour (§4.3).
 
 **Rendering.**
 - 3D is drawn into a low-resolution viewport and upscaled with nearest filtering. The
@@ -118,7 +99,7 @@ it back must restore the original.
 - Lighting is toon-banded in `light()`. The bands light every slope that faces the sun like the
   plain, so the ground also carries a banded hillshade in its colour, from the same exaggerated
   relief, or mountains would show only as rock and snow. The planet skips the shadow pass.
-- Buildings and props carry a second pass of their own (`outline.gdshader`) that darkens their
+- Buildings carry a second pass of their own (`outline.gdshader`) that darkens their
   pixels where the depth buffer is farther away one pixel right or down, so objects are outlined
   and the ground never is. Nothing reads Godot's normal-roughness buffer, so `project.godot`
   turns the depth prepass off, which saves about half a millisecond a frame.
@@ -126,28 +107,24 @@ it back must restore the original.
   same shader. Rivers, roads and rails are ribbons draped on the drawn ground, each with a
   minimum width in pixels while it matters at the current zoom. A river is a pixel wider for every
   threefold of the area it drains.
-- Regions also draw village tracks and town streets close up. They are tiled, culled tile by tile,
-  and hidden outright above their level.
-- Chunks, ribbon tiles and traffic sit directly on the RenderingServer, so the scene tree stays
+- Chunks and ribbon tiles sit directly on the RenderingServer, so the scene tree stays
   a handful of nodes.
 - Generation runs on worker threads, and old content keeps drawing until its replacement is
-  ready, so streaming and changes never show holes. On the planet the main thread applies
-  finished results within a per-frame budget.
+  ready, so streaming and changes never show holes. The main thread applies finished results
+  within a per-frame budget.
 
 ### Values mirrored between C++ and shaders
 
 These live in two places and must change together:
 
-- Ribbon kinds ↔ `ribbon.gdshader`; a region's street kinds (`ROUTE_STREET_KIND` in
-  `physical_world.cpp`) and the levels at which tracks and streets vanish ↔ `TILED_RIBBONS` in
-  `world_view.gd`.
+- Ribbon kinds (`RouteKind` in `ribbon.h`) ↔ `ribbon.gdshader`.
 - The 16-float instance layout ↔ `rf_object.gdshaderinc` and `object_chunks.gd`; the planet's
   symbol scale (`REF_MPP`, `UNIT_PX`, `SHRINK` in `chunk.cpp`) ↔ `rf_object.gdshaderinc`.
-- Ground-layer packing ↔ `terrain.gdshader` and `rf_ground.gdshaderinc` (the planet's pages).
+- Ground-layer packing ↔ `terrain.gdshader` and `rf_ground.gdshaderinc`.
 - The planet's page geometry, origin tile and detail period ↔ `rf_ground.gdshaderinc` and
   `planet_view.gd`.
 - Which page level a symbol level draws on: `page_level_for_symbol` in `planet.h` ↔ `PAGE_BASE_MPP`
-  and `SYMBOL_BASE_MPP` in the views (and `rf_object.gdshaderinc`).
+  and `SYMBOL_BASE_MPP` in `planet_view.gd` (and `rf_object.gdshaderinc`).
 - What a planet view asks for (page levels, chunks, ribbon kinds and bands) ↔ `working_set` in
   `tools/physical_lab/planet_lab.cpp`, or the lab checks a different working set than the game
   draws.
@@ -267,14 +244,13 @@ strays from the one finer than it.
 Generalization is conservative: the map keeps the landscape's look and drops only what stops
 reading at strategy zoom.
 
-- **Land use.** The land noise's octaves fade out between 1 and 2.7 pixels (a region's below 8),
+- **Land use.** The land noise's octaves fade out between 1 and 2.7 pixels,
   and each page level is drawn until its texels shrink to little over a pixel, so woods and fields
   keep their patch size well out instead of merging into masses soon after the view pulls back.
   The widest octave fades too, without the rest being rescaled for it, so far out each pixel shows the land use with the most of the ground there: crisp masses from the
   layers rather than a speckle of single pixels.
 - **Fields** are drawn at one size at every zoom, `MAP_FIELD_K` times life size, so they never lay
-  themselves out anew as the view zooms (a region's still take the power of two that spans a few
-  pixels). Pulling back, fields too thin to draw give way one by one to their block's main crop, and
+  themselves out anew as the view zooms. Pulling back, fields too thin to draw give way one by one to their block's main crop, and
   blocks too small to draw to the place's, so farmland turns from strips to a patchwork of blocks to
   plain colour without blurring. The finer pages take their crops and the lie of their strips from the
   coarsest level that still draws strips: crops follow thresholds (gardens near villages, rice on wet
@@ -304,7 +280,7 @@ reading at strategy zoom.
   past the screen, and again whenever the level changes, so names are known before they scroll
   in. They fade in and out, and larger places claim their space first.
 - **Camera.** A wheel notch sets a zoom goal that the view eases to, holding the ground that was
-  under the cursor when the wheel turned. Both views share it.
+  under the cursor when the wheel turned.
 - **Threads.** Godot runs low-priority tasks on at most `low_priority_thread_ratio` of its pool,
   0.3 by default, so pages, chunks and ribbon tiles shared about four threads on a twelve-thread
   CPU and the ground fell behind a fast pan. `project.godot` raises it to 0.75, which leaves the
@@ -402,46 +378,7 @@ full pass then reuses); the needless-work figures are the measure.
 
 ---
 
-## 5. Regions
-
-A region ([`physical_world.h`](../src/physical/physical_world.h), `WorldView`) is generated whole
-from a fetched heightmap and its curated places.
-
-**A chain of stages.** Terrain, ecology, locations, settlements, network, layouts, land use,
-objects (`Stage`). Each parameter names the first stage it dirties, and generation reruns from
-there. Each stage has a version, and `WorldView` re-uploads only the products whose versions
-moved. Season, traffic and lighting dirty nothing; they live in shaders.
-
-**Three resolutions, no visible grid.** The *base raster* is the source heights; the *fine
-raster* is upsampled, with rivers carved in; everything a player looks at closely is a
-*continuous function* evaluated per pixel or per object (parcels, field lanes, furrows, soil
-patches, ground colour). The rasters only feed smooth inputs into those functions. The planet's
-pages play the fine raster's part.
-
-**Towns are laid out for real.** A town grows its streets and plots once for a radius comfortably
-beyond its population, ranks the plots, and builds the first *N*. A plot's rank is its distance
-from the centre along streets, plus a toll for lying further from the sea than the centre, so
-coastal towns spread along the shore; a port's centre moves to its harbour, the nearest shore to
-its given position. Layouts are cached under a key of everything they depend on, so a change
-elsewhere leaves a town's layout bit-identical. A building is a few pixels at every level: at
-6 m/px a town shows its streets of houses and at 40 m/px a town is many roofs and a village one or
-two. At level *k* an object stands for 2^k of its kind, one per cell of its place's own layout, and
-a settlement keeps a symbol only while it's large enough for the level. Regions also keep what the
-planet dropped for the strategy map: crowns, waves and glints, tracks and streets.
-
-**Incremental updates.** After each generation the backend reports dirty rectangles from three
-diffs: land-use tiles that moved, settlements compared by identity and a hash of their buildings,
-and routes compared by a hash of their geometry. `WorldView` rebuilds only the chunks those
-rectangles touch. But the network and land-use stages rerun over the whole region, and its
-textures are re-uploaded whole, which is what the planet's measurements are compared against
-(§7).
-
-The region partitions itself into its own locations (30 on Olympus), seeded on a jittered grid
-over land and grown by travel cost; they are not the sim's.
-
----
-
-## 6. Mock simulation data
+## 5. Mock simulation data
 
 The sim doesn't yet store what the renderer needs per location, so the planet fills it in. All of
 it is replaceable by real sim data without touching the renderer:
@@ -464,20 +401,10 @@ The Studio's scenarios and secular-cycle timeline apply to the picked location o
 
 ---
 
-## 7. Measurements
+## 6. Measurements
 
 On a Ryzen 5 5600X and RTX 3060, debug build. A "late" frame misses 60 Hz (over 16.7 ms); a
 "hitch" is a frame over 33.4 ms. "Settled" is when the view has everything it wants.
-
-**The region renderer** (Olympus, 144 × 128 km, `planet_bench.gd region=olympus`, 1600×900 with 2
-screen pixels per render pixel):
-
-- Load: generated in 7.3 s, drawn after 8.3 s. Seeing another area means loading another region.
-- Video memory: 513–522 MB at 3 screen pixels per render pixel, 589–614 MB at 1 (`world_bench.gd`).
-  About a quarter of a gigabyte of it is the height and ground textures, which cover the whole
-  region at fine resolution, so it grows with the region's area.
-- One location's people ×3: drawn after 3.5–3.7 s (network 1.1 s, land use 1.2 s, upload
-  0.6 s), with one frame of 560–620 ms while the region's textures upload.
 
 **The planet as a strategy map** (`planet_bench.gd`, a 1600×900 window rendering 1922 × 1019
 pixels, one render pixel per screen pixel, vsync off). Before is the planet at `f4ebe29`, the last
@@ -526,12 +453,11 @@ village zoom, before the strategy map.)
 
 **Frame cost.** Over the benchmark's scenarios a moving planet frame averages 3.2 ms, 2.1 of it on
 the GPU and 1.3 on the main thread, and 1.6 ms across the date line, where little streams. A
-still view doesn't redraw its 3D (§4.3), so its frames cost a fraction of a millisecond. Olympus takes 1.4–4.5 ms at 3 screen pixels per render pixel and
-3.2–10.9 ms at 1 (`world_bench.gd`); the two haven't been compared at equal settings.
+still view doesn't redraw its 3D (§4.3), so its frames cost a fraction of a millisecond.
 
 ---
 
-## 8. The alternative prototype
+## 7. The alternative prototype
 
 The task's "Neon" prototype is taken to be branch `t3/ecd601b2` (`world_studio/`), the only other
 renderer prototype in the repository. It is pure GDScript over one bounded 320 × 320 domain with
@@ -550,18 +476,17 @@ off the frame.
 
 ---
 
-## 9. Connecting it to the simulation
+## 8. Connecting it to the simulation
 
 Nothing here is built yet. This is the proposed path, and it keeps the boundary in §2.
 
 **Correspondence.** The planet already uses the sim's own location IDs: it draws the sim map's
-pixels, so a location in the renderer is a location in the sim. (Regions are separate
-partitions; the map's projection gives every sim pixel a latitude and longitude to place them by.)
+pixels, so a location in the renderer is a location in the sim.
 
-**Mapping** (from `rota::core::World` to `WorldState::Location`). These are proposals, so tune
-them against how a cycle should look:
+**Mapping** (from `rota::core::World` to `WorldState::Location`, the era and the season). These
+are proposals, so tune them against how a cycle should look:
 
-| `WorldState` | From the sim | Reads as |
+| Renderer input | From the sim | Reads as |
 |---|---|---|
 | `population` | commoners + elites | towns grow and shrink, villages appear and empty |
 | `agriculture` | land pressure: people / `capacity` | farming intensifies as land fills |
@@ -571,7 +496,6 @@ them against how a cycle should look:
 | `industry` | 0 until the sim has industry | mines, factories, smoke |
 | `era` | the calendar year | building styles, paved roads, railways |
 | `season` | the calendar's day of year | crops and snow; render-only |
-| `traffic` | lower in civil war or occupation | movement on roads, rails and sea lanes; render-only |
 
 **Cadence.**
 - Snapshot once a year, or when the sim sets `render_dirty`.
@@ -590,15 +514,13 @@ them against how a cycle should look:
 
 ---
 
-## 10. Data, assets and licensing
+## 9. Data, assets and licensing
 
 - **No third-party art.** Every mesh, texture, colour and animation is generated by code in
   `src/physical` (`meshgen.cpp`) and `project/World/Shaders`.
 - **Elevation data:** the planet samples NOAA's ETOPO 2022 (60 arc-second surface elevation,
-  ice sheets included; public domain). Regions use AWS Open Data Terrain Tiles at zoom 11, which
-  merge SRTM, GMTED2010, ETOPO1 and EU-DEM. Credits and licence notes are in
-  [`ATTRIBUTION.md`](../tools/world_import/ATTRIBUTION.md). Check the EU-DEM terms before shipping
-  European heightmaps commercially.
+  ice sheets included; public domain). Credits and licence notes are in
+  [`ATTRIBUTION.md`](../tools/world_import/ATTRIBUTION.md).
 - **River lines:** Natural Earth's 1:10m river and lake centre lines (public domain).
 - **Climate classes:** the Köppen–Geiger raster in `project/MapData`.
 - **Code dependencies:** Godot and godot-cpp (MIT). The importers and the lab use numpy and
@@ -608,7 +530,7 @@ them against how a cycle should look:
 
 ---
 
-## 11. Limits that shape future work
+## 10. Limits that shape future work
 
 - **Needless work inside large dry locations** (§4.7).
 - **Land use changes in one frame.** A state change remakes the location's pages, and the new land
@@ -644,6 +566,3 @@ them against how a cycle should look:
 - **Exported builds:** the planet reads `height.png` as a raw file under `res://`, which an export
   doesn't ship as such. Not tried.
 - **Cross-compiler determinism** (§2).
-- **Region coastlines follow the elevation data.** At 58 m per sample, flat deltas such as
-  Thessaloniki's get a noisy shore. A smoothing filter didn't help; a vector coastline source
-  would.
