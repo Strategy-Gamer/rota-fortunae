@@ -109,15 +109,15 @@ vec3 trees(vec2 p, vec3 g, float T, float ai, float wet, float rock, float stand
 	// drier ground greys the foliage a little
 	col = mix(col, col * vec3(1.08, 1.02, 0.9) + vec3(0.04, 0.0, 0.0), 1.0 - smoothstep(0.3, 1.0, ai));
 	if (temperature_now(T, season, swing) + rf_snow_shift < -1.0) col = mix(col, vec3(0.92, 0.94, 0.98), 0.6);
-	// mottling in three tones, from world-fixed octaves that fade as they shrink to a few pixels
-	float m = 0.0, var = 0.0, size = MOTTLE_M;
+	// mottling in three tones, from world-fixed octaves that fade as they shrink to a few pixels; the
+	// sum isn't rescaled to the octaves left, or the last would sharpen into speckle as it fades
+	float m = 0.0, size = MOTTLE_M;
 	for (int j = 0; j < 3; j++) {
 		float a = smoothstep(1.5, 4.0, size / rf_mpp);
 		if (a > 0.0) m += a * (vnoise(p / size, 7001u + uint(j)) - 0.5);
-		var += a * a;
 		size *= 4.0;
 	}
-	m /= max(sqrt(var), 1e-3);
+	m /= sqrt(3.0);
 	float tone = 1.0 + rf_canopy_mottle * (step(0.1, m) - step(m, -0.1));
 	return mix(g, col * rf_canopy_shade * tone, min(cover, 1.0));
 }

@@ -83,20 +83,21 @@ float land_cdf(float z) {
 // Three independent land noises, each mapped through its distribution so a threshold t covers a share t:
 // octaves of value noise from PATCH_M up. An octave fades out as its lattice shrinks to a few pixels,
 // so it never aliases and nothing jumps as the view zooms; the sum is rescaled to the octaves left, so
-// the shares still hold. The widest octave stays.
+// the shares still hold. The widest octave isn't rescaled for: as it fades too, every point tends to the
+// middle of the noise, and shows the land use with the most of the ground there.
 vec3 land_noise(vec2 p, float px) {
 	vec3 n = vec3(0.0);
 	float var = 0.0;
 	float s = PATCH_M;
 	for (int j = 0; j < 4; j++) {
-		float a = LAND_W[j] * (j == 3 ? 1.0 : smoothstep(FADE_PX, FULL_PX, s / px));
+		float a = LAND_W[j] * smoothstep(FADE_PX, FULL_PX, s / px);
 		if (a > 0.0) {
 			vec2 shift = vec2(17.31, 5.79) * float(j + 1);
 			// a noise of the octave's own size wiggles it, so its blobs don't line up with the lattice
 			vec2 warp = tnoise(p, s, shift + vec2(41.0, 23.0)).ba - 0.5;
 			n += a * (tnoise(p + warp * s * 0.8, s, shift).rgb - 0.5);
 		}
-		var += a * a;
+		var += j == 3 ? LAND_W[j] * LAND_W[j] : a * a;
 		s *= 4.0;
 	}
 	n /= NOISE_SIGMA * sqrt(var);

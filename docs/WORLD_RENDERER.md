@@ -262,7 +262,9 @@ reading at strategy zoom.
 
 - **Land use.** The land noise's octaves fade out between 1.5 and 4 pixels (a region's below 8),
   so woods and fields keep their patch size an octave further out instead of merging into masses
-  soon after the view pulls back.
+  soon after the view pulls back. The widest octave fades too, without the rest being rescaled for it,
+  so far out each pixel shows the land use with the most of the ground there: crisp masses from the
+  layers rather than a speckle of single pixels.
 - **Fields** are drawn at one size at every zoom, `MAP_FIELD_K` times life size, so they never lay
   themselves out anew as the view zooms (a region's still take the power of two that spans a few
   pixels). Pulling back, fields too thin to draw give way one by one to their block's main crop, and
