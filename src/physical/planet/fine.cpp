@@ -43,6 +43,7 @@ constexpr int FORM_OCTAVES = 4;
 constexpr float FORM_RIVER = 1.5f;
 constexpr float FORM_EDGE = 0.1f;
 constexpr float SHIFT_SHARE = 0.3f;       // the fields share a location's form shifts are solved at
+constexpr float CLAIMED = 0.25f;          // the share of the ground fields and pasture need before woods keep wholly to the high ground
 const float FORM_SPREAD = std::sqrt(LANDFORM_SD * LANDFORM_SD + FORM_RELIEF * FORM_RELIEF + FORM_EDGE * FORM_EDGE);
 
 // Gradient noise on a lattice of the given spacing that wraps east-west with the world, sampled in
@@ -76,11 +77,13 @@ float detail_octave(double x, double z, int k, double world_w) {
 
 float normal_cdf(float x) { return 0.5f * std::erfc(-x * 0.70710678f); }
 
-// A share of the ground moved onto where `at` is lowest, given at's spread and how loosely it follows it.
-float settle(float share, float at, float edge) {
+// A share of the ground moved onto where `at` is lowest, given at's spread and how loosely it follows it;
+// `follow` below 1 trades following `at` for following the land noise alone.
+float settle(float share, float at, float edge, float follow = 1.f) {
     if (share < 1e-3f) return 0.f;
     if (share > 1.f - 1e-3f) return 1.f;
-    return normal_cdf((normal_quantile(share) * FORM_SPREAD - at) / edge);
+    const float loose = std::sqrt(edge * edge + (1.f - follow * follow) * (FORM_SPREAD * FORM_SPREAD - edge * edge));
+    return normal_cdf((normal_quantile(share) * FORM_SPREAD - follow * at) / loose);
 }
 
 } // namespace
@@ -694,6 +697,9 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                 const LocationGeo& lg = locs_[owner];
                 const float rural = s.population * (1.f - urban_share(s)) / std::max(lg.land_km2, 1.f);
                 const float need = rural * p.human.hectares_per_person * 0.01f * (1.25f - 0.5f * s.agriculture);
+                // woods only keep to the high ground where fields and pasture want the low, so wild land isn't
+                // cleared along every valley; by the whole location's need, so every level agrees
+                const float follow = smoothstep(0.f, CLAIMED, need + rural * p.human.pasture_per_person * 0.01f * 2.5f);
                 // what the ground allows at each slope: fields, grazing and woods
                 float suit[3], psuit[3], wood[3];
                 for (int k = 0; k < n_slopes; ++k) {
@@ -792,7 +798,7 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
                     const float fields = settle(c, low, edge);
                     cult = fields * open;
                     past = (settle(cp, low, edge) - fields) * open;
-                    forest = settle(std::min(forest / open, 1.f - cp), -high, edge) * open;
+                    forest = settle(std::min(forest / open, 1.f - cp), -high, edge, follow) * open;
                 }
             }
             const std::size_t o4 = o * 4;

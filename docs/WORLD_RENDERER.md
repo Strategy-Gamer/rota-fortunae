@@ -244,7 +244,9 @@ ranks a location's pixels by their height above the land around them, in metres,
 nearness to a river, which pulls harder and reaches farther the bigger the river. On flat land, where
 a few metres would otherwise decide, the rivers lead, so the steppe is farmed along its rivers and
 around its towns. That puts woods on hills and fields in basins and along rivers in masses fixed to
-the terrain, and the land noise only draws their edges. A location's people's land use is only moved about inside it: fields were already
+the terrain, and the land noise only draws their edges. Woods keep to the high ground only as far as
+the location's people need the low ground for fields and pasture: in wild land the noise alone places
+its clearings, which would otherwise run down every valley as veins. A location's people's land use is only moved about inside it: fields were already
 likelier on flat, warm low ground and woods on high ground, so per location a shift of its landform,
 solved at load, keeps their totals.
 
