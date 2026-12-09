@@ -1,44 +1,40 @@
 name: Bug report
-description: Report a bug with the godot-cpp template
+description: Something in the sim or the game behaves wrongly
 body:
-
-- type: markdown
-  attributes:
-    value: |
-      - Write a descriptive issue title above.
-      - Search [open](https://github.com/godotengine/godot-cpp-template/issues) and [closed](https://github.com/godotengine/godot-cpp-template/issues?q=is%3Aissue+is%3Aclosed) issues to ensure it has not already been reported.
-- type: input
-  attributes:
-    label: Godot version
-    description: >
-      Specify the Git commit hash of your Godot build.
-    placeholder: v4.0.stable.official [92bee43ad]
-  validations:
-    required: true
-
-- type: input
-  attributes:
-    label: godot-cpp version
-    description: >
-      Specify the Git commit hash of the godot-cpp submodule in your project. You can run `git status` inside the folder to check it.
-    placeholder: v4.0.stable.official [9d1c396c5]
-  validations:
-    required: true
-
-- type: input
-  attributes:
-    label: System information
-    description: |
-      Specify the OS version.
-    placeholder: Windows 10
-  validations:
-    required: true
 
 - type: textarea
   attributes:
-    label: Issue description
-    description: |
-      Describe your issue briefly. What doesn't work, and how do you expect it to work instead?
-      You can include images or videos with drag and drop, and format code blocks or logs with <code>```</code> tags.
+    label: What happened
+    description: What you saw, and what you expected instead. Screenshots and logs welcome.
   validations:
     required: true
+
+- type: input
+  attributes:
+    label: Scenario seed and country count
+    description: The seed and countries the scenario was generated with (GameSession's scenario_seed and scenario_countries, or the playtest runner's seed= and countries=).
+    placeholder: seed=0 countries=8
+  validations:
+    required: true
+
+- type: input
+  attributes:
+    label: In-game year
+    description: The year it happened, or first showed.
+  validations:
+    required: true
+
+- type: input
+  attributes:
+    label: Build
+    description: The git commit, and the DLL's build ID if you have it (SimWorld.get_build_id()).
+
+- type: input
+  attributes:
+    label: State hash
+    description: SimWorld.get_state_hash() that year, or the hash column of the playtest runner's CSV. It pins the exact state, so the bug can be replayed.
+
+- type: textarea
+  attributes:
+    label: Commands and steps
+    description: The commands submitted before it happened (GameSession's command_log, including any it rejected), or the steps to reproduce it.
