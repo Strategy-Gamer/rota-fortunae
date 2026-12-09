@@ -31,6 +31,13 @@ inline float unit(std::uint32_t h) { return static_cast<float>(h >> 8) * (1.0f /
 // A second independent draw from the same hash.
 inline std::uint32_t rehash(std::uint32_t h, std::uint32_t salt) { return hash_u32(h ^ (salt * 0x9e3779b9U)); }
 
+inline int popcount64(std::uint64_t v) {
+    v -= (v >> 1) & 0x5555555555555555ULL;
+    v = (v & 0x3333333333333333ULL) + ((v >> 2) & 0x3333333333333333ULL);
+    v = (v + (v >> 4)) & 0x0f0f0f0f0f0f0f0fULL;
+    return static_cast<int>((v * 0x0101010101010101ULL) >> 56);
+}
+
 // FNV-1a over raw bytes, for content keys and change detection.
 inline std::uint64_t fnv1a(std::uint64_t h, const void* data, std::size_t n) {
     const auto* b = static_cast<const unsigned char*>(data);

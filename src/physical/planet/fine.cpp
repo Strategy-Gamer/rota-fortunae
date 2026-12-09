@@ -281,7 +281,7 @@ Planet::RiverHit Planet::river_near(double x, double z, double min_wl, const Par
             const int node = river_node(pix(wrap_px(cx + dx), yy));
             if (node < 0) continue;
             const RiverNode& nd = rivers_[static_cast<std::size_t>(node)];
-            const float valley = p.valley_width * (0.6f + 0.4f * std::log2(1.f + nd.km2 / 2500.f));
+            const float valley = p.valley_width * nd.reach;
             if (valley < min_wl * 0.25 && nd.width < min_wl * 0.25) continue;
             const auto line = river_line(node);
             double ox = x - nd.x;
@@ -298,7 +298,9 @@ Planet::RiverHit Planet::river_near(double x, double z, double min_wl, const Par
                 const float ax = line->dx[i], az = line->dz[i], bx = line->dx[j], bz = line->dz[j];
                 const float ex = bx - ax, ez = bz - az;
                 const float t = std::clamp(((px - ax) * ex + (pz - az) * ez) / std::max(ex * ex + ez * ez, 1e-6f), 0.f, 1.f);
-                const float d = std::hypot(px - ax - ex * t, pz - az - ez * t);
+                const float qx = px - ax - ex * t, qz = pz - az - ez * t;
+                if (qx * qx + qz * qz > best.dist * best.dist * 1.001f) continue; // clearly farther, without the slow hypot
+                const float d = std::hypot(qx, qz);
                 if (d < best.dist) {
                     best.dist = d;
                     best.level = lerp(line->level[i], line->level[j], t);

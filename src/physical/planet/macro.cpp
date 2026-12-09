@@ -120,7 +120,7 @@ double Planet::wrap_x(double x) const {
 std::size_t Planet::macro_bytes() const {
     std::size_t b = geo_.pixel_location.size() * sizeof(map::LocationID) + dem_.size() * sizeof(float) + (bound_dem_.size() + bound_amp_.size()) * sizeof(float);
     b += sdf_.size() + wl_index_.size() * sizeof(std::uint16_t) + amp_.size() + tsea_.size() + moist_.size() + landform_.size();
-    b += rivers_.size() * sizeof(RiverNode) + river_at_.size() * 16 + river_bits_.size() * 8 + edges_.size() * sizeof(TrunkEdge);
+    b += rivers_.size() * sizeof(RiverNode) + river_bits_.size() * 12 + river_of_rank_.size() * sizeof(int) + edges_.size() * sizeof(TrunkEdge);
     return b;
 }
 
@@ -845,8 +845,8 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
     // a river runs on to its mouth even where sharing its water leaves it below the threshold
     std::vector<std::uint8_t> drawn(n, 0);
     rivers_.clear();
-    river_at_.clear();
     river_bits_.assign((n + 63) / 64, 0);
+    std::vector<std::uint32_t> pixel_of;
     for (const std::uint32_t i : order) {
         if (acc[i] >= RIVER_KM2) drawn[i] = 1;
         if (!drawn[i]) continue;
@@ -858,11 +858,20 @@ void Planet::build_drainage(const std::vector<std::uint8_t>& lines) {
         nd.z = (y + 0.5 + 0.5 * (unit(rehash(h, 1)) - 0.5)) * PIXEL_M;
         nd.km2 = acc[i];
         nd.width = 0.5f * std::sqrt(acc[i]);
+        nd.reach = 0.6f + 0.4f * std::log2(1.f + nd.km2 / 2500.f);
         nd.level = 1e30f;
-        river_at_[i] = static_cast<int>(rivers_.size());
         river_bits_[i >> 6] |= std::uint64_t{ 1 } << (i & 63U);
+        pixel_of.push_back(i);
         rivers_.push_back(nd);
     }
+    river_rank_.resize(river_bits_.size());
+    std::uint32_t ranked = 0;
+    for (std::size_t w = 0; w < river_bits_.size(); ++w) {
+        river_rank_[w] = ranked;
+        ranked += static_cast<std::uint32_t>(popcount64(river_bits_[w]));
+    }
+    river_of_rank_.resize(rivers_.size());
+    for (std::size_t k = 0; k < pixel_of.size(); ++k) river_of_rank_[river_rank(pixel_of[k])] = static_cast<int>(k);
     // links, mouths and levels: every node comes after its tributaries and the river it leaves, so levels only fall
     for (const std::uint32_t i : order) {
         const int self = river_node(i);

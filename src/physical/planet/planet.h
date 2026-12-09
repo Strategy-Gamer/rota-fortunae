@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../core/hash.h"
 #include "../human.h"
 #include "../ribbon.h"
 #include "../scatter.h"
@@ -257,14 +258,17 @@ private:
         int split = -1;                     // the node a distributary leaves, where its line starts
         double mouth_x = 0.0, mouth_z = 0.0;
         float mouth_level = 0.f;
+        float reach = 0.f;                  // valley width, as a multiple of Params::valley_width
     };
     std::vector<RiverNode> rivers_;
-    std::unordered_map<std::uint32_t, int> river_at_;   // pixel -> node
-    std::vector<std::uint64_t> river_bits_;             // the pixels in river_at_, so most lookups skip the hash
-    int river_node(std::size_t i) const {
-        if (!((river_bits_[i >> 6] >> (i & 63U)) & 1U)) return -1;
-        return river_at_.find(static_cast<std::uint32_t>(i))->second;
+    // pixel -> node, through a bitmap of river pixels ranked in pixel order
+    std::vector<std::uint64_t> river_bits_;
+    std::vector<std::uint32_t> river_rank_;             // river pixels before each word of river_bits_
+    std::vector<int> river_of_rank_;
+    std::size_t river_rank(std::size_t i) const {
+        return river_rank_[i >> 6] + static_cast<std::size_t>(popcount64(river_bits_[i >> 6] & ((std::uint64_t{ 1 } << (i & 63U)) - 1)));
     }
+    int river_node(std::size_t i) const { return (river_bits_[i >> 6] >> (i & 63U)) & 1U ? river_of_rank_[river_rank(i)] : -1; }
 
     struct TrunkEdge {
         std::uint32_t a = 0, b = 0;         // a < b
@@ -343,7 +347,7 @@ private:
 
     // --- macro helpers (macro.cpp) ---
     std::size_t pix(int px, int py) const { return static_cast<std::size_t>(py) * W_ + static_cast<std::size_t>(px); }
-    int wrap_px(int px) const { return ((px % W_) + W_) % W_; }
+    int wrap_px(int px) const { return px >= 0 && px < W_ ? px : ((px % W_) + W_) % W_; }
     double wrap_x(double x) const;
     void build_coast();
     void build_climate();
