@@ -40,7 +40,7 @@ SEEDS, YEARS, COUNTRIES = 3, 500, 12
 MODES = {  # docs/SECULAR_CYCLES.md §5: every tuning change is read in all three
     'default': [],
     'no-crises': ['--no-crises'],
-    'peaceful': ['--no-crises', 'VIOLENCE_ON=0.99'],
+    'peaceful': ['--peaceful'],
 }
 DIGEST_TESTS = {  # compiled alone, and by MSVC too in `full`
     'fixed_decimal_test': ['tests/fixed_decimal_test.cpp'],

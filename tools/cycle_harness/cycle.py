@@ -1,6 +1,6 @@
 """Secular-cycle tuning harness: runs the sim natively over the real map, many seeds at once.
 
-  py tools/cycle_harness/cycle.py run NAME [--seeds 4] [--years 600] [--countries 12] [--no-crises] [--checked]
+  py tools/cycle_harness/cycle.py run NAME [--seeds 4] [--years 600] [--countries 12] [--no-crises] [--peaceful] [--checked]
                                     [--hold-radicalism X@A-B] [--start-density X] [--growth G] [KNOB=VALUE ...]
   py tools/cycle_harness/cycle.py summary NAME            full report for one run
   py tools/cycle_harness/cycle.py compare NAME [NAME ...] one line per run
@@ -15,7 +15,8 @@ The build regenerates itself whenever a source changes. Runs land in tools/cycle
 Test interventions: --hold-radicalism X@A-B sets every country's radicalism to X at the start of each
 year from A to B, --start-density X starts every owned location at X commoners per head of capacity
 instead of the scenario's spread, and --growth G grows every location's capacity by G a year.
---no-crises stops rebellions and coups. --checked builds with the sim's invariants checked every year
+--no-crises stops rebellions and coups; --peaceful also stops violence (SECULAR_CYCLES.md §5's peaceful
+path), by putting VIOLENCE_ON past any radicalism. --checked builds with the sim's invariants checked every year
 and stops at the first one broken.
 """
 import argparse
@@ -45,7 +46,7 @@ NOT_KNOBS = {'ZERO', 'ONE'}
 
 def knobbed_source(text, path):
     """The source with each constant read through knobs::fixed/whole."""
-    out, count = re.subn(r'^const Fixed64 (\w+) = (.+);',
+    out, count = re.subn(r'^const Fixed64 (\w+) = ([^;]+);',
                          lambda m: m.group(0) if m.group(1) in NOT_KNOBS
                          else f'const Fixed64 {m.group(1)} = knobs::fixed("{m.group(1)}", {m.group(2)});',
                          text, flags=re.M)
@@ -118,8 +119,10 @@ def cmd_run(args):
             close = [k for k in known if name.lower() in k.lower()]
             sys.exit(f'unknown knob {name}' + (f' (did you mean {", ".join(close)}?)' if close else ''))
         overrides[name] = value
-    if args.no_crises:  # wins over the knob, so one set of knobs serves both runs
+    if args.no_crises or args.peaceful:  # wins over the knob, so one set of knobs serves every mode
         overrides['REBELLION_BASE_HAZARD'] = '0'
+    if args.peaceful:
+        overrides['VIOLENCE_ON'] = '2'
     env.update(overrides)
 
     rgb, (width, height) = map_rgb()
@@ -155,6 +158,7 @@ def main():
     run.add_argument('--years', type=int, default=600)
     run.add_argument('--countries', type=int, default=12)
     run.add_argument('--no-crises', action='store_true')
+    run.add_argument('--peaceful', action='store_true')
     run.add_argument('--checked', action='store_true')
     run.add_argument('--hold-radicalism', metavar='X@A-B')
     run.add_argument('--start-density', metavar='X')

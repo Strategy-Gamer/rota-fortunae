@@ -34,6 +34,9 @@ const Fixed64 ELITE_POS_FELT_SPAN = milli(1150);   // felt overproduction span t
 const Fixed64 ELITE_POS_POLICY_CUT = milli(750);   // patronage boost reduces appeal
 const Fixed64 ELITE_POS_LAND_REACTION = milli(250); // elites seek state jobs when land is reformed
 const Fixed64 ELITE_POS_ELIGIBLE_CAP = milli(850);
+const Fixed64 ELITE_POS_PRESSURE_BASE = milli(650); // elite appeal per unit of felt overproduction
+const Fixed64 ELITE_POS_PRESSURE_DIS = milli(550);  // more of it the more dissatisfied the elites
+const Fixed64 ELITE_POS_COMMONER_APPEAL = milli(25); // commoners barely care about elite positions
 
 const Fixed64 LAND_REFORM_WAGE_TOP = milli(760);   // commoners begin wanting land reform below this relative wage
 const Fixed64 LAND_REFORM_WAGE_SPAN = milli(500);
@@ -41,12 +44,22 @@ const Fixed64 LAND_REFORM_POLICY_CUT = milli(750);
 const Fixed64 LAND_REFORM_ELIGIBLE_CAP = milli(850);
 const Fixed64 LAND_REFORM_COUNTER_ELITE = milli(320); // locked-out counter-elites allying with commoners
 const Fixed64 LAND_REFORM_ELITE_FELT_MIN = milli(1350);
+const Fixed64 LAND_REFORM_BASE = milli(80);          // commoner appeal with no wage pressure
+const Fixed64 LAND_REFORM_PRESSURE_BASE = milli(650);
+const Fixed64 LAND_REFORM_PRESSURE_DIS = milli(550);
+const Fixed64 CROSS_CLASS_GRIEVANCE_APPEAL = milli(300); // pull of an acute grievance on the class the aim doesn't serve
 
 const Fixed64 REGIME_LEGIT_CEIL = milli(920);
 const Fixed64 REGIME_ELITE_LEGIT = milli(850);
 const Fixed64 REGIME_COMMONER_LEGIT = milli(500);
 const Fixed64 REGIME_FRONTIER_PULL = milli(200);   // low-control provincial elites lean anti-regime
 const Fixed64 REGIME_GRIEVANCE_APPEAL = milli(900);
+const Fixed64 REGIME_FRONTIER_BASE = milli(250);
+const Fixed64 REGIME_FRONTIER_LEGIT = milli(750);
+const Fixed64 REGIME_ELITE_BASE = milli(400);
+const Fixed64 REGIME_ELITE_DIS = milli(900);
+const Fixed64 REGIME_COMMONER_BASE = milli(350);
+const Fixed64 REGIME_COMMONER_DIS = milli(850);
 
 // Faction radicalism & activity
 const Fixed64 FACTION_RAD_RATE = milli(220);
@@ -57,8 +70,13 @@ const Fixed64 FACTION_GRIEVANCE_LEGIT = milli(250); // legitimacy only lightly d
 const Fixed64 FACTION_GRIEVANCE_DECAY = milli(80);
 const Fixed64 FACTION_ELITE_CLASS_WEIGHT = milli(2000); // elites' weight inside a faction's discontent/exhaustion
 const Fixed64 FACTION_AIM_GRIEVANCE = milli(300);  // extra radicalism from severe aim-specific hardship
+const Fixed64 HARDSHIP_FELT_FLOOR = milli(1250);   // felt overproduction where elite-position hardship starts
+const Fixed64 HARDSHIP_FELT_SPAN = milli(1500);
+const Fixed64 HARDSHIP_WAGE_TOP = milli(480);      // mean wage below which land hardship starts
+const Fixed64 HARDSHIP_WAGE_SPAN = milli(360);
+const Fixed64 HARDSHIP_LEGIT_TOP = milli(550);     // legitimacy below which regime hardship starts, full at zero
 const Fixed64 PROTEST_ON = milli(200);
-const Fixed64 VIOLENCE_ON = milli(400);            // below this is advocacy and protest: zero Security penalty
+const Fixed64 VIOLENCE_ON = milli(400);            // below this is advocacy and protest: zero Security penalty; above 1, no violence at all
 
 // Local mobilization & violence mapping
 const Fixed64 LOC_ELITE_WEIGHT = milli(800);       // local elite share's weight in active radicalism & violence
@@ -75,6 +93,7 @@ const Fixed64 EXHAUST_SUPPRESSION = milli(880);      // strong target radicalism
 const Fixed64 EXHAUST_SWITCH_FLOOR = milli(720);     // minimum active suppression weight while switch stays ON
 const Fixed64 EXHAUST_POSTWAR_PULSE = milli(240);    // post-war exhaustion added when a civil war ends
 const Fixed64 EXHAUST_COUP_PULSE = milli(180);
+const Fixed64 EXHAUST_COUP_COMMONER_PULSE = milli(50); // a palace coup barely touches the commoners
 
 // Political strength, concessions & rebellions
 const Fixed64 INFLUENCE_ELITE_W = milli(750);
@@ -89,6 +108,18 @@ const Fixed64 CONCESSION_PATRONAGE_STEP = milli(450);
 const Fixed64 CONCESSION_LAND_STEP = milli(450);
 const Fixed64 CONCESSION_REGIME_LEGIT = milli(120);
 const Fixed64 CONCESSION_RAD_KEEP = milli(400);
+const Fixed64 VICTORY_RAD_KEEP = milli(550);       // a won rebellion's aim calms less than a conceded one
+const Fixed64 DEFEAT_RAD_KEEP = milli(650);        // radicalism the losing coalition keeps
+const Fixed64 CONCESSION_INFLUENCE_ALONE = milli(450); // influence that presses for a concession without radicalism
+const Fixed64 CONCESSION_PATRONAGE_MAX = milli(750);
+const Fixed64 CONCESSION_LAND_MAX = milli(750);
+const Fixed64 CONCESSION_LAND_RAD = milli(300);
+const Fixed64 CONCESSION_LAND_SUPPORT = milli(350);
+const Fixed64 CONCESSION_REGIME_GRIEVANCE = milli(150);
+const Fixed64 CONCESSION_REGIME_LEGIT_MIN = milli(350);
+const Fixed64 CONCESSION_REGIME_RAD_MAX = milli(600);
+const Fixed64 CONCESSION_PRESSURE_BASE = milli(300);
+const Fixed64 CONCESSION_CHANCE_CAP = milli(500);
 
 const Fixed64 REBELLION_RAD_MIN = milli(520);      // lead faction must be genuinely violent/radical
 const Fixed64 COALITION_JOIN_RAD = milli(380);     // compatible factions near violence can join
@@ -97,6 +128,7 @@ const Fixed64 REBELLION_RESILIENCE_SCALE = milli(620);
 const Fixed64 REBELLION_MIN_POWER = milli(110);    // tiny radical factions cannot ignite nationwide rebellion
 const Fixed64 REBELLION_BASE_HAZARD = milli(140);  // set to 0 to disable rebellions & coups
 const Fixed64 REBELLION_HAZARD_CAP = milli(450);
+const Fixed64 REBELLION_HAZARD_SPAN_MIN = milli(100); // keeps the hazard finite as the threshold nears 1
 
 const Fixed64 COUP_CAPITAL_ELITE_MIN = milli(650); // decisive elite opposition in the capital
 const Fixed64 COUP_ELITE_SAT_MAX = milli(250);
@@ -120,6 +152,12 @@ Fixed64 clamp01(Fixed64 x) {
 
 Fixed64 local_weight(Fixed64 commoner_share, Fixed64 elite_share) {
     return std::min(ONE, LOC_ELITE_WEIGHT * elite_share + LOC_COMMONER_WEIGHT * commoner_share);
+}
+
+FactionActivity classify_activity(Fixed64 radicalism) {
+    if (radicalism >= VIOLENCE_ON) return ACTIVITY_VIOLENCE;
+    if (radicalism >= PROTEST_ON) return ACTIVITY_PROTEST;
+    return ACTIVITY_ADVOCACY;
 }
 
 void normalize_shares(std::array<Fixed64, FACTION_AIM_COUNT>& shares) {
@@ -156,7 +194,7 @@ void apply_aim_effect(rota::core::World& w, CountryID c, FactionAim aim, bool fr
             break;
     }
     f.grievance = ZERO;
-    f.radicalism = from_victory ? f.radicalism * milli(550) : f.radicalism * CONCESSION_RAD_KEEP;
+    f.radicalism = from_victory ? f.radicalism * VICTORY_RAD_KEEP : f.radicalism * CONCESSION_RAD_KEEP;
     f.years_active = 0;
     f.concession_cooldown = CONCESSION_COOLDOWN_YEARS;
 }
@@ -276,7 +314,7 @@ void apply_civil_war_aftermath(rota::core::World& w, CountryID c, bool rebel_won
         state.legitimacy[c] = std::min(ONE, state.legitimacy[c] + GOV_VICTORY_LEGIT_GAIN);
         for (std::uint8_t a = 0; a < FACTION_AIM_COUNT; a++) {
             if (mask & (1U << a)) {
-                facs[a].radicalism = facs[a].radicalism * milli(650);
+                facs[a].radicalism = facs[a].radicalism * DEFEAT_RAD_KEEP;
             }
         }
     }
@@ -360,28 +398,28 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
                     const Fixed64 felt_pressure = clamp01((felt - ELITE_POS_FELT_FLOOR) / ELITE_POS_FELT_SPAN);
                     const Fixed64 policy_mult = ONE - ELITE_POS_POLICY_CUT * state.patronage_boost[c];
                     const Fixed64 land_react = ELITE_POS_LAND_REACTION * state.land_reform_level[c];
-                    e_appeal[a] = (ELITE_POS_BASE + felt_pressure * (milli(650) + milli(550) * e_dis) + land_react) * policy_mult
+                    e_appeal[a] = (ELITE_POS_BASE + felt_pressure * (ELITE_POS_PRESSURE_BASE + ELITE_POS_PRESSURE_DIS * e_dis) + land_react) * policy_mult
                         + REGIME_GRIEVANCE_APPEAL * gr;
-                    c_appeal[a] = milli(25) * felt_pressure * policy_mult + milli(300) * gr;
+                    c_appeal[a] = ELITE_POS_COMMONER_APPEAL * felt_pressure * policy_mult + CROSS_CLASS_GRIEVANCE_APPEAL * gr;
                     break;
                 }
                 case AIM_LAND_REFORM: {
                     const Fixed64 wage_pressure = clamp01((LAND_REFORM_WAGE_TOP - wage) / LAND_REFORM_WAGE_SPAN);
                     const Fixed64 policy_mult = ONE - LAND_REFORM_POLICY_CUT * state.land_reform_level[c];
-                    c_appeal[a] = (milli(80) + wage_pressure * (milli(650) + milli(550) * c_dis)) * policy_mult
+                    c_appeal[a] = (LAND_REFORM_BASE + wage_pressure * (LAND_REFORM_PRESSURE_BASE + LAND_REFORM_PRESSURE_DIS * c_dis)) * policy_mult
                         + REGIME_GRIEVANCE_APPEAL * gr;
                     const Fixed64 counter_elite = felt > LAND_REFORM_ELITE_FELT_MIN
                         ? clamp01((felt - LAND_REFORM_ELITE_FELT_MIN) / ONE) * e_dis * LAND_REFORM_COUNTER_ELITE
                         : ZERO;
-                    e_appeal[a] = counter_elite * policy_mult + milli(300) * gr;
+                    e_appeal[a] = counter_elite * policy_mult + CROSS_CLASS_GRIEVANCE_APPEAL * gr;
                     break;
                 }
                 case AIM_CHANGE_REGIME: {
                     const Fixed64 low_legit = std::max(ZERO, REGIME_LEGIT_CEIL - legit);
-                    const Fixed64 frontier = (ONE - in.control[loc]) * REGIME_FRONTIER_PULL * (milli(250) + milli(750) * low_legit);
-                    e_appeal[a] = REGIME_ELITE_LEGIT * low_legit * (milli(400) + milli(900) * e_dis)
+                    const Fixed64 frontier = (ONE - in.control[loc]) * REGIME_FRONTIER_PULL * (REGIME_FRONTIER_BASE + REGIME_FRONTIER_LEGIT * low_legit);
+                    e_appeal[a] = REGIME_ELITE_LEGIT * low_legit * (REGIME_ELITE_BASE + REGIME_ELITE_DIS * e_dis)
                         + frontier + REGIME_GRIEVANCE_APPEAL * gr;
-                    c_appeal[a] = REGIME_COMMONER_LEGIT * low_legit * (milli(350) + milli(850) * c_dis)
+                    c_appeal[a] = REGIME_COMMONER_LEGIT * low_legit * (REGIME_COMMONER_BASE + REGIME_COMMONER_DIS * c_dis)
                         + REGIME_GRIEVANCE_APPEAL * gr;
                     break;
                 }
@@ -500,13 +538,13 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
             Fixed64 aim_hardship;
             switch (aim) {
                 case AIM_EXPAND_ELITE_POSITIONS:
-                    aim_hardship = clamp01((in.felt_overproduction[c] - milli(1250)) / milli(1500)) * FACTION_AIM_GRIEVANCE;
+                    aim_hardship = clamp01((in.felt_overproduction[c] - HARDSHIP_FELT_FLOOR) / HARDSHIP_FELT_SPAN) * FACTION_AIM_GRIEVANCE;
                     break;
                 case AIM_LAND_REFORM:
-                    aim_hardship = clamp01((milli(480) - in.mean_wage[c]) / milli(360)) * FACTION_AIM_GRIEVANCE;
+                    aim_hardship = clamp01((HARDSHIP_WAGE_TOP - in.mean_wage[c]) / HARDSHIP_WAGE_SPAN) * FACTION_AIM_GRIEVANCE;
                     break;
                 case AIM_CHANGE_REGIME:
-                    aim_hardship = clamp01((milli(550) - legit) / milli(550)) * FACTION_AIM_GRIEVANCE;
+                    aim_hardship = clamp01((HARDSHIP_LEGIT_TOP - legit) / HARDSHIP_LEGIT_TOP) * FACTION_AIM_GRIEVANCE;
                     break;
                 default:
                     break;
@@ -523,15 +561,7 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
             f.radicalism = clamp01(f.radicalism + rate * (rad_target - f.radicalism));
             f.grievance = std::max(ZERO, f.grievance - FACTION_GRIEVANCE_DECAY);
 
-            if (f.in_rebellion && at_war) {
-                f.activity = ACTIVITY_REBELLION;
-            } else if (f.radicalism >= VIOLENCE_ON && VIOLENCE_ON < milli(990)) {
-                f.activity = ACTIVITY_VIOLENCE;
-            } else if (f.radicalism >= PROTEST_ON) {
-                f.activity = ACTIVITY_PROTEST;
-            } else {
-                f.activity = ACTIVITY_ADVOCACY;
-            }
+            f.activity = f.in_rebellion && at_war ? ACTIVITY_REBELLION : classify_activity(f.radicalism);
 
             rec.activity = f.activity;
             rec.radicalism = f.radicalism;
@@ -548,26 +578,26 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
                 const FactionRecord& rec = out.records[c][a];
                 if (!f.active || f.concession_cooldown > 0) continue;
                 if (rec.political_influence < CONCESSION_INFLUENCE_MIN) continue;
-                if (f.radicalism < CONCESSION_RAD_MIN && rec.political_influence < milli(450)) continue;
+                if (f.radicalism < CONCESSION_RAD_MIN && rec.political_influence < CONCESSION_INFLUENCE_ALONE) continue;
 
                 // Feasibility guards for each demand
                 bool feasible = false;
                 switch (static_cast<FactionAim>(a)) {
                     case AIM_EXPAND_ELITE_POSITIONS:
-                        feasible = state.patronage_boost[c] < milli(750) && in.army_shortfall[c] <= ZERO && state.treasury[c] > ZERO;
+                        feasible = state.patronage_boost[c] < CONCESSION_PATRONAGE_MAX && in.army_shortfall[c] <= ZERO && state.treasury[c] > ZERO;
                         break;
                     case AIM_LAND_REFORM:
-                        feasible = state.land_reform_level[c] < milli(750) && (f.radicalism >= milli(300) || rec.commoner_support >= milli(350));
+                        feasible = state.land_reform_level[c] < CONCESSION_LAND_MAX && (f.radicalism >= CONCESSION_LAND_RAD || rec.commoner_support >= CONCESSION_LAND_SUPPORT);
                         break;
                     case AIM_CHANGE_REGIME:
-                        feasible = f.grievance >= milli(150) || (legit >= milli(350) && f.radicalism < milli(600));
+                        feasible = f.grievance >= CONCESSION_REGIME_GRIEVANCE || (legit >= CONCESSION_REGIME_LEGIT_MIN && f.radicalism < CONCESSION_REGIME_RAD_MAX);
                         break;
                     default:
                         break;
                 }
                 if (!feasible) continue;
 
-                const Fixed64 pressure = rec.political_influence * (milli(300) + f.radicalism);
+                const Fixed64 pressure = rec.political_influence * (CONCESSION_PRESSURE_BASE + f.radicalism);
                 if (pressure > best_pressure) {
                     best_pressure = pressure;
                     best_aim = a;
@@ -575,14 +605,13 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
             }
 
             if (best_aim < FACTION_AIM_COUNT) {
-                const Fixed64 chance = std::min(milli(500), CONCESSION_CHANCE_SCALE * best_pressure);
+                const Fixed64 chance = std::min(CONCESSION_CHANCE_CAP, CONCESSION_CHANCE_SCALE * best_pressure);
                 if (rota::core::chance(chance, rota::core::keyed_hash(w.seed, year, rota::core::STREAM_CONCESSION, c))) {
                     apply_aim_effect(w, c, static_cast<FactionAim>(best_aim), false);
                     out.concessions[c] |= static_cast<std::uint8_t>(1U << best_aim);
                     // Refresh activity after concession
                     FactionState& f = facs[best_aim];
-                    f.activity = (f.radicalism >= VIOLENCE_ON && VIOLENCE_ON < milli(990)) ? ACTIVITY_VIOLENCE
-                        : (f.radicalism >= PROTEST_ON ? ACTIVITY_PROTEST : ACTIVITY_ADVOCACY);
+                    f.activity = classify_activity(f.radicalism);
                     out.records[c][best_aim].radicalism = f.radicalism;
                     out.records[c][best_aim].activity = f.activity;
                 }
@@ -640,7 +669,7 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
                 const Fixed64 threshold = resilience * REBELLION_RESILIENCE_SCALE + REBELLION_MIN_POWER;
 
                 if (threat > threshold) {
-                    const Fixed64 denom = std::max(milli(100), ONE - threshold);
+                    const Fixed64 denom = std::max(REBELLION_HAZARD_SPAN_MIN, ONE - threshold);
                     const Fixed64 p = std::min(REBELLION_HAZARD_CAP, REBELLION_BASE_HAZARD * (threat - threshold) / denom);
                     if (rota::core::chance(p, rota::core::keyed_hash(w.seed, year, rota::core::STREAM_REBELLION_ROLL, c))) {
                         const LocationID cap = w.countries.capital[c];
@@ -669,7 +698,7 @@ FactionYearOutput run_factions(rota::core::World& w, const FactionYearInput& in)
                                     out.records[c][a].radicalism = facs[a].radicalism;
                                 }
                             }
-                            add_war_exhaustion(w, cap, milli(50), EXHAUST_COUP_PULSE);
+                            add_war_exhaustion(w, cap, EXHAUST_COUP_COMMONER_PULSE, EXHAUST_COUP_PULSE);
                             state.rebellion_cooldown[c] = COUP_COOLDOWN_YEARS;
                         } else {
                             Crisis& cr = state.crises[c][CRISIS_CIVIL_WAR];

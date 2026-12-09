@@ -99,7 +99,7 @@ The tools work but aren't on PATH. Run these from the repo root:
   diverge). It checks the sim's invariants every year, and refuses a DLL that wasn't built from the
   current `src/` (the editor holding the DLL is the usual cause). 300 years takes about ten seconds.
 - **Cycle harness** (for tuning the secular cycle): `py tools/cycle_harness/cycle.py run <name>
-  [--no-crises] [--checked] [KNOB=VALUE ...]`, then `summary`, `compare` or `trace` on the run
+  [--no-crises] [--peaceful] [--checked] [KNOB=VALUE ...]`, then `summary`, `compare` or `trace` on the run
   names. It builds itself with g++, runs 4 seeds x 600 years in about twenty seconds, and reports
   the cycle's shape and every population and elite flow by phase. Every `const Fixed64` written on
   one line at column 0 in the cycle, civil-war or faction source is a knob; `knobs` lists them.
@@ -134,7 +134,7 @@ when a turn would end on sources it hasn't passed.
 1. **Run the playtest runner** over simulated years and read the trajectories. Try several
    seeds, because behavior that only works on one seed isn't working. For secular-cycle work,
    read `docs/SECULAR_CYCLES.md` first, then use the cycle harness: read the flows before changing
-   a rule, and check the crises-off and peaceful runs too.
+   a rule, and check the crises-off (`--no-crises`) and peaceful (`--peaceful`) runs too.
 2. **Determinism:** run the runner with `runs=2` or more. For anything that touches commands or
    the tick loop, also boot the game headless.
 3. **Unit tests,** only for self-contained code with independently known answers. For example,
