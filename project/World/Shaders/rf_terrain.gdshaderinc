@@ -30,14 +30,16 @@ const uint SALT_PARCEL = 8193u;
 const float LANE_HALF_WIDTH = 1.25;
 const float BLOCK_M = 380.0;        // field blocks and strips at field size 1
 const float STRIP_M = 34.0;
-const float FIELD_PX = 2.5;         // the narrowest a strip of fields is drawn
 const float PATCH_M = 128.0;        // the land noise's finest octave; each next is four times wider
 const float CROP_A_SHARE = 0.62;    // the share of fields growing the first of a place's two crops
 #ifdef RF_PLANET
 const float FADE_PX = 1.0;          // an octave of it fades out between this many pixels per lattice step
 const float FULL_PX = 2.67;         // and this many: on the map, woods break up into masses only far out
 const float MAP_FIELD_K = 8.0;      // the map draws fields this many times life size, at every zoom
+const float FIELD_PX = 1.67;        // strips of fields narrower than this give way one by one to their block's crop
+const float FIELD_GONE_PX = 0.67;   // and all have below this
 #else
+const float FIELD_PX = 2.5;         // the narrowest a strip of fields is drawn
 const float FADE_PX = 3.0;
 const float FULL_PX = 8.0;
 #endif
@@ -324,7 +326,7 @@ vec3 map_fields(vec2 p, vec2 r, float T, float laterite, float px, float season)
 			// each block has its own mix of the two crops and its own brightness
 			float share = CROP_A_SHARE + (unit(rehash(P.bh, 14u)) - 0.5) * 0.64;
 			float tone = 0.96 + 0.08 * unit(rehash(P.bh, 15u));
-			if (unit(rehash(P.ph, 16u)) >= smoothstep(1.0, FIELD_PX, strip / px)) {
+			if (unit(rehash(P.ph, 16u)) >= smoothstep(FIELD_GONE_PX, FIELD_PX, strip / px)) {
 				P = whole(P.seed, rehash(P.bh, 17u), strip);
 				share = step(0.5, share);
 			}
