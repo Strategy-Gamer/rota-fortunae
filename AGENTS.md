@@ -66,7 +66,8 @@ write most of the code and the dev reads every diff.
 
 ## Hit every layer
 
-Most features cross the whole stack. Before calling one done, say which of these applied:
+Most features cross the whole stack. Before calling one done, say which of these applied. The
+skills in `.claude/skills/` (`add-command`, `add-store`, `tune-cycle`, `verify`) walk through them.
 
 - **Store:** in `World`, `clear`, initialization, and the state hash. Each store lists its fields
   once (`for_each_field`), and a `sizeof` assert stops a field added outside the list. If the store
