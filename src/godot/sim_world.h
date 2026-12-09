@@ -72,6 +72,9 @@ public:
     // The first broken invariant, or empty
     String check_invariants() const;
 
+    // A digest of the sources this DLL was built from (tools/build_id.py)
+    String get_build_id() const;
+
 protected:
     static void _bind_methods();
 

@@ -3,7 +3,8 @@ extends SceneTree
 ## Headless playtest runner. Generates a seeded scenario, advances whole years in C++, and records
 ## each country's trajectory plus the state hash every year. runs > 1 repeats the same seed and
 ## fails if any year's hash differs. Every year is checked against the sim's invariants, and the run
-## stops at the first one broken.
+## stops at the first one broken. It refuses a DLL built from other sources than src/ holds now,
+## unless allow_stale=1.
 ##
 ## godot --headless --path project -s res://Tools/playtest.gd -- seed=0 countries=8 years=300 runs=2 out=C:/tmp/run.csv
 
@@ -16,6 +17,16 @@ func _init() -> void:
 	var years: int = args.get("years", "300").to_int()
 	var runs: int = args.get("runs", "1").to_int()
 	var out_path: String = args.get("out", "")
+
+	var built := SimWorld.new()
+	var built_id: String = built.get_build_id()
+	built.free()
+	if built_id != _source_digest():
+		if args.get("allow_stale", "0") != "1":
+			push_error("The DLL was not built from the sources in src/. Rebuild it (if the build could not replace the DLL, the Godot editor may be holding it), or pass allow_stale=1.")
+			quit(1)
+			return
+		print("WARNING: the DLL was not built from the sources in src/")
 
 	var map_path: String = args.get("map", GameMap.DEFAULT_MAP_PATH)
 	var image := GameMap.load_map_image(map_path)
@@ -100,6 +111,32 @@ func _run(image: Image, map_path: String, seed: int, countries: int, years: int,
 		file.close()
 	world.free()
 	return hashes
+
+# The digest tools/build_id.py computes; change both or neither
+func _source_digest() -> String:
+	var repo := ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+	var files: Array[String] = []
+	_collect_sources(repo, "src", files)
+	files.sort()
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	for rel in files:
+		ctx.update((rel + "\n").to_utf8_buffer())
+		var bytes := FileAccess.get_file_as_bytes(repo.path_join(rel))
+		if not bytes.is_empty():
+			ctx.update(bytes)
+	return ctx.finish().hex_encode()
+
+func _collect_sources(repo: String, rel: String, out: Array[String]) -> void:
+	if rel == "src/gen" or rel == "src/physical":
+		return
+	var dir := DirAccess.open(repo.path_join(rel))
+	dir.include_hidden = true
+	for file in dir.get_files():
+		if file.get_extension() in ["cpp", "h"]:
+			out.append(rel + "/" + file)
+	for sub in dir.get_directories():
+		_collect_sources(repo, rel + "/" + sub, out)
 
 func _parse_args(raw: PackedStringArray) -> Dictionary:
 	var args := {}

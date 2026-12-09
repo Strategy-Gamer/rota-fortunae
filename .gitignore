@@ -75,3 +75,6 @@ project/World/Planet/.cache/
 tools/cycle_harness/build/
 tools/cycle_harness/runs/
 __pycache__/
+
+# Build output: SCons objects (build/scons) and tools/check.py (build/check)
+build/

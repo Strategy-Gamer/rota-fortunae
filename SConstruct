@@ -38,17 +38,24 @@ Run the following command to download godot-cpp:
 env = SConscript("godot-cpp/SConstruct", {"env": env, "customs": customs})
 
 env.Append(CPPPATH=["src/"])
+
+# Objects go to build/scons, out of the source tree
+VariantDir("build/scons/src", "src", duplicate=0)
+
+# The DLL carries a digest of its sources, so a stale DLL can be told apart (tools/build_id.py)
+sys.path.insert(0, "tools")
+import build_id
+
+def write_build_id(target, source, env):
+    with open(str(target[0]), "w") as f:
+        f.write('#pragma once\n#define ROTA_BUILD_ID "{}"\n'.format(source[0].read()))
+
+
+env.Command("src/gen/build_id.gen.h", env.Value(build_id.digest()), Action(write_build_id, "Stamping build ID"))
+
 sources = []
-sources += Glob("src/*.cpp")
-sources += Glob("src/countries/*.cpp")
-sources += Glob("src/map/*.cpp")
-sources += Glob("src/godot/*.cpp")
-sources += Glob("src/time/*.cpp")
-sources += Glob("src/core/*.cpp")
-sources += Glob("src/utility/*.cpp")
-sources += Glob("src/economy/*.cpp")
-sources += Glob("src/queries/*.cpp")
-sources += Glob("src/scenario/*.cpp")
+for folder in ["", "countries/", "map/", "godot/", "time/", "core/", "utility/", "economy/", "queries/", "scenario/"]:
+    sources += Glob("build/scons/src/{}*.cpp".format(folder))
 
 if env["target"] in ["editor", "template_debug"]:
     try:
@@ -72,10 +79,10 @@ copy = env.Install("{}/bin/{}/".format(projectdir, env["platform"]), library)
 
 # The physical-world renderer's backend is a library of its own, independent of the simulation.
 physical_env = env.Clone()
-physical_sources = Glob("src/physical/*.cpp") + Glob("src/physical/planet/*.cpp") + Glob("src/physical/godot/*.cpp")
+physical_sources = Glob("build/scons/src/physical/*.cpp") + Glob("build/scons/src/physical/planet/*.cpp") + Glob("build/scons/src/physical/godot/*.cpp")
 # the planet reads the sim's map with the sim's own loader, built again under names of its own
 for src in ["src/map/geography.cpp", "src/map/map_builder.cpp", "src/utility/FixedMath.cpp"]:
-    physical_sources.append(physical_env.SharedObject(target=src.replace(".cpp", "_physical"), source=src))
+    physical_sources.append(physical_env.SharedObject(target="build/scons/" + src.replace(".cpp", "_physical"), source=src))
 physical_filename = "{}rota_physical{}{}".format(env.subst('$SHLIBPREFIX'), suffix, env.subst('$SHLIBSUFFIX'))
 physical_library = physical_env.SharedLibrary(
     "bin/{}/{}".format(env['platform'], physical_filename),
