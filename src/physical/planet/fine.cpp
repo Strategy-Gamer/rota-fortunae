@@ -611,7 +611,8 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
     const std::shared_ptr<const GroundPage> gp = ground_page(level, px, pz, p);
     const std::vector<float>& H = gp->h;
     const std::vector<float>& WL = gp->wl;
-    // fields take their crops from the coarsest level that draws their strips, so zooming in never changes them
+    // fields take their crops and the lie of their strips from the coarsest level that draws strips, so zooming in
+    // never changes them
     constexpr int CROP_LEVEL = POINT_LEVELS - 1;
     const std::shared_ptr<const PageData> crops = level < CROP_LEVEL ? page(CROP_LEVEL, px >> (CROP_LEVEL - level), pz >> (CROP_LEVEL - level)) : nullptr;
 
@@ -831,19 +832,21 @@ std::shared_ptr<PageData> Planet::generate_page(int level, int px, int pz) {
             if (crops) {
                 const double tc = texel_size(CROP_LEVEL), sc = page_size(CROP_LEVEL);
                 const int ci = static_cast<int>(std::floor((x - crops->px * sc) / tc)) + PAGE_GUTTER, cj = static_cast<int>(std::floor((z - crops->pz * sc) / tc)) + PAGE_GUTTER;
-                out->c[o4] = crops->c[static_cast<std::size_t>(cj * PAGE_SIDE + ci) * 4];
+                const std::size_t c4 = static_cast<std::size_t>(cj * PAGE_SIDE + ci) * 4;
+                out->c[o4] = crops->c[c4];
+                out->c[o4 + 1] = crops->c[c4 + 1];
             } else {
                 out->c[o4] = crop_pair(T, ai, wet, slope, hours, era_now);
+                float ang;
+                if (slope > 0.035f) {
+                    ang = std::atan2(gz, gx) + PI * 0.5f; // along the contour: terraces
+                } else {
+                    ang = PI * noise::fbm(dx / 9000.f, dz / 9000.f, 2, 301);
+                }
+                ang = std::fmod(ang, PI);
+                if (ang < 0.f) ang += PI;
+                out->c[o4 + 1] = static_cast<std::uint8_t>(std::min(255.f, ang / PI * 256.f));
             }
-            float ang;
-            if (slope > 0.035f) {
-                ang = std::atan2(gz, gx) + PI * 0.5f; // along the contour: terraces
-            } else {
-                ang = PI * noise::fbm(dx / 9000.f, dz / 9000.f, 2, 301);
-            }
-            ang = std::fmod(ang, PI);
-            if (ang < 0.f) ang += PI;
-            out->c[o4 + 1] = static_cast<std::uint8_t>(std::min(255.f, ang / PI * 256.f));
             out->c[o4 + 2] = geo_.is_land(owner) ? static_cast<std::uint8_t>(1 + (hash_u32(owner) % 254U)) : 0;
             out->c[o4 + 3] = q8(warming / SWING_MAX);
         }
