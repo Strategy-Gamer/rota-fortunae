@@ -27,7 +27,6 @@ const PLANET_DIR := "res://World/Planet"
 const HEIGHT_OFFSET := 12000.0  # tools/world_import/build_planet.py
 const HEIGHT_SCALE := 2.0
 const DIRTY_KEPT := 8
-const IDLE_REDRAW_S := 0.1      # how often a still view redraws, for the rivers' flow and the smoke
 const EVERYWHERE := Rect2(-1e12, -1e12, 2e12, 2e12)
 
 ## A change to the world has been drawn everywhere the view looks: what it reached and what it cost.
@@ -53,7 +52,6 @@ var _labels_level := -1
 var labels_drawn := 0
 var _labels_fading := false
 var _drawn: Array = []          # what the last 3D frame was drawn from
-var _drawn_us := 0
 var _dirty: Array = []          # [land, roads] rectangles of each recent change, oldest first
 var _change := {}               # the change followed until the view settles
 
@@ -235,17 +233,15 @@ func _process(delta: float) -> void:
 		_finish_change()
 	frame_ms = (Time.get_ticks_usec() - t0) / 1000.0
 
-## Draws the 3D view when anything in it changed, and otherwise only a few times a second. Returns
+## Draws the 3D view only when anything in it changed: nothing on the map moves by itself. Returns
 ## whether the camera or the viewport changed.
 func _request_render() -> bool:
-	var now := Time.get_ticks_usec()
 	var state := [_camera.transform, _camera.size, _camera.near, _camera.far, _viewport.size, _display.position,
 		_terrain.visible, vt_debug, outline_strength]
 	var moved := state != _drawn
-	if moved or _uniforms_changed or pages.worked or ribbons.worked or chunks.worked or now - _drawn_us >= IDLE_REDRAW_S * 1e6:
+	if moved or _uniforms_changed or pages.worked or ribbons.worked or chunks.worked:
 		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 		_drawn = state
-		_drawn_us = now
 	_uniforms_changed = false
 	return moved
 

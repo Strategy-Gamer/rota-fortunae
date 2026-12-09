@@ -304,9 +304,9 @@ reading at strategy zoom.
   to a few in flight each so pages always find a thread. Making pages high priority instead was
   faster still, but took the threads the renderer culls with and caused 40 ms hitches.
 - **Redraws.** The planet's 3D viewport is drawn only on frames where the camera, a uniform or
-  the streamed content changed, and otherwise every `IDLE_REDRAW_S` for the rivers' flow and the
-  smoke. The streaming queues skip their work while the view and their contents are unchanged,
-  so a still view costs almost nothing.
+  the streamed content changed: nothing on the map moves by itself (it draws no smoke, and a river's
+  flow at map zoom moves far under a pixel a second). The streaming queues skip their work while the
+  view and their contents are unchanged, so a still view costs almost nothing.
 
 ### 4.4 Objects and ribbons
 
@@ -518,8 +518,7 @@ village zoom, before the strategy map.)
 
 **Frame cost.** Over the benchmark's scenarios a moving planet frame averages 3.2 ms, 2.1 of it on
 the GPU and 1.3 on the main thread, and 1.6 ms across the date line, where little streams. A
-still view redraws its 3D only for the rivers' flow and the smoke (§4.3), so its frames cost a
-fraction of a millisecond. Olympus takes 1.4–4.5 ms at 3 screen pixels per render pixel and
+still view doesn't redraw its 3D (§4.3), so its frames cost a fraction of a millisecond. Olympus takes 1.4–4.5 ms at 3 screen pixels per render pixel and
 3.2–10.9 ms at 1 (`world_bench.gd`); the two haven't been compared at equal settings.
 
 ---
