@@ -1,4 +1,4 @@
-// Rivers, roads and railways: the body of ribbon.gdshader and ribbon_planet.gdshader. Centre lines from
+// Rivers, roads and railways: the body of ribbon.gdshader. Centre lines from
 // the backend are widened and draped on the terrain here. Each keeps a minimum width in pixels while it
 // matters at the current zoom, and vanishes when it doesn't.
 
@@ -28,33 +28,23 @@ void vertex() {
 	float min_px = 0.0;
 	if (what == 0) {
 		// importance is the drainage area at the river's end, km2; a pixel wider for every threefold of it
-		float show_from = 20.0 * exp2(lvl);
-#ifdef RF_PLANET
-		show_from *= 0.5; // the map keeps each river an octave further out
+		float show_from = 10.0 * exp2(lvl);
 		// zoomed out past the rivers' range they thin out, smallest first, until none is left
 		float gone = clamp(log2(rf_mpp / RIVERS_THIN_MPP) / log2(RIVERS_GONE_MPP / RIVERS_THIN_MPP), 0.0, 1.0);
 		show_from = exp2(mix(log2(show_from), log2(RIVER_MAX_KM2), gone));
 		if (gone >= 1.0) width = 0.0;
-#endif
 		min_px = importance > show_from ? clamp(floor(2.0 + log2(importance / RIVER_WIDE_KM2) / log2(3.0)), 1.0, 4.0) : 0.0;
 		if (importance < show_from * 0.25) width = 0.0;
 	} else if (what == 1) {
 		if (kind > 4.5) min_px = lvl < (kind > 6.5 ? 0.5 : 1.5) ? 1.0 : 0.0; // town streets (5 main .. 7 lane)
 		else if (kind < 0.5) min_px = lvl < 3.5 ? 1.0 : 0.0;
-#ifdef RF_PLANET
 		// importance is the last symbol level both towns a road joins are drawn at: it goes with them, and
 		// the roads between greater towns are wider
 		else min_px = importance < lvl ? 0.0 : min((importance > 10.5 ? 3.0 : (importance > 8.5 ? 2.0 : 1.0)) + (kind > 1.5 ? 1.0 : 0.0), 1.0 + importance - lvl);
-#else
-		else if (kind < 1.5) min_px = lvl < 2.5 ? 2.0 : (lvl < 4.5 ? 3.0 : (lvl < 8.5 ? 2.0 : 0.0));
-		else min_px = lvl < 2.5 ? 3.0 : (lvl < 6.5 ? 4.0 : 3.0);
-#endif
 		if (min_px == 0.0) width = 0.0;
 	} else {
 		min_px = lvl < 7.5 ? 2.0 : 1.0;
-#ifdef RF_PLANET
 		if (importance < lvl) width = 0.0;
-#endif
 	}
 	float core = width > 0.0 ? max(width * 0.5, min_px * 0.5 * rf_mpp) : 0.0;
 	// roads close up get a dark pixel each side so they read against fields of the same hue

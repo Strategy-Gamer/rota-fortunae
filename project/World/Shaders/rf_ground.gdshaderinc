@@ -1,10 +1,8 @@
-// How the ground shaders read the backend: a region's whole-map textures, or (RF_PLANET) the planet's
-// virtual texture of pages. Positions are render space; rf_detail turns one into the world-anchored
-// coordinate procedural detail is drawn with, so detail holds still when the planet's origin moves.
+// How the ground shaders read the backend: the planet's virtual texture of pages. Positions are render
+// space; rf_detail turns one into the world-anchored coordinate procedural detail is drawn with, so
+// detail holds still when the planet's origin moves.
 
 uniform float rf_fine_spacing = 30.0; // metres between the finest ground samples drawn
-
-#ifdef RF_PLANET
 
 // One layer per resident page: PAGE_DATA texels plus a gutter of PAGE_GUTTER texels from its neighbours.
 uniform sampler2DArray rf_vt_hw : filter_linear, repeat_disable; // height, water surface
@@ -73,14 +71,6 @@ vec2 rf_hw(vec2 p, float scale_m) {
 	return level == rf_vt_level && rf_vt_blend > 0.0 ? mix(hw, textureLod(rf_vt_hw, vt_find(p, level + 1).uvw, 0.0).rg, rf_vt_blend) : hw;
 }
 
-vec4 rf_layer_a(vec2 p) {
-	return textureLod(rf_vt_a, vt_find(p, rf_vt_level).uvw, 0.0);
-}
-
-vec4 rf_layer_b(vec2 p) {
-	return textureLod(rf_vt_b, vt_find(p, rf_vt_level).uvw, 0.0);
-}
-
 vec4 rf_layer_c(vec2 p) {
 	return textureLod(rf_vt_c, vt_find(p, rf_vt_level).uvw, 0.0);
 }
@@ -147,69 +137,3 @@ vec2 rf_detail(vec2 p) {
 	return mod(rf_detail_origin + p, DETAIL_PERIOD);
 }
 
-#else
-
-uniform sampler2D rf_height : filter_linear_mipmap, repeat_disable;
-uniform sampler2D rf_water : filter_linear, repeat_disable;
-uniform sampler2D rf_ground_a : filter_linear_mipmap, repeat_disable; // cultivated, forest, urban, pasture
-uniform sampler2D rf_ground_b : filter_linear_mipmap, repeat_disable; // temperature, aridity, wetness, rock
-uniform sampler2D rf_ground_c : filter_nearest, repeat_disable;       // crops, field angle, location hash, access
-uniform vec2 rf_world_size = vec2(1000.0);
-uniform vec2 rf_base_size = vec2(16.0);
-uniform float rf_base_spacing = 60.0;
-
-vec2 rf_hw(vec2 p, float scale_m) {
-	vec2 uvf = p / rf_world_size;
-	return vec2(textureLod(rf_height, uvf, max(0.0, log2(scale_m / rf_fine_spacing))).r, textureLod(rf_water, uvf, 0.0).r);
-}
-
-vec4 rf_layer_a(vec2 p) {
-	return texture(rf_ground_a, p / rf_world_size);
-}
-
-vec4 rf_layer_b(vec2 p) {
-	return texture(rf_ground_b, p / rf_world_size);
-}
-
-vec4 rf_layer_c(vec2 p) {
-	return texelFetch(rf_ground_c, clamp(ivec2(p / rf_base_spacing), ivec2(0), ivec2(rf_base_size) - 1), 0);
-}
-
-float rf_temp_swing(vec2 p) {
-	return rf_temp_amp;
-}
-
-struct RfSite {
-	vec2 p;
-};
-
-RfSite rf_site(vec2 p) {
-	return RfSite(p);
-}
-
-vec2 rf_site_hw(RfSite s) {
-	return rf_hw(s.p, rf_mpp);
-}
-
-vec4 rf_site_slope_taps(RfSite s, float d) {
-	return vec4(rf_hw(s.p - vec2(d, 0.0), rf_mpp).x, rf_hw(s.p + vec2(d, 0.0), rf_mpp).x, rf_hw(s.p - vec2(0.0, d), rf_mpp).x, rf_hw(s.p + vec2(0.0, d), rf_mpp).x);
-}
-
-vec4 rf_site_a(RfSite s) {
-	return rf_layer_a(s.p);
-}
-
-vec4 rf_site_b(RfSite s) {
-	return rf_layer_b(s.p);
-}
-
-bool rf_inside(vec2 p) {
-	vec2 uvf = p / rf_world_size;
-	return uvf.x >= 0.0 && uvf.y >= 0.0 && uvf.x <= 1.0 && uvf.y <= 1.0;
-}
-
-vec2 rf_detail(vec2 p) {
-	return p;
-}
-
-#endif

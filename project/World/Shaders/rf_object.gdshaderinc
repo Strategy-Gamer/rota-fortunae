@@ -1,11 +1,11 @@
-// Buildings and props: the body of object.gdshader and object_planet.gdshader. Vertex alpha picks the
+// Buildings and props: the body of object.gdshader. Vertex alpha picks the
 // part's colour: fixed (the mesh's own), wall (instance colour b) or tint (instance colour a: roofs,
 // sails, hulls). With RF_OUTLINE it is instead their outline pass (outline.gdshader).
 
 instance uniform float fade = 1.0;
 uniform bool windows = true;
 
-const float SYMBOL_BASE_MPP = 3.0;  // world_view.gd's
+const float SYMBOL_BASE_MPP = 3.0;  // planet_view.gd's
 // chunk.cpp's: how planet settlements are drawn larger than life
 const float REF_MPP = 96.0;
 const float UNIT_PX = 8.0;

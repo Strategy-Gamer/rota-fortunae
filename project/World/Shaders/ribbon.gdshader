@@ -1,4 +1,4 @@
-// Rivers, roads and railways of a region (see rf_ribbon.gdshaderinc).
+// Rivers, roads and railways of the planet (see rf_ribbon.gdshaderinc).
 shader_type spatial;
 render_mode cull_disabled, depth_draw_opaque;
 

@@ -1,4 +1,4 @@
-// Ground, sea and lakes: the body of terrain.gdshader and terrain_planet.gdshader. One camera-following
+// Ground, sea and lakes: the body of terrain.gdshader. One camera-following
 // grid displaced by the height; everything the ground shows (land use, fields, woods, snow, shores, water
 // depth) is decided per pixel from the backend's layers. Each land use covers the share of the ground its
 // layer gives it, in patches of a noise fixed in the world, so the same places are wooded at every zoom;
@@ -16,12 +16,7 @@ uniform bool show_borders = false;
 uniform sampler2D rf_noise : filter_linear, repeat_enable; // NOISE_N square of random bytes
 uniform vec2 grid_origin = vec2(0.0);
 uniform float grid_spacing = 10.0;
-#ifdef RF_PLANET
 uniform int rf_vt_debug = 0; // 1 tints each page level, 2 also outlines the pages
-#else
-uniform sampler2D debug_tex : filter_nearest, repeat_disable;
-uniform float debug_mix = 0.0;
-#endif
 
 varying vec3 v_world;
 varying float v_swing;
@@ -32,17 +27,11 @@ const float BLOCK_M = 380.0;        // field blocks and strips at field size 1
 const float STRIP_M = 34.0;
 const float PATCH_M = 128.0;        // the land noise's finest octave; each next is four times wider
 const float CROP_A_SHARE = 0.62;    // the share of fields growing the first of a place's two crops
-#ifdef RF_PLANET
 const float FADE_PX = 1.0;          // an octave of it fades out between this many pixels per lattice step
 const float FULL_PX = 2.67;         // and this many: on the map, woods break up into masses only far out
 const float MAP_FIELD_K = 8.0;      // the map draws fields this many times life size, at every zoom
 const float FIELD_PX = 1.67;        // strips of fields narrower than this give way one by one to their block's crop
 const float FIELD_GONE_PX = 0.67;   // and all have below this
-#else
-const float FIELD_PX = 2.5;         // the narrowest a strip of fields is drawn
-const float FADE_PX = 3.0;
-const float FULL_PX = 8.0;
-#endif
 const int NOISE_N = 256;
 const float NOISE_WRAP_M = 1048576.0; // the planet's rf_detail period, so the noise has no seam where it wraps
 const float LAND_W[4] = float[4](0.1408, 0.1971, 0.2759, 0.3863);
@@ -296,8 +285,6 @@ vec3 field_colour(Parcel P, vec2 p, vec2 r, float T, float laterite, float fk, f
 	return fc;
 }
 
-#ifdef RF_PLANET
-
 // The ground around c, a block's seed or a point, drawn as one field with strips of this width.
 Parcel whole(vec2 c, uint h, float strip) {
 	Parcel q;
@@ -335,8 +322,6 @@ vec3 map_fields(vec2 p, vec2 r, float T, float laterite, float px, float season)
 	}
 	return field_colour(whole(p, 0u, strip), p, r, T, laterite, fk, px, season, 1.0, 1.0);
 }
-
-#endif
 
 void vertex() {
 	vec2 xz = grid_origin + VERTEX.xz * grid_spacing;
@@ -389,21 +374,8 @@ void fragment() {
 		col = mix(col, abyss, smoothstep(70.0, 700.0, depth));
 		// banded depth, like a chart
 		col *= 0.96 + 0.04 * step(0.5, fract(log2(depth + 1.0) * 1.5));
-#ifdef RF_PLANET
 		// the map's water is calm: only a line of surf, wherever the next pixel over is land
 		if (max(max(hl, hr), max(hu, hd)) > wl) col = mix(col, vec3(0.93, 0.96, 0.95), 0.85);
-#else
-		// surf: within a pixel or two of the waterline, breathing with the waves
-		float wave = sin(TIME * 1.3 + p.x * 0.013 + p.y * 0.017) * 0.5 + 0.5;
-		float shore_px = depth / max(slope, 1e-3) / px;
-		if (shore_px < 0.8 + 1.2 * wave * step(px, 6.0)) col = mix(col, vec3(0.93, 0.96, 0.95), 0.85);
-		float glint = unit(hash2(int(floor(p.x / (px * 2.0))), int(floor(p.y / (px * 2.0))), uint(floor(TIME * 2.0))));
-		if (glint > 0.997 && depth > 3.0) col += vec3(0.25);
-		if (!lake && wl - rf_sea_level < 0.5) {
-			float ripple = vnoise(vec2(p.x * 0.02 + TIME * 0.4, p.y * 0.05), 31u);
-			col *= 0.97 + 0.06 * step(0.62, ripple);
-		}
-#endif
 		n = vec3(0.0, 1.0, 0.0);
 	} else {
 		// three independent land noises: fields and woods take the two ends of one, so they keep apart in
@@ -420,19 +392,7 @@ void fragment() {
 		float scrub = 0.0;
 		bool garden = false;
 		if (land.x < A.r) {
-#ifdef RF_PLANET
 			col = map_fields(p, r, T, laterite, px, season);
-#else
-			vec2 ft = lod_blend(STRIP_M * rf_field_size, FIELD_PX);
-			float fk = ft.x;
-			Parcel P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk, lanes_drawn(fk));
-			// fields of the finer layout take over the coarser one's parcel by parcel
-			if (unit(rehash(P.ph, 13u)) < ft.y) {
-				fk *= 0.5;
-				P = parcel_at(p, r, BLOCK_M * rf_field_size * fk, STRIP_M * rf_field_size * fk, lanes_drawn(fk));
-			}
-			col = field_colour(P, p, r, T, laterite, fk, px, season, CROP_A_SHARE, 1.0);
-#endif
 			col = mix(wild_grass(T, ai, wet, season), col, rf_field_tone);
 		} else if (land.x > 1.0 - woods) {
 			vec3 floor_col = mix(vec3(0.26, 0.39, 0.19), vec3(0.20, 0.33, 0.17), grain(p, 6.0, 51u));
@@ -490,7 +450,6 @@ void fragment() {
 		// towns glow faintly at night
 		EMISSION = vec3(1.0, 0.72, 0.38) * A.b * rf_night * 0.25 * step(0.55, grain(p, 3.0, 91u));
 	}
-#ifdef RF_PLANET
 	if (rf_vt_debug > 0) {
 		VtHit vt = vt_find(r, rf_vt_level);
 		const vec3 tint[4] = vec3[4](vec3(0.2, 0.5, 1.0), vec3(0.2, 0.9, 0.3), vec3(1.0, 0.8, 0.1), vec3(1.0, 0.25, 0.2));
@@ -498,9 +457,6 @@ void fragment() {
 		vec2 edge = min(vt.in_page, 1.0 - vt.in_page) * VT_TEXEL0 * VT_PAGE_DATA * exp2(float(vt.level)) / px;
 		if (rf_vt_debug > 1 && min(edge.x, edge.y) < 1.0) col = vec3(1.0, 0.1, 0.6);
 	}
-#else
-	if (debug_mix > 0.0) col = mix(col, texture(debug_tex, r / rf_world_size).rgb, debug_mix);
-#endif
 
 	ALBEDO = to_linear(col);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);

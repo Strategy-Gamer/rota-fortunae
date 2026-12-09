@@ -1,4 +1,4 @@
-// Ground, sea and lakes of a region (see rf_terrain.gdshaderinc).
+// Ground, sea and lakes of the planet, read from its virtual texture (see rf_terrain.gdshaderinc).
 shader_type spatial;
 render_mode depth_draw_opaque, cull_back;
 

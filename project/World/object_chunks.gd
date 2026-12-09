@@ -4,24 +4,22 @@ extends RefCounted
 ## Scattered objects (buildings, props) as MultiMesh chunks straight on the RenderingServer:
 ## no nodes per chunk. Chunks are built on worker threads, cached least-recently-used, crossfaded
 ## between symbol levels with a dither, and rebuilt only where the backend reports a change.
-## A planet wraps east-west and builds each chunk around its own corner, which is drawn relative to
+## The planet wraps east-west and builds each chunk around its own corner, which is drawn relative to
 ## the view's floating origin.
 
 const FADE_SECONDS := 0.3
-const KEY_BIAS := 1 << 23       # a planet's chunk columns run negative west of the date line
+const KEY_BIAS := 1 << 23       # chunk columns run negative west of the date line
 
-var world                        # PhysicalWorld or PlanetWorld
+var world: PlanetWorld
 var scenario: RID
 var meshes: Array = []          # RID per archetype
 var casts_shadow: Array = []    # bool per archetype
 var max_chunks := 360
-var max_builds_in_flight := 6
+var max_builds_in_flight := 3   # pages share the low-priority threads, and the ground comes first
 var apply_budget_ms := 4.0
 var level := 0
-var paused := false             # true while the backend regenerates
-var wrap_width := 0.0           # metres around the world, 0 if it doesn't wrap
-var reach := PackedFloat64Array()  # per level, how far past a chunk its content reads; empty if changes come widened
-var local_positions := false    # the backend places instances relative to the chunk's corner
+var wrap_width := 0.0           # metres around the world
+var reach := PackedFloat64Array()  # per level, how far past a chunk its content reads
 var origin_x := 0.0             # world position drawn at the render origin
 var origin_z := 0.0
 
@@ -49,11 +47,15 @@ static func key_of(lvl: int, cx: int, cz: int) -> int:
 static func coords_of(key: int) -> Vector3i:
 	return Vector3i(key >> 48, ((key >> 24) & 0xFFFFFF) - KEY_BIAS, (key & 0xFFFFFF) - KEY_BIAS)
 
-func setup(w: Object, scen: RID, archetype_meshes: Array, shadows: Array) -> void:
+func setup(w: PlanetWorld, scen: RID, archetype_meshes: Array, shadows: Array) -> void:
 	world = w
 	scenario = scen
 	meshes = archetype_meshes
 	casts_shadow = shadows
+	wrap_width = w.width_m()
+	reach.clear()
+	for k in w.max_level() + 1:
+		reach.append(w.chunk_reach(k))
 
 func set_view(lvl: int, rect: Rect2) -> void:
 	if lvl != level:
@@ -66,11 +68,7 @@ func set_view(lvl: int, rect: Rect2) -> void:
 	var x1 := floori((origin_x + rect.end.x + margin) / size)
 	var z0 := floori((origin_z + rect.position.y - margin) / size)
 	var z1 := floori((origin_z + rect.end.y + margin) / size)
-	if wrap_width > 0.0:
-		x1 = mini(x1, x0 + ceili(wrap_width / size) - 1)
-	else:
-		x0 = maxi(x0, 0)
-		x1 = mini(x1, int(world.width_m() / size))
+	x1 = mini(x1, x0 + ceili(wrap_width / size) - 1)
 	z0 = maxi(z0, 0)
 	z1 = mini(z1, int(world.depth_m() / size))
 	var view := Vector4i(x0, z0, x1, z1)
@@ -97,8 +95,7 @@ func update(delta: float) -> void:
 		return
 	_frame += 1
 	_apply_results()
-	if not paused:
-		_request_builds()
+	_request_builds()
 	_update_fades(delta)
 	_evict()
 	_quiet = settled
@@ -172,11 +169,8 @@ func _make_item(c: Dictionary, a: int, buf: PackedFloat32Array) -> Array:
 	var inst := RenderingServer.instance_create2(mm, scenario)
 	# rf_object.gdshaderinc moves the buildings of magnified places a little past their chunk
 	var pad := size * 0.25
-	if local_positions:
-		RenderingServer.instance_set_transform(inst, _corner_transform(c, size))
-		RenderingServer.instance_set_custom_aabb(inst, AABB(Vector3(-pad, -2000.0, -pad), Vector3(size + 2.0 * pad, 40000.0, size + 2.0 * pad)))
-	else:
-		RenderingServer.instance_set_custom_aabb(inst, AABB(Vector3(c.cx * size - pad, -2000.0, c.cz * size - pad), Vector3(size + 2.0 * pad, 40000.0, size + 2.0 * pad)))
+	RenderingServer.instance_set_transform(inst, _corner_transform(c, size))
+	RenderingServer.instance_set_custom_aabb(inst, AABB(Vector3(-pad, -2000.0, -pad), Vector3(size + 2.0 * pad, 40000.0, size + 2.0 * pad)))
 	RenderingServer.instance_geometry_set_cast_shadows_setting(inst,
 		RenderingServer.SHADOW_CASTING_SETTING_ON if casts_shadow[a] else RenderingServer.SHADOW_CASTING_SETTING_OFF)
 	return [mm, inst]
@@ -184,7 +178,7 @@ func _make_item(c: Dictionary, a: int, buf: PackedFloat32Array) -> Array:
 func _corner_transform(c: Dictionary, size: float) -> Transform3D:
 	return Transform3D(Basis(), Vector3(c.cx * size - origin_x, 0.0, c.cz * size - origin_z))
 
-## Moves every chunk to a new floating origin (local_positions only).
+## Moves every chunk to a new floating origin.
 func set_origin(x: float, z: float) -> void:
 	origin_x = x
 	origin_z = z
@@ -278,10 +272,9 @@ func invalidate(rects: Array) -> int:
 ## Whether a chunk, widened by its reach, meets any rectangle; box bounds them all.
 func _touches(lvl: int, cx: int, cz: int, rects: Array, box: Rect2) -> bool:
 	var size: float = world.chunk_size(lvl)
-	var r := Rect2(cx * size, cz * size, size, size).grow(reach[lvl] if lvl < reach.size() else 0.0)
-	if wrap_width > 0.0:
-		r.position.x = fposmod(r.position.x, wrap_width)
-	for shift in ([0.0, -wrap_width, wrap_width] if wrap_width > 0.0 else [0.0]):
+	var r := Rect2(cx * size, cz * size, size, size).grow(reach[lvl])
+	r.position.x = fposmod(r.position.x, wrap_width)
+	for shift in [0.0, -wrap_width, wrap_width]:
 		var s := Rect2(r.position + Vector2(shift, 0.0), r.size)
 		if not s.intersects(box):
 			continue
@@ -290,11 +283,7 @@ func _touches(lvl: int, cx: int, cz: int, rects: Array, box: Rect2) -> bool:
 				return true
 	return false
 
-func invalidate_all() -> void:
-	invalidate([Rect2(-1e9, -1e9, 2e9, 2e9)])
-
-## Blocks until every in-flight build has finished (before the backend regenerates).
-func wait_idle() -> void:
+func clear() -> void:
 	for key in _pending:
 		WorkerThreadPool.wait_for_task_completion(_pending[key])
 	_pending.clear()
@@ -302,9 +291,6 @@ func wait_idle() -> void:
 	_mutex.lock()
 	_results.clear()
 	_mutex.unlock()
-
-func clear() -> void:
-	wait_idle()
 	_quiet = false
 	for key in _chunks:
 		_free_chunk(_chunks[key])

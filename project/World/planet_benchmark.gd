@@ -318,17 +318,31 @@ func _origin() -> Vector2:
 	return Vector2(_view.origin_x, _view.origin_z)
 
 func _fit_mpp() -> float:
-	return minf(_view.world.width_m() / maxf(_view.size.x / _view.pixel_scale, 1.0) * 1.02, _view.max_mpp)
+	return minf(_view.world.width_m() / maxf(_view.size.x / _view.pixel_scale, 1.0) * 1.02, PlanetView.MAX_MPP)
 
 ## What a result depends on: hardware, driver, engine, build, window and the planet's parameters.
 static func environment_info(view: PlanetView) -> Dictionary:
-	var info := WorldBenchmark.machine_info()
-	info.merge({
+	var repo := ProjectSettings.globalize_path("res://")
+	var commit := []
+	OS.execute("git", ["-C", repo, "rev-parse", "--short", "HEAD"], commit)
+	var changes := []
+	OS.execute("git", ["-C", repo, "status", "--porcelain", "--untracked-files=no"], changes)
+	return {
+		"adapter": RenderingServer.get_video_adapter_name(),
+		"vendor": RenderingServer.get_video_adapter_vendor(),
+		"api": RenderingServer.get_video_adapter_api_version(),
+		"cpu": OS.get_processor_name(),
+		"cores": OS.get_processor_count(),
+		"os": "%s %s" % [OS.get_name(), OS.get_version()],
+		"engine": Engine.get_version_info().string,
+		"debug_build": OS.is_debug_build(),
+		"commit": ((commit[0] as String).strip_edges() if not commit.is_empty() else "")
+			+ ("+uncommitted" if not changes.is_empty() and (changes[0] as String).strip_edges() != "" else ""),
+		"time": Time.get_datetime_string_from_system(),
 		"window": view.get_viewport_rect().size,
 		"internal": view.render_stats().internal,
 		"pixel_scale": view.pixel_scale,
 		"world": "planet, %d locations" % view.world.location_count(),
 		"load_ms": view.load_ms,
 		"params": view.world.get_params().map(func(p): return [p.key, p.value]),
-	})
-	return info
+	}

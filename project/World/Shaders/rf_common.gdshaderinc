@@ -5,7 +5,6 @@ uniform float rf_exag = 1.0;          // vertical exaggeration (grows as the cam
 uniform float rf_mpp = 1.5;           // metres per internal pixel
 uniform float rf_season = 0.45;       // 0..1 from 1 January
 uniform float rf_equator_z = 1e30;    // render z of the equator; south of it the seasons run half a year apart
-uniform float rf_temp_amp = 9.0;      // half the summer-winter swing, degrees C, where the ground doesn't give its own
 uniform float rf_snow_shift = 0.0;    // degrees added to the snow threshold
 uniform float rf_night = 0.0;         // 0 day .. 1 night
 uniform float rf_era = 1.0;
