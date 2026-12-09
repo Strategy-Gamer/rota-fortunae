@@ -32,15 +32,12 @@ public:
     double depth_m() const;
     double equator_z() const;
     Vector2i map_size() const;
-    double pixel_m() const;
     int page_levels() const;
-    int page_texels() const;   // data texels per page side
     int page_side() const;     // with the gutter
     double page_size(int level) const;
     int pages_x(int level) const;
     int pages_z(int level) const;
     double height_at(double x, double z) const;
-    double water_at(double x, double z) const;
     Vector2 drawn_ground(double x, double z, int level);  // height and water surface as drawn at a page level
     // [x, y, z] where a ray from (ox, oy, oz) first meets the drawn ground, or empty
     PackedFloat64Array ray_ground(double ox, double oy, double oz, const Vector3& dir, float exag, int level, double step, float top);

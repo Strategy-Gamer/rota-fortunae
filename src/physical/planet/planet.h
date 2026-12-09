@@ -196,7 +196,6 @@ public:
     std::vector<Label> labels(double x0, double z0, double x1, double z1, int k, int page_level, double mpp, int max_count);
     std::vector<std::pair<std::string, std::string>> inspect(double x, double z);
     float height_at(double x, double z) const;  // full detail
-    float water_at(double x, double z) const;
     // The finest page level from level up whose page under (x, z) is already made: what the view
     // draws there while finer pages stream in.
     int made_level(double x, double z, int level);

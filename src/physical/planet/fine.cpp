@@ -367,13 +367,6 @@ float Planet::height_at(double x, double z) const {
     return h;
 }
 
-float Planet::water_at(double x, double z) const {
-    float h, wl;
-    const Params p = params();
-    ground(x, z, 24.0, p, h, wl, nullptr);
-    return wl;
-}
-
 std::uint32_t Planet::location_at(double x, double z) const {
     // borders roughened below the map's resolution, so locations don't meet along pixel edges
     const double ux = x / PIXEL_M + 0.3 * lattice(x, z, PIXEL_M, width_m(), SALT_TERRAIN + 70, 0.0, 0.0) + 0.12 * lattice(x, z, PIXEL_M / 4.0, width_m(), SALT_TERRAIN + 71, 0.0, 0.0);

@@ -32,13 +32,11 @@ public:
     Array get_params() const;
     bool set_param(const String& key, float value);
     float get_param(const String& key) const;
-    void reset_params();
     int get_seed() const;
     void set_seed(int seed);
 
     // generation
     Dictionary generate();
-    int dirty_stage() const;
     Array dirty_rects() const;
     int version(int stage) const;
     String content_hash() const;
@@ -47,7 +45,6 @@ public:
     float width_m() const;
     float depth_m() const;
     Vector2i base_size() const;
-    Vector2i fine_size() const;
     float spacing() const;
     float fine_spacing() const;
     float height_at(float x, float z) const;

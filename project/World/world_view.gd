@@ -232,9 +232,6 @@ func build_archetypes(seed := 1) -> void:
 		shadows.append(info.casts_shadow)
 	chunks.setup(world, _viewport.find_world_3d().scenario, _archetype_meshes.map(func(m): return m.get_rid()), shadows)
 
-func archetype_mesh(a: int) -> ArrayMesh:
-	return _archetype_meshes[a]
-
 func family_material(family: int) -> ShaderMaterial:
 	return _family_mats[family]
 
@@ -304,9 +301,6 @@ func has_queued_param(key: String) -> bool:
 ## Any other change to the backend (seed, overrides) runs here, never during a generation.
 func queue_world_change(change: Callable) -> void:
 	_queued_changes.append(change)
-	_regen_at = Time.get_ticks_msec() + REGEN_DELAY_MS
-
-func queue_regenerate() -> void:
 	_regen_at = Time.get_ticks_msec() + REGEN_DELAY_MS
 
 ## Runs the backend's dirty stages on a worker thread; the view keeps drawing the old world.

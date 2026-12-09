@@ -101,7 +101,6 @@ Array PhysicalWorld::get_params() const {
 
 bool PhysicalWorld::set_param(const String& key, float value) { return world_->set_param(key.utf8().get_data(), value); }
 float PhysicalWorld::get_param(const String& key) const { return world_->get_param(key.utf8().get_data()); }
-void PhysicalWorld::reset_params() { world_->reset_params(); }
 int PhysicalWorld::get_seed() const { return static_cast<int>(world_->seed()); }
 void PhysicalWorld::set_seed(int seed) { world_->set_seed(static_cast<std::uint32_t>(seed)); }
 
@@ -119,7 +118,6 @@ Dictionary PhysicalWorld::generate() {
     return out;
 }
 
-int PhysicalWorld::dirty_stage() const { return world_->dirty_stage(); }
 
 Array PhysicalWorld::dirty_rects() const {
     Array out;
@@ -141,7 +139,6 @@ String PhysicalWorld::content_hash() const {
 float PhysicalWorld::width_m() const { return world_->terrain().width_m(); }
 float PhysicalWorld::depth_m() const { return world_->terrain().depth_m(); }
 Vector2i PhysicalWorld::base_size() const { return Vector2i(world_->terrain().source.w, world_->terrain().source.h); }
-Vector2i PhysicalWorld::fine_size() const { return Vector2i(world_->terrain().height.w, world_->terrain().height.h); }
 float PhysicalWorld::spacing() const { return world_->terrain().spacing; }
 float PhysicalWorld::fine_spacing() const { return world_->terrain().fine_spacing; }
 
@@ -340,18 +337,15 @@ void PhysicalWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_params"), &PhysicalWorld::get_params);
     ClassDB::bind_method(D_METHOD("set_param", "key", "value"), &PhysicalWorld::set_param);
     ClassDB::bind_method(D_METHOD("get_param", "key"), &PhysicalWorld::get_param);
-    ClassDB::bind_method(D_METHOD("reset_params"), &PhysicalWorld::reset_params);
     ClassDB::bind_method(D_METHOD("get_seed"), &PhysicalWorld::get_seed);
     ClassDB::bind_method(D_METHOD("set_seed", "seed"), &PhysicalWorld::set_seed);
     ClassDB::bind_method(D_METHOD("generate"), &PhysicalWorld::generate);
-    ClassDB::bind_method(D_METHOD("dirty_stage"), &PhysicalWorld::dirty_stage);
     ClassDB::bind_method(D_METHOD("dirty_rects"), &PhysicalWorld::dirty_rects);
     ClassDB::bind_method(D_METHOD("version", "stage"), &PhysicalWorld::version);
     ClassDB::bind_method(D_METHOD("content_hash"), &PhysicalWorld::content_hash);
     ClassDB::bind_method(D_METHOD("width_m"), &PhysicalWorld::width_m);
     ClassDB::bind_method(D_METHOD("depth_m"), &PhysicalWorld::depth_m);
     ClassDB::bind_method(D_METHOD("base_size"), &PhysicalWorld::base_size);
-    ClassDB::bind_method(D_METHOD("fine_size"), &PhysicalWorld::fine_size);
     ClassDB::bind_method(D_METHOD("spacing"), &PhysicalWorld::spacing);
     ClassDB::bind_method(D_METHOD("fine_spacing"), &PhysicalWorld::fine_spacing);
     ClassDB::bind_method(D_METHOD("height_at", "x", "z"), &PhysicalWorld::height_at);

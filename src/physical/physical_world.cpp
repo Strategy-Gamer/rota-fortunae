@@ -133,10 +133,6 @@ float PhysicalWorld::get_param(const std::string& key) const {
     return 0.f;
 }
 
-void PhysicalWorld::reset_params() {
-    for (auto& d : defs_) set_param(d.key, d.def);
-}
-
 void PhysicalWorld::set_seed(std::uint32_t s) {
     if (s == seed_) return;
     seed_ = s;

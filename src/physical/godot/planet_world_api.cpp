@@ -100,15 +100,12 @@ double PlanetWorld::width_m() const { return planet_->width_m(); }
 double PlanetWorld::depth_m() const { return planet_->depth_m(); }
 double PlanetWorld::equator_z() const { return planet_->equator_z(); }
 Vector2i PlanetWorld::map_size() const { return Vector2i(planet_->map_width(), planet_->map_height()); }
-double PlanetWorld::pixel_m() const { return pl::PIXEL_M; }
 int PlanetWorld::page_levels() const { return pl::PAGE_LEVELS; }
-int PlanetWorld::page_texels() const { return pl::PAGE_DATA; }
 int PlanetWorld::page_side() const { return pl::PAGE_SIDE; }
 double PlanetWorld::page_size(int level) const { return pl::page_size(level); }
 int PlanetWorld::pages_x(int level) const { return planet_->pages_x(level); }
 int PlanetWorld::pages_z(int level) const { return planet_->pages_z(level); }
 double PlanetWorld::height_at(double x, double z) const { return planet_->height_at(x, z); }
-double PlanetWorld::water_at(double x, double z) const { return planet_->water_at(x, z); }
 
 Vector2 PlanetWorld::drawn_ground(double x, double z, int level) {
     ERR_FAIL_COND_V(!planet_->loaded(), Vector2());
@@ -351,15 +348,12 @@ void PlanetWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("depth_m"), &PlanetWorld::depth_m);
     ClassDB::bind_method(D_METHOD("equator_z"), &PlanetWorld::equator_z);
     ClassDB::bind_method(D_METHOD("map_size"), &PlanetWorld::map_size);
-    ClassDB::bind_method(D_METHOD("pixel_m"), &PlanetWorld::pixel_m);
     ClassDB::bind_method(D_METHOD("page_levels"), &PlanetWorld::page_levels);
-    ClassDB::bind_method(D_METHOD("page_texels"), &PlanetWorld::page_texels);
     ClassDB::bind_method(D_METHOD("page_side"), &PlanetWorld::page_side);
     ClassDB::bind_method(D_METHOD("page_size", "level"), &PlanetWorld::page_size);
     ClassDB::bind_method(D_METHOD("pages_x", "level"), &PlanetWorld::pages_x);
     ClassDB::bind_method(D_METHOD("pages_z", "level"), &PlanetWorld::pages_z);
     ClassDB::bind_method(D_METHOD("height_at", "x", "z"), &PlanetWorld::height_at);
-    ClassDB::bind_method(D_METHOD("water_at", "x", "z"), &PlanetWorld::water_at);
     ClassDB::bind_method(D_METHOD("drawn_ground", "x", "z", "level"), &PlanetWorld::drawn_ground);
     ClassDB::bind_method(D_METHOD("ray_ground", "ox", "oy", "oz", "dir", "exag", "level", "step", "top"), &PlanetWorld::ray_ground);
     ClassDB::bind_method(D_METHOD("height_bound", "x0", "z0", "x1", "z1"), &PlanetWorld::height_bound);

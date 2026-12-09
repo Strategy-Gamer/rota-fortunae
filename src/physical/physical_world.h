@@ -78,7 +78,6 @@ public:
     const std::vector<ParamDef>& params() const { return defs_; }
     bool set_param(const std::string& key, float value);
     float get_param(const std::string& key) const;
-    void reset_params();
     std::uint32_t seed() const { return seed_; }
     void set_seed(std::uint32_t s);
 
@@ -91,7 +90,6 @@ public:
     // --- generation ---
     void generate();
     void mark_dirty(int stage) { dirty_ = std::min(dirty_, stage); }
-    int dirty_stage() const { return dirty_; }
     const std::vector<std::pair<std::string, double>>& timings() const { return timings_; }
     const std::vector<DirtyRect>& dirty_rects() const { return dirty_rects_; }
     std::uint64_t content_hash() const; // sampled terrain, buildings, routes and land cover, for determinism checks
