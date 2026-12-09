@@ -3,8 +3,9 @@
 #include "core/hash.h"
 #include "human.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
-#include <map>
 
 namespace rota::physical {
 
@@ -314,83 +315,9 @@ void building(Builder& B, int kind) {
     }
 }
 
-void prop(Builder& B, int a, std::uint32_t seed) {
-    switch (a) {
-    case A_BRIDGE_ROAD:
-        // deck, parapets and arches, along x
-        B.box({ -0.5f, 0.55f, -0.5f }, { 0.5f, 0.7f, 0.5f }, STONE);
-        B.box({ -0.5f, 0.7f, -0.5f }, { 0.5f, 0.82f, -0.38f }, STONE);
-        B.box({ -0.5f, 0.7f, 0.38f }, { 0.5f, 0.82f, 0.5f }, STONE);
-        for (int i = 0; i < 3; ++i) {
-            const float x = -0.33f + 0.33f * static_cast<float>(i);
-            B.box({ x - 0.05f, -1.2f, -0.45f }, { x + 0.05f, 0.55f, 0.45f }, DARK_STONE);
-        }
-        break;
-    case A_BRIDGE_RAIL:
-        B.box({ -0.5f, 0.6f, -0.5f }, { 0.5f, 0.68f, 0.5f }, IRON);
-        for (int i = 0; i < 6; ++i) {
-            const float x0 = -0.5f + static_cast<float>(i) / 6.f;
-            const float x1 = x0 + 1.f / 6.f;
-            for (int s = -1; s <= 1; s += 2) {
-                const float z = static_cast<float>(s) * 0.46f;
-                B.box({ x0, 0.68f, z - 0.02f }, { x0 + 0.02f, 1.0f, z + 0.02f }, IRON);
-                B.box({ x0, 0.98f, z - 0.02f }, { x1, 1.02f, z + 0.02f }, IRON);
-            }
-        }
-        for (int i = 0; i < 2; ++i) B.box({ -0.27f + 0.54f * static_cast<float>(i) - 0.05f, -1.2f, -0.4f }, { -0.27f + 0.54f * static_cast<float>(i) + 0.05f, 0.6f, 0.4f }, DARK_STONE);
-        break;
-    case A_ROCK: {
-        const V3 c{ 0, 0.15f, 0 };
-        B.blob(c, { 0.5f, 0.32f, 0.45f }, 0.45f, seed, { 1, 1, 1, SLOT_TINT }, c, 0.2f);
-        break;
-    }
-    case A_SHEEP:
-        B.box({ -0.5f, 0.2f, -0.3f }, { 0.5f, 0.75f, 0.3f }, WHITE);
-        B.box({ 0.45f, 0.45f, -0.15f }, { 0.75f, 0.75f, 0.15f }, rgb(0x2e2a28, SLOT_FIXED));
-        break;
-    case A_SMOKE: {
-        const V3 c{ 0, 0, 0 };
-        B.blob(c, { 0.5f, 0.45f, 0.5f }, 0.3f, seed, { 0.92f, 0.92f, 0.92f, SLOT_FIXED }, c, 0.9f);
-        break;
-    }
-    case A_SHIP: {
-        // hull along +x, mast and a sail tinted per instance
-        const C4 hull = rgb(0x5a3e2b, SLOT_FIXED);
-        B.box({ -0.45f, -0.05f, -0.16f }, { 0.35f, 0.18f, 0.16f }, hull);
-        B.flat_tri({ 0.35f, -0.05f, -0.16f }, { 0.35f, 0.18f, -0.16f }, { 0.55f, 0.18f, 0 }, { 1, 0, -1 }, hull);
-        B.flat_tri({ 0.35f, 0.18f, 0.16f }, { 0.35f, -0.05f, 0.16f }, { 0.55f, 0.18f, 0 }, { 1, 0, 1 }, hull);
-        B.flat_tri({ 0.35f, 0.18f, -0.16f }, { 0.35f, 0.18f, 0.16f }, { 0.55f, 0.18f, 0 }, { 0, 1, 0 }, hull);
-        B.box({ -0.03f, 0.18f, -0.02f }, { 0.01f, 0.9f, 0.02f }, DARK_WOOD);
-        B.quad({ -0.02f, 0.3f, -0.3f }, { -0.02f, 0.3f, 0.3f }, { -0.02f, 0.85f, 0.25f }, { -0.02f, 0.85f, -0.25f }, { -1, 0, 0 }, { 1, 1, 1, SLOT_TINT });
-        B.quad({ 0.0f, 0.3f, 0.3f }, { 0.0f, 0.3f, -0.3f }, { 0.0f, 0.85f, -0.25f }, { 0.0f, 0.85f, 0.25f }, { 1, 0, 0 }, { 1, 1, 1, SLOT_TINT });
-        break;
-    }
-    case A_CART:
-        B.box({ -0.5f, 0.2f, -0.3f }, { 0.3f, 0.55f, 0.3f }, WOOD);
-        B.box({ -0.45f, 0.55f, -0.28f }, { 0.25f, 0.75f, 0.28f }, { 1, 1, 1, SLOT_TINT });
-        B.box({ 0.35f, 0.15f, -0.12f }, { 0.75f, 0.6f, 0.12f }, rgb(0x6b4a2e, SLOT_FIXED));
-        break;
-    case A_TRAIN:
-        B.box({ -0.5f, 0.12f, -0.3f }, { 0.5f, 0.85f, 0.3f }, { 1, 1, 1, SLOT_TINT });
-        B.box({ -0.52f, 0.85f, -0.32f }, { 0.52f, 0.92f, 0.32f }, IRON);
-        break;
-    case A_SAILS:
-        for (int i = 0; i < 4; ++i) {
-            const float a = PI * 0.5f * static_cast<float>(i);
-            const V3 d{ 0, std::cos(a), std::sin(a) };
-            const V3 s{ 0, -std::sin(a), std::cos(a) };
-            const V3 p0 = d * 0.08f + s * 0.0f, p1 = d * 0.9f, p2 = d * 0.9f + s * 0.18f, p3 = d * 0.08f + s * 0.18f;
-            B.quad(p0, p1, p2, p3, { 1, 0, 0 }, WHITE);
-            B.quad(p3, p2, p1, p0, { -1, 0, 0 }, WHITE);
-        }
-        break;
-    case A_HAYSTACK:
-        B.cylinder({ 0, 0, 0 }, 0.45f, 0.35f, 7, rgb(0xd8b45a, SLOT_FIXED), false);
-        B.cone({ 0, 0.35f, 0 }, 0.47f, 0.4f, 7, rgb(0xd8b45a, SLOT_FIXED), 0.5f);
-        break;
-    default:
-        break;
-    }
+void smoke(Builder& B, std::uint32_t seed) {
+    const V3 c{ 0, 0, 0 };
+    B.blob(c, { 0.5f, 0.45f, 0.5f }, 0.3f, seed, { 0.92f, 0.92f, 0.92f, SLOT_FIXED }, c, 0.9f);
 }
 
 } // namespace
@@ -401,16 +328,7 @@ const ArchetypeInfo& archetype_info(int a) {
         const char* builds[] = { "cottage", "house", "townhouse", "villa", "barn", "church", "tower", "wall", "warehouse", "factory",
             "apartment", "windmill", "mine", "pier", "crane", "temple", "station", "lighthouse" };
         for (int i = 0; i < B_COUNT; ++i) t[static_cast<std::size_t>(A_BUILDING_FIRST + i)] = { builds[i], MAT_BUILDING, 12.f, true };
-        t[A_BRIDGE_ROAD] = { "road bridge", MAT_PROP, 20.f, true };
-        t[A_BRIDGE_RAIL] = { "rail bridge", MAT_PROP, 20.f, true };
-        t[A_ROCK] = { "rock", MAT_PROP, 6.f, true };
-        t[A_SHEEP] = { "sheep", MAT_PROP, 1.6f, false };
         t[A_SMOKE] = { "smoke", MAT_SMOKE, 6.f, false };
-        t[A_SHIP] = { "ship", MAT_PROP, 30.f, true };
-        t[A_CART] = { "cart", MAT_PROP, 5.f, false };
-        t[A_TRAIN] = { "train car", MAT_PROP, 16.f, true };
-        t[A_SAILS] = { "windmill sails", MAT_PROP, 10.f, false };
-        t[A_HAYSTACK] = { "haystack", MAT_PROP, 4.f, true };
         return t;
     }();
     return table[static_cast<std::size_t>(std::clamp(a, 0, A_COUNT - 1))];
@@ -419,7 +337,7 @@ const ArchetypeInfo& archetype_info(int a) {
 MeshData build_archetype_mesh(int a, std::uint32_t seed) {
     Builder B;
     if (a < A_BUILDING_FIRST + B_COUNT) building(B, a - A_BUILDING_FIRST);
-    else prop(B, a, seed);
+    else smoke(B, seed);
     return std::move(B.m);
 }
 

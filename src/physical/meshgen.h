@@ -13,21 +13,12 @@ namespace rota::physical {
 // Trees are not archetypes: the ground shader draws them.
 enum Archetype : int {
     A_BUILDING_FIRST = 0,
-    A_BRIDGE_ROAD = 18,
-    A_BRIDGE_RAIL,
-    A_ROCK,
-    A_SHEEP,
-    A_SMOKE,
-    A_SHIP,
-    A_CART,
-    A_TRAIN,
-    A_SAILS,
-    A_HAYSTACK,
+    A_SMOKE = 18,
     A_COUNT
 };
 
 // Which shader family draws an archetype.
-enum MaterialFamily : int { MAT_BUILDING = 0, MAT_SMOKE = 1, MAT_PROP = 2 };
+enum MaterialFamily : int { MAT_BUILDING = 0, MAT_SMOKE = 1 };
 
 struct MeshData {
     std::vector<float> pos;    // xyz

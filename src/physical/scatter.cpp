@@ -54,59 +54,6 @@ int building_importance(int kind) {
     }
 }
 
-void scatter_nature(const ScatterContext& cx, const ScatterGround& g, std::vector<std::vector<float>>& out, int& count) {
-    const int level = cx.level;
-    const float scale = static_cast<float>(1 << level);
-    const double x0 = cx.x0, z0 = cx.z0, x1 = cx.x0 + cx.size, z1 = cx.z0 + cx.size;
-    const ScatterParams& P = cx.p;
-    const std::uint32_t lsalt = static_cast<std::uint32_t>(level) * 0x9e3779b9U;
-    auto lx = [&](double x) { return static_cast<float>(x - cx.origin_x); };
-    auto lz = [&](double z) { return static_cast<float>(z - cx.origin_z); };
-
-    // --- boulders on rocky ground ---
-    if (level <= 4 && P.rocks > 0.f) {
-        const double sp = 26.0 * scale;
-        for (int gj = static_cast<int>(std::floor(z0 / sp)); gj <= static_cast<int>(std::floor(z1 / sp)); ++gj) {
-            for (int gi = static_cast<int>(std::floor(x0 / sp)); gi <= static_cast<int>(std::floor(x1 / sp)); ++gi) {
-                const std::uint32_t h = hash2(gi, gj, SALT_ROCK ^ lsalt);
-                const double px = (gi + unit(h)) * sp, pz = (gj + unit(rehash(h, 1))) * sp;
-                if (px < x0 || px >= x1 || pz < z0 || pz >= z1 || !g.inside(px, pz)) continue;
-                const float rock = g.sample(px, pz).rock;
-                if (unit(rehash(h, 2)) >= rock * rock * P.rocks * 0.7f) continue;
-                if (g.water(px, pz)) continue;
-                const float size = (3.f + 6.f * unit(rehash(h, 3))) * scale;
-                const float gr = 0.5f + 0.15f * unit(rehash(h, 4));
-                push_instance(out[A_ROCK], lx(px), g.height(px, pz) - size * 0.1f, lz(pz), unit(rehash(h, 5)) * 6.28f, size, size * (0.6f + 0.5f * unit(rehash(h, 6))), size,
-                    0, unit(rehash(h, 7)), scale, { gr * 1.02f, gr, gr * 0.95f }, 0.f);
-                ++count;
-            }
-        }
-    }
-
-    // --- flocks on pasture ---
-    if (level == 0 && P.sheep > 0.f) {
-        const double sp = 220.0;
-        for (int gj = static_cast<int>(std::floor(z0 / sp)); gj <= static_cast<int>(std::floor(z1 / sp)); ++gj) {
-            for (int gi = static_cast<int>(std::floor(x0 / sp)); gi <= static_cast<int>(std::floor(x1 / sp)); ++gi) {
-                const std::uint32_t h = hash2(gi, gj, 0x5eebu);
-                const double fx = (gi + unit(h)) * sp, fz = (gj + unit(rehash(h, 1))) * sp;
-                if (fx < x0 || fx >= x1 || fz < z0 || fz >= z1 || !g.inside(fx, fz)) continue;
-                if (unit(rehash(h, 2)) >= g.sample(fx, fz).pasture * P.sheep * 0.6f) continue;
-                const int n = 5 + static_cast<int>(rehash(h, 3) % 9U);
-                for (int q = 0; q < n; ++q) {
-                    const std::uint32_t qh = rehash(h, 10U + static_cast<std::uint32_t>(q));
-                    const float a = unit(qh) * 6.28f, d = 12.f * std::sqrt(unit(rehash(qh, 1)));
-                    const double px = fx + std::cos(a) * d, pz = fz + std::sin(a) * d;
-                    if (g.water(px, pz)) continue;
-                    push_instance(out[A_SHEEP], lx(px), g.height(px, pz), lz(pz), unit(rehash(qh, 2)) * 6.28f, 1.6f, 1.4f, 1.6f, 0, unit(qh), 1.f, { 0.93f, 0.91f, 0.86f },
-                        0.f);
-                    ++count;
-                }
-            }
-        }
-    }
-}
-
 void emit_building(const ScatterContext& cx, const ScatterGround& g, double x, double z, float angle, float width, float depth, int kind, std::uint32_t hash,
     float lit, float pier_level, std::vector<std::vector<float>>& out, int& count, float anchor) {
     const float scale = static_cast<float>(1 << cx.level);

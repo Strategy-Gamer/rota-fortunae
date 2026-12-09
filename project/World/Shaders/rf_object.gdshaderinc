@@ -3,7 +3,6 @@
 // sails, hulls). With RF_OUTLINE it is instead their outline pass (outline.gdshader).
 
 instance uniform float fade = 1.0;
-uniform bool windows = true;
 
 const float SYMBOL_BASE_MPP = 3.0;  // planet_view.gd's
 // chunk.cpp's: how planet settlements are drawn larger than life
@@ -83,7 +82,7 @@ void fragment() {
 	if (fade < 0.999 && bayer4(FRAGCOORD.xy) >= fade) discard;
 	float slot = COLOR.a;
 	vec3 col = slot < 0.25 ? COLOR.rgb : (slot < 0.75 ? v_wall : v_tint);
-	if (slot > 0.25 && slot < 0.75 && windows) {
+	if (slot > 0.25 && slot < 0.75) {
 		// windows on a grid of metres along and up the wall
 		vec2 m = UV * v_size;
 		vec2 cell = floor(m / vec2(3.2, 3.0));

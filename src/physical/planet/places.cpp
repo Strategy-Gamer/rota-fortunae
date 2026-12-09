@@ -2,7 +2,6 @@
 
 #include "../core/hash.h"
 #include "../core/noise.h"
-#include "../network.h"
 
 #include <algorithm>
 #include <chrono>

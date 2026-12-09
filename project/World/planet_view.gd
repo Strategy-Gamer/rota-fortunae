@@ -195,17 +195,13 @@ func _build_materials() -> void:
 		_materials.append(m)
 	var building := ShaderMaterial.new()
 	building.shader = _shader("object")
-	var prop := ShaderMaterial.new()
-	prop.shader = building.shader
-	prop.set_shader_parameter("windows", false)
 	var smoke := ShaderMaterial.new()
 	smoke.shader = _shader("smoke")
-	_family_mats = {0: building, 1: smoke, 2: prop}
-	_materials.append_array([building, prop, smoke])
+	_family_mats = {0: building, 1: smoke}
+	_materials.append_array([building, smoke])
 	_outline_mat = ShaderMaterial.new()
 	_outline_mat.shader = _shader("outline")
 	building.next_pass = _outline_mat
-	prop.next_pass = _outline_mat
 	_materials.append(_outline_mat)
 
 static func _shader(name: String) -> Shader:

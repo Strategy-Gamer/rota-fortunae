@@ -3,7 +3,6 @@
 #include "../core/hash.h"
 #include "../core/noise.h"
 #include "../meshgen.h"
-#include "../network.h"
 
 #include <algorithm>
 #include <chrono>
@@ -40,7 +39,7 @@ public:
     // made: read only pages already made (see Planet::made_page), as the main thread must
     PageGround(Planet& planet, int level, bool made = false) : P(planet), level_(level), made_(made), t_(texel_size(level)), ps_(page_size(level)) {}
 
-    bool inside(double, double z) const override { return z >= 0.0 && z < P.depth_m(); }
+    bool inside(double, double z) const { return z >= 0.0 && z < P.depth_m(); }
     GroundSample sample(double x, double z) const override {
         Tap q = tap(x, z);
         auto ch = [&](const std::vector<std::uint8_t>& v, int c) {
@@ -48,11 +47,11 @@ public:
             return lerp(lerp(at(q.o00), at(q.o10), q.tx), lerp(at(q.o01), at(q.o11), q.tx), q.tz) / 255.f;
         };
         const PageData& d = *q.page;
-        return { ch(d.a, 3), ch(d.b, 0) * 60.f - 25.f, ch(d.b, 1) * 2.f, ch(d.b, 3) };
+        return { ch(d.b, 0) * 60.f - 25.f, ch(d.b, 1) * 2.f };
     }
     float height(double x, double z) const override { return hw(x, z, 0); }
     float water_level(double x, double z) const { return hw(x, z, 1); }
-    bool water(double x, double z) const override { return hw(x, z, 0) < hw(x, z, 1) + 0.3f; }
+    bool water(double x, double z) const { return hw(x, z, 0) < hw(x, z, 1) + 0.3f; }
 
 private:
     struct Tap {
@@ -101,7 +100,7 @@ private:
     }
 };
 
-double symbol_mpp(int k) { return 3.0 * static_cast<double>(1 << k); } // world_view.gd's SYMBOL_BASE_MPP
+double symbol_mpp(int k) { return 3.0 * static_cast<double>(1 << k); } // planet_view.gd's SYMBOL_BASE_MPP
 double zoom_out(int k) { return std::max(symbol_mpp(k) / REF_MPP, 1.0); }
 // Metres between a settlement's neighbouring buildings at symbol level k.
 double unit_m(int k) { return UNIT_PX * symbol_mpp(k) * std::pow(zoom_out(k), -SHRINK); }
@@ -282,9 +281,6 @@ std::vector<std::vector<float>> Planet::build_chunk(int k, int cx, int cz, int* 
     PageGround g(*this, page_level_for_symbol(k));
     ScatterContext sc;
     sc.level = k;
-    sc.x0 = x0;
-    sc.z0 = z0;
-    sc.size = static_cast<float>(C);
     sc.origin_x = x0;
     sc.origin_z = z0;
     sc.p = p.scatter;

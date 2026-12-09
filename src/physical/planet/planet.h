@@ -90,7 +90,7 @@ struct Params {
     float rail_min_population = 6000.f; // both towns a railway joins
     float town_people = 1000.f;       // townspeople a seat needs to be drawn at the closest zoom
     float field_tone = 0.5f;          // how strongly fields stand out from the grass around them
-    HumanParams human;                // villages, fields and town layouts, as in a region
+    HumanParams human;                // villages, fields and towns
     ScatterParams scatter;
 };
 
@@ -128,7 +128,7 @@ struct Label {
 // route across the date line leaves [0, width) rather than jumping.
 struct Route {
     std::vector<double> x, z;
-    int kind = 0;            // ROUTE_* as in network.h
+    int kind = 0;            // ROUTE_* as in ribbon.h
     std::array<double, 4> box{}; // x0, z0, x1, z1
 };
 

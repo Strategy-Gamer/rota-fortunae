@@ -4,6 +4,9 @@
 
 namespace rota::physical {
 
+// A route's kind, which its ribbon carries to the shader.
+enum RouteKind : int { ROUTE_ROAD = 1, ROUTE_HIGHWAY = 2, ROUTE_RAIL = 3 };
+
 // Centre lines the ribbon shader widens and drapes on the ground: rivers, roads, railways, streets.
 struct Ribbon {
     std::vector<float> pos;    // centre line xyz (y: water level for rivers, 0 otherwise)

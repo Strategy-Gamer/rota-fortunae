@@ -11,7 +11,7 @@
 
 namespace godot {
 
-// Conversions shared by the region and planet classes.
+// Conversions from the backend to Godot types.
 PackedFloat32Array to_packed(const std::vector<float>& v);
 // Instance buffers per archetype as {"buffers": {archetype: PackedFloat32Array}, "count": n}.
 Dictionary buffers_to_dict(const std::vector<std::vector<float>>& buffers, int count);
