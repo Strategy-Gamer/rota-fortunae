@@ -171,6 +171,9 @@ For sim behavior, diagnose with traces before you change a rule.
   `docs/WARFARE.md` is authoritative for war, subjects, and holding territory, including how
   civil-war fronts are fought. `docs/WORLD_RENDERER.md` is authoritative for the physical-world
   renderer. Before adding a paragraph, ask what the dev would get wrong without it.
+  `docs/Rota Fortunae_ Civilizations.txt` is the original design sourced from Google Docs that
+  is a more broad overview of the design of the game. It's outdated: where it conflicts with the
+  docs above, they win, but it describes many mechanics they don't cover yet.
 - Don't list fields, methods or constants, narrate control flow, or keep file catalogs. Those
   drift, and the code already records them. Link to the source instead.
 - When a decision changes, rewrite the affected text. Don't append a second account.
