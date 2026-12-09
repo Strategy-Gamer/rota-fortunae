@@ -176,6 +176,7 @@ def run_tests(exes):
 def harness():
     """Runs every mode at once in the checked harness; returns {mode: {hashes, metrics}}."""
     cycle.build(checked=True)
+    cycle.map_rgb()  # written once here: the modes would race to write it in a fresh checkout
     procs = {mode: subprocess.Popen([sys.executable, str(HARNESS / 'cycle.py'), 'run', f'check-{mode}',
                                      *[a for a in args if '=' in a],  # knobs before flags: older argparse rejects them after
                                      '--checked', '--seeds', str(SEEDS), '--years', str(YEARS), '--countries', str(COUNTRIES),
@@ -220,6 +221,8 @@ def scons():
 def runner(harness_hash):
     if not GODOT.exists():
         raise Failed(f'runner: no Godot at {GODOT}')
+    if not (REPO / 'project' / '.godot').exists():  # a fresh checkout: register the extension and script classes first
+        run([str(GODOT), '--headless', '--path', 'project', '--import'], timeout=600)
     r = run([str(GODOT), '--headless', '--path', 'project', '-s', 'res://Tools/playtest.gd', '--',
              'seed=0', f'countries={COUNTRIES}', f'years={YEARS}', 'runs=2'], timeout=600)
     out = r.stdout + r.stderr
