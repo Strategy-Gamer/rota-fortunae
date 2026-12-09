@@ -113,6 +113,7 @@ Host: validate submission → assign exec_tick = current + input_delay → broad
 On exec_tick, every peer, in deterministic order (player_id, local_seq):
    sim_world.execute_command(type_id, actor_civ, payload)
    → C++ dispatch table → handler → system fn mutates stores → render_dirty bits set
+   (a refusal returns its reason, and the session logs it; the state is unchanged)
 Periodically: sim_world.get_state_hash() → desync check
 ```
 
@@ -125,16 +126,22 @@ Periodically: sim_world.get_state_hash() → desync check
 | **Authoritative execution** | **C++** | Mutates the authoritative world |
 | Execution validation (is this legal *against world state*?) | **C++** | Needs world state |
 
-Dispatch lives in C++ only: a file-local table in `command.cpp` maps `type_id` to a handler.
+Dispatch lives in C++ only. One list, `ROTA_COMMANDS` in [`command.h`](../src/core/command.h),
+gives each command its name, ID, handler and payload fields; the enum, the dispatch table and the
+`CMD_*` bindings are all generated from it, so they can't drift. A payload with a field its command
+doesn't declare is refused, so a misspelt key fails instead of running with the field missing.
 Because prediction is cut, there is no GDScript predictor registry. One table is all that's needed.
 
 ### 4.2 Command type-IDs are a cross-language contract
 
-The `CommandType` enum in [`command.h`](../src/core/command.h) is shared by two languages:
-`SimWorld` binds each ID as a `CMD_*` constant. If the two sides drift, you get **silent desyncs**.
+The command IDs in [`command.h`](../src/core/command.h) are shared by two languages: `SimWorld`
+binds each as a `CMD_*` constant, and `describe_commands()` tells GDScript each command's fields.
+If the two sides drift, you get **silent desyncs**. The boot test (`project/Tools/boot_test.gd`,
+run by `tools/check.py full`) submits every command through `Game.submit` and fails if one has no
+factory, sends other fields than its command declares, or never reaches execution.
 
 - **C++ is the source of truth.** GDScript reads the bound constants and never hard-codes numbers.
-- **Explicit numbers with domain gaps.** The ranges are documented on the enum itself.
+- **Explicit numbers with domain gaps.** The ranges are documented on the list itself.
 - **Never renumber or reuse an ID.** Saves, replays and networking depend on them. Retire an ID
   by leaving a gap. Every integer GDScript reads is bound from one table in
   [`contracts.h`](../src/core/contracts.h), and [`contracts.txt`](../tools/contracts/contracts.txt)

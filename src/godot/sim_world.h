@@ -10,6 +10,7 @@
 #include <godot_cpp/variant/vector2i.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
 
 namespace godot {
 
@@ -24,9 +25,11 @@ public:
     void build_from_image(const Ref<Image>& image, const String& location_data, const String& strait_data);
     void clear();
 
-    // False if a payload field isn't an int or bool, or the command is illegal
-    bool execute_command(int type_id, int actor_civ, const Dictionary& payload);
+    // Empty if the command ran; otherwise why it didn't, and the state is unchanged
+    String execute_command(int type_id, int actor_civ, const Dictionary& payload);
     bool is_command(int type_id) const;
+    // Each command's type ID with the payload fields it reads
+    Dictionary describe_commands() const;
 
     bool step_tick();
     bool advance_years(int years);

@@ -3,7 +3,8 @@
   py tools/check.py fast      lint, contracts, every test in a checked build, and the checked harness
                               in all three modes against the recorded baseline
   py tools/check.py full      fast, then the game's build, the playtest runner (determinism and the
-                              same hash as the harness), and MSVC's fixed-point digests against g++'s
+                              same hash as the harness), the game booted headless with every command
+                              submitted, and MSVC's fixed-point digests against g++'s
   py tools/check.py baseline  re-record the baseline after a change meant to alter behaviour, and
                               print how the metrics moved, for the commit message
 
@@ -105,8 +106,6 @@ def build_tests():
         own = [results[src][0]]
         if src.stem in DIGEST_TESTS:
             objs = [str(results[REPO / p][0]) for p in DIGEST_TESTS[src.stem] if p.startswith('src/')]
-        elif src.stem == 'dump':
-            objs = []
         else:
             objs = sim_objs
         newest = max(Path(o).stat().st_mtime for o in [*own, *objs])
@@ -231,6 +230,13 @@ def runner(harness_hash):
         raise Failed(f'parity: the runner (MSVC) ends on {runner_hash}, the harness (g++) on {harness_hash}')
 
 
+def boot():
+    r = run([str(GODOT), '--headless', '--path', 'project', '-s', 'res://Tools/boot_test.gd'], timeout=300)
+    out = r.stdout + r.stderr
+    if r.returncode != 0 or 'SCRIPT ERROR' in out or 'boot test: PASS' not in out:  # Godot exits 0 on script errors
+        raise Failed('boot test\n' + '\n'.join(l for l in out.splitlines() if 'ERROR' in l or 'boot test' in l)[-3000:])
+
+
 def msvc_digests(gcc_digests):
     if not VCVARS.exists():
         raise Failed(f'msvc: no vcvars at {VCVARS}')
@@ -299,6 +305,8 @@ def main():
             done.append('scons')
             runner(results['default']['hashes'][0].split()[2])
             done.append('runner deterministic, = harness')
+            boot()
+            done.append('boot test')
             msvc_digests(digests)
             done.append('MSVC digests = g++')
     except Failed as e:

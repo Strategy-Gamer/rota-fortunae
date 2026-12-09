@@ -4,53 +4,65 @@
 #include "../countries/country_systems.h"
 #include "../countries/factions.h"
 
-#include <optional>
-#include <unordered_map>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace rota::core::Command {
-    namespace{
-        using ExecuteFn = bool(*)(rota::core::World&, int, const Payload&);
-
-        // Registry to link enum to function
-        const std::unordered_map<int, ExecuteFn> k_handlers = {
-            { CMD_STEP_CLOCK,              &cmd_step_clock },
-            { CMD_TOGGLE_PAUSE,            &cmd_toggle_pause },
-            { CMD_SET_GAME_SPEED,          &cmd_set_game_speed },
-            { CMD_ADD_DATE,                &cmd_add_date },
-            { CMD_SET_DATE,                &cmd_set_date },
-            { CMD_SET_LOCATION_OWNER,      &cmd_set_location_owner },
-            { CMD_CONCEDE_FACTION,         &cmd_concede_faction },
-            { CMD_INJECT_GRIEVANCE,        &cmd_inject_grievance }
-        };
-
-        std::optional<std::int32_t> field(const Payload& payload, const char* key){
-            const auto it = payload.find(key);
-            if (it == payload.end()) return std::nullopt;
-            return it->second;
+    namespace {
+        bool declares(const Fields& fields, const char* key) {
+            for (const char* f : fields) {
+                if (f != nullptr && std::strcmp(f, key) == 0) return true;
+            }
+            return false;
         }
     }
 
-bool execute_command(rota::core::World& world, int actor_civ, int type, const Payload& payload){
-    auto it = k_handlers.find(type);
-    if (it == k_handlers.end()) return false;
-    return it->second(world, actor_civ, payload);
+std::optional<std::int32_t> Args::operator[](const char* key) const {
+#ifdef ROTA_CHECKED
+    if (!declares(declared_, key)) {
+        std::fprintf(stderr, "a command handler read '%s', which its row in ROTA_COMMANDS doesn't declare\n", key);
+        std::abort();
+    }
+#endif
+    const auto it = payload_.find(key);
+    if (it == payload_.end()) return std::nullopt;
+    return it->second;
 }
 
-bool is_command(int type) {
-    return k_handlers.find(type) != k_handlers.end();
+const char* describe(Result result) {
+    switch (result) {
+    case Result::Accepted: return "accepted";
+    case Result::UnknownCommand: return "unknown command";
+    case Result::UnknownField: return "a payload field the command doesn't declare";
+    case Result::Rejected: return "rejected";
+    }
+    return "";
 }
 
-int handler_count() {
-    return static_cast<int>(k_handlers.size());
+const Spec* find(int type) {
+    for (const Spec& spec : COMMANDS) {
+        if (spec.type == type) return &spec;
+    }
+    return nullptr;
 }
 
-bool cmd_step_clock(rota::core::World& world, int actor_civ, const Payload& payload){
+Result execute_command(World& world, int actor_civ, int type, const Payload& payload) {
+    const Spec* spec = find(type);
+    if (spec == nullptr) return Result::UnknownCommand;
+    for (const auto& [key, value] : payload) {
+        if (!declares(spec->fields, key.c_str())) return Result::UnknownField;
+    }
+    return spec->handler(world, actor_civ, Args(payload, spec->fields)) ? Result::Accepted : Result::Rejected;
+}
+
+bool cmd_step_clock(World& world, int actor_civ, const Args& args){
     rota::time::TimeProgression::step_tick(world);
     return true;
 }
 
-bool cmd_toggle_pause(rota::core::World& world, int actor_civ, const Payload& payload){
-    const auto paused_state = field(payload, "paused_state");
+bool cmd_toggle_pause(World& world, int actor_civ, const Args& args){
+    const auto paused_state = args["paused_state"];
     if(!paused_state) return false;
 
     world.calendar.set_paused(*paused_state != 0);
@@ -58,8 +70,8 @@ bool cmd_toggle_pause(rota::core::World& world, int actor_civ, const Payload& pa
     return true;
 }
 
-bool cmd_set_game_speed(rota::core::World& world, int actor_civ, const Payload& payload){
-    const auto speed = field(payload, "speed");
+bool cmd_set_game_speed(World& world, int actor_civ, const Args& args){
+    const auto speed = args["speed"];
     if(!speed || *speed < 1) return false;
 
     world.calendar.set_tick_multiplier(static_cast<uint32_t>(*speed));
@@ -67,10 +79,10 @@ bool cmd_set_game_speed(rota::core::World& world, int actor_civ, const Payload& 
     return true;
 }
 
-bool cmd_add_date(rota::core::World& world, int actor_civ, const Payload& payload){
+bool cmd_add_date(World& world, int actor_civ, const Args& args){
     // No checking if years/days exist b/c by default it's zero
-    const std::int32_t years = field(payload, "years").value_or(0);
-    const std::int32_t days = field(payload, "days").value_or(0);
+    const std::int32_t years = args["years"].value_or(0);
+    const std::int32_t days = args["days"].value_or(0);
     if(years < 0 || days < 0) return false;
 
     if(years == 0 && days == 0) return true; // Billions must acknowledge that Nothing Ever Happens
@@ -83,9 +95,9 @@ bool cmd_add_date(rota::core::World& world, int actor_civ, const Payload& payloa
     return true;
 }
 
-bool cmd_set_date(rota::core::World& world, int actor_civ, const Payload& payload){
-    const auto year = field(payload, "year");
-    const auto day = field(payload, "day");
+bool cmd_set_date(World& world, int actor_civ, const Args& args){
+    const auto year = args["year"];
+    const auto day = args["day"];
     if(!year || !day || *year < 1 || *day < 0 || *day >= static_cast<std::int32_t>(rota::time::YEAR_LENGTH)) return false;
 
     world.calendar.set_date(
@@ -96,9 +108,9 @@ bool cmd_set_date(rota::core::World& world, int actor_civ, const Payload& payloa
     return true;
 }
 
-bool cmd_set_location_owner(rota::core::World& world, int actor_civ, const Payload& payload){
-    const auto country_id = field(payload, "country_id");
-    const auto location_id = field(payload, "location_id");
+bool cmd_set_location_owner(World& world, int actor_civ, const Args& args){
+    const auto country_id = args["country_id"];
+    const auto location_id = args["location_id"];
     if(!country_id || !location_id) return false;
 
     if(*location_id < 0 || !world.geography.is_valid_location(static_cast<rota::map::LocationID>(*location_id))) return false;
@@ -124,9 +136,9 @@ bool cmd_set_location_owner(rota::core::World& world, int actor_civ, const Paylo
     return true;
 }
 
-bool cmd_concede_faction(rota::core::World& world, int actor_civ, const Payload& payload){
-    const auto country_id = field(payload, "country_id");
-    const auto aim = field(payload, "aim");
+bool cmd_concede_faction(World& world, int actor_civ, const Args& args){
+    const auto country_id = args["country_id"];
+    const auto aim = args["aim"];
     if (!country_id || !aim || *country_id < 0 || *aim < 0 || *aim >= rota::countries::FACTION_AIM_COUNT) return false;
     return rota::countries::enact_faction_concession(
         world,
@@ -135,10 +147,10 @@ bool cmd_concede_faction(rota::core::World& world, int actor_civ, const Payload&
     );
 }
 
-bool cmd_inject_grievance(rota::core::World& world, int actor_civ, const Payload& payload){
-    const auto country_id = field(payload, "country_id");
-    const auto aim = field(payload, "aim");
-    const auto amount_milli = field(payload, "amount_milli");
+bool cmd_inject_grievance(World& world, int actor_civ, const Args& args){
+    const auto country_id = args["country_id"];
+    const auto aim = args["aim"];
+    const auto amount_milli = args["amount_milli"];
     if (!country_id || !aim || !amount_milli || *country_id < 0 || *aim < 0 || *aim >= rota::countries::FACTION_AIM_COUNT) return false;
     return rota::countries::inject_faction_grievance(
         world,

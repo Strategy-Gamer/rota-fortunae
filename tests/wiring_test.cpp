@@ -8,7 +8,6 @@
 #include "test_world.h"
 
 #include "core/command.h"
-#include "core/contracts.h"
 #include "core/hash.h"
 #include "core/invariants.h"
 #include "countries/country_systems.h"
@@ -219,23 +218,26 @@ static void test_reused_slot_starts_fresh() {
     }
 }
 
-static void test_commands_match_bindings() {
-    int bound = 0;
-    for (const rota::core::NamedConstant& c : rota::core::GDSCRIPT_CONSTANTS) {
-        if (!rota::core::same_name(c.group, "CommandType")) continue;
-        bound++;
-        const bool none = c.value == rota::core::Command::CMD_NONE;
-        expect(rota::core::Command::is_command(static_cast<int>(c.value)) != none, "commands", std::string(c.name) + (none ? " has a handler" : " has no handler"));
+// A misspelt field must fail loudly, not run the command with that field missing
+static void test_commands_refuse_undeclared_fields() {
+    namespace cmd = rota::core::Command;
+    World w;
+    build(w, 3, 5);
+    const std::uint64_t before = rota::core::state_hash(w);
+    for (const cmd::Spec& c : cmd::COMMANDS) {
+        expect(cmd::execute_command(w, 0, c.type, { { "undeclared", 1 } }) == cmd::Result::UnknownField, "commands",
+               std::string(c.name) + " ran with an undeclared field");
     }
-    expect(rota::core::Command::handler_count() == bound - 1, "commands", "a handler's ID is not bound for GDScript");
-    expect(!rota::core::Command::is_command(rota::core::Command::CMD_TOGGLE_CLOCK), "commands", "the reserved CMD_TOGGLE_CLOCK has a handler");
+    expect(cmd::execute_command(w, 0, cmd::CMD_TOGGLE_CLOCK, {}) == cmd::Result::UnknownCommand, "commands",
+           "the reserved CMD_TOGGLE_CLOCK has a handler");
+    expect(rota::core::state_hash(w) == before, "commands", "a refused command changed the state");
 }
 
 int main() {
     test_hash_covers_every_field();
     test_clear_equals_fresh();
     test_reused_slot_starts_fresh();
-    test_commands_match_bindings();
+    test_commands_refuse_undeclared_fields();
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail;
 }

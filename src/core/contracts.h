@@ -10,8 +10,9 @@
 #include <cstddef>
 #include <cstdint>
 
-// Every integer the sim shares with GDScript, saves or replays. SimWorld binds GDSCRIPT_CONSTANTS by
-// these names; tools/contracts/contracts.txt records every value, and check.py fails if one changes.
+// Every integer the sim shares with GDScript, saves or replays. SimWorld binds GDSCRIPT_CONSTANTS and
+// Command::COMMANDS by these names; tools/contracts/contracts.txt records every value, and check.py
+// fails if one changes.
 
 namespace rota::core {
 
@@ -25,16 +26,8 @@ inline constexpr NamedConstant GDSCRIPT_CONSTANTS[] = {
     { "RenderDirty", "DIRTY_ALL", DIRTY_ALL },
     { "RenderDirty", "DIRTY_POLITICAL", DIRTY_POLITICAL },
 
-    // CMD_TOGGLE_CLOCK is reserved and unbound
+    // The commands themselves are bound from Command::COMMANDS; CMD_TOGGLE_CLOCK is reserved and unbound
     { "CommandType", "CMD_NONE", Command::CMD_NONE },
-    { "CommandType", "CMD_STEP_CLOCK", Command::CMD_STEP_CLOCK },
-    { "CommandType", "CMD_TOGGLE_PAUSE", Command::CMD_TOGGLE_PAUSE },
-    { "CommandType", "CMD_SET_GAME_SPEED", Command::CMD_SET_GAME_SPEED },
-    { "CommandType", "CMD_ADD_DATE", Command::CMD_ADD_DATE },
-    { "CommandType", "CMD_SET_DATE", Command::CMD_SET_DATE },
-    { "CommandType", "CMD_SET_LOCATION_OWNER", Command::CMD_SET_LOCATION_OWNER },
-    { "CommandType", "CMD_CONCEDE_FACTION", Command::CMD_CONCEDE_FACTION },
-    { "CommandType", "CMD_INJECT_GRIEVANCE", Command::CMD_INJECT_GRIEVANCE },
 
     { "MapMode", "MAP_LOCATION_COLOR", static_cast<std::int64_t>(rota::map::MapMode::LocationColor) },
     { "MapMode", "MAP_POLITICAL", static_cast<std::int64_t>(rota::map::MapMode::Political) },

@@ -76,6 +76,9 @@ void SimWorld::_bind_methods() {
     for (const rota::core::NamedConstant& c : rota::core::GDSCRIPT_CONSTANTS) {
         ClassDB::bind_integer_constant(get_class_static(), c.group, c.name, c.value);
     }
+    for (const rota::core::Command::Spec& c : rota::core::Command::COMMANDS) {
+        ClassDB::bind_integer_constant(get_class_static(), "CommandType", c.name, c.type);
+    }
 
     // Method Binds
     ClassDB::bind_method( D_METHOD("build_from_image", "image", "location_data", "strait_data"), &SimWorld::build_from_image);
@@ -84,6 +87,7 @@ void SimWorld::_bind_methods() {
 
     ClassDB::bind_method(D_METHOD("execute_command", "type_id", "actor_civ", "payload"), &SimWorld::execute_command);
     ClassDB::bind_method(D_METHOD("is_command", "type_id"), &SimWorld::is_command);
+    ClassDB::bind_method(D_METHOD("describe_commands"), &SimWorld::describe_commands);
     
     ClassDB::bind_method(D_METHOD("step_tick"), &SimWorld::step_tick);
     ClassDB::bind_method(D_METHOD("advance_years", "years"), &SimWorld::advance_years);
@@ -138,31 +142,44 @@ void SimWorld::_bind_methods() {
 
 
 
-bool SimWorld::execute_command(int type_id, int actor_civ, const Dictionary& payload){
+String SimWorld::execute_command(int type_id, int actor_civ, const Dictionary& payload){
     rota::core::Command::Payload fields;
     const Array keys = payload.keys();
     for (int64_t i = 0; i < keys.size(); i++) {
         const Variant& key = keys[i];
         const Variant value = payload[key];
-        if (key.get_type() != Variant::STRING && key.get_type() != Variant::STRING_NAME) return false;
+        if (key.get_type() != Variant::STRING && key.get_type() != Variant::STRING_NAME) return "a payload key is not a string";
 
         int32_t decoded;
         if (value.get_type() == Variant::BOOL) {
             decoded = static_cast<bool>(value) ? 1 : 0;
         } else if (value.get_type() == Variant::INT) {
             const int64_t v = value;
-            if (v < INT32_MIN || v > INT32_MAX) return false;
+            if (v < INT32_MIN || v > INT32_MAX) return "payload field '" + String(key) + "' is out of range";
             decoded = static_cast<int32_t>(v);
         } else {
-            return false;
+            return "payload field '" + String(key) + "' is not an int or bool";
         }
         fields[String(key).utf8().get_data()] = decoded;
     }
-    return rota::core::Command::execute_command(world, actor_civ, type_id, fields);
+    const auto result = rota::core::Command::execute_command(world, actor_civ, type_id, fields);
+    return result == rota::core::Command::Result::Accepted ? String() : String(rota::core::Command::describe(result));
 }
 
 bool SimWorld::is_command(int type_id) const {
-    return rota::core::Command::is_command(type_id);
+    return rota::core::Command::find(type_id) != nullptr;
+}
+
+Dictionary SimWorld::describe_commands() const {
+    Dictionary out;
+    for (const rota::core::Command::Spec& c : rota::core::Command::COMMANDS) {
+        PackedStringArray fields;
+        for (const char* f : c.fields) {
+            if (f != nullptr) fields.push_back(f);
+        }
+        out[static_cast<int>(c.type)] = fields;
+    }
+    return out;
 }
 
 bool SimWorld::step_tick(){

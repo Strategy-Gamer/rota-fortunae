@@ -231,9 +231,9 @@ static void test_fulfilled_demand() {
 
     // Enact Land Reform twice via command until fulfilled (>= 0.85)
     bool ok1 = rota::core::Command::execute_command(w, 0, rota::core::Command::CMD_CONCEDE_FACTION,
-        {{"country_id", static_cast<int>(c)}, {"aim", rc::AIM_LAND_REFORM}});
+        {{"country_id", static_cast<int>(c)}, {"aim", rc::AIM_LAND_REFORM}}) == rota::core::Command::Result::Accepted;
     bool ok2 = rota::core::Command::execute_command(w, 0, rota::core::Command::CMD_CONCEDE_FACTION,
-        {{"country_id", static_cast<int>(c)}, {"aim", rc::AIM_LAND_REFORM}});
+        {{"country_id", static_cast<int>(c)}, {"aim", rc::AIM_LAND_REFORM}}) == rota::core::Command::Result::Accepted;
     expect("fulfilled: commands succeeded", ok1 && ok2);
     expect("fulfilled: aim no longer eligible", !rc::aim_eligible(w, c, rc::AIM_LAND_REFORM));
 

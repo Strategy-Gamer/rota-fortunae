@@ -53,8 +53,8 @@ write most of the code and the dev reads every diff.
    `World::clear`, and is fed into `rota::core::state_hash`. If it is left out of the hash, you
    get silent desyncs later. Render-dirty flags are presentation state and the cycle ledger is
    derived; neither is hashed.
-4. **Renumbering command IDs.** `CommandType` in `src/core/command.h` is a contract with
-   GDScript. Add new IDs inside their domain range and never reuse or renumber one.
+4. **Renumbering command IDs.** The IDs in `ROTA_COMMANDS` (`src/core/command.h`) are a contract
+   with GDScript. Add new IDs inside their domain range and never reuse or renumber one.
 5. **Two sources of truth.** Each fact has one authoritative array. Anything else (reverse
    indexes, palettes, totals) is derived and must be rebuildable.
 6. **Editing `godot-cpp/`.** It's a vendored submodule. Never touch it.
@@ -73,8 +73,9 @@ Most features cross the whole stack. Before calling one done, say which of these
   promises something between ticks, check it in `src/core/invariants.cpp`.
 - **System:** called from the tick driver (`TimeProgression`) at an explicit point in the order.
   Never from GDScript.
-- **Player actions:** a command (an ID plus a handler in `src/core/command.cpp`, bound through
-  `src/core/contracts.h` and recorded in `tools/contracts/contracts.txt`). GDScript describes a
+- **Player actions:** a command: a row in `ROTA_COMMANDS` (`src/core/command.h`: ID, handler,
+  payload fields), its value recorded in `tools/contracts/contracts.txt`, a factory in
+  `project/Scripts/command.gd`, and a sample in `project/Tools/boot_test.gd`. GDScript describes a
   change and C++ applies it. There are no direct setters from GDScript.
 - **Reads:** through a query in `src/queries/`. Cross the boundary with a few coarse calls, not
   per-entity loops.
@@ -117,7 +118,8 @@ The tools work but aren't on PATH. Run these from the repo root:
 `py tools/check.py fast` runs the lint, the contract check, every test in a checked build, and the
 checked harness in all three modes against the recorded baseline, in under a minute. Run it before
 every commit and quote its summary line. `full` adds the DLL build, the runner's determinism and its
-hash against the harness's, and MSVC's digests against g++'s: run it before calling a feature done.
+hash against the harness's, a headless boot that submits every command, and MSVC's digests against
+g++'s: run it before calling a feature done.
 A refactor must leave the baseline alone. A change meant to alter behaviour re-records it with
 `check.py baseline` and puts the metric change in the commit message; the baseline is a record of
 what the sim does, not a target to tune toward.

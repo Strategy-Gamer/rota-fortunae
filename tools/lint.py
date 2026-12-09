@@ -24,7 +24,6 @@ FLOAT_ALLOWED = {
     'src/utility/FixedDecimal.h': 'to_double for display',
 }
 UNORDERED_ALLOWED = {
-    'src/core/command.cpp': 'handler lookup by ID, never iterated',
     'src/map/map_builder.cpp': 'colour lookup while building the map, never iterated',
 }
 TO_DOUBLE_ALLOWED = ('src/godot/', 'src/map/map_modes.cpp', 'src/utility/FixedDecimal.h', 'tests/', 'tools/')
@@ -103,7 +102,8 @@ def lint_cpp(rel, text):
 
 def bound_names():
     text = (REPO / 'src/core/contracts.h').read_text(encoding='utf-8')
-    return set(re.findall(r'\{ "\w+", "(\w+)",', text))
+    commands = (REPO / 'src/core/command.h').read_text(encoding='utf-8')
+    return set(re.findall(r'\{ "\w+", "(\w+)",', text)) | set(re.findall(r'^\s+X\((CMD_\w+),', commands, re.M))
 
 
 def lint_gd(rel, text, names):

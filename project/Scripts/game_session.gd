@@ -34,6 +34,7 @@ var ticks_paused: bool = false
 var selected_location: int = -1
 
 signal command_executed(tick: int, cmd: Dictionary)
+signal command_rejected(tick: int, cmd: Dictionary, reason: String)
 signal state_hash_reported(tick: int, hash_value: int)
 signal desync_detected(tick: int, expected: int, actual: int)
 
@@ -77,9 +78,13 @@ func _host_process_tick(tick: int) -> void:
 		)
 		
 		for cmd in cmds:
-			Game.world.execute_command(cmd.type_id, cmd.actor_civ, cmd.payload)
-			command_log.append({"tick": tick, "cmd": cmd.duplicate()})
-			command_executed.emit(tick, cmd)
+			var reason: String = Game.world.execute_command(cmd.type_id, cmd.actor_civ, cmd.payload)
+			command_log.append({"tick": tick, "cmd": cmd.duplicate(), "rejected": reason})
+			if reason.is_empty():
+				command_executed.emit(tick, cmd)
+			else:
+				push_warning("tick %d: command %d %s: %s" % [tick, cmd.type_id, cmd.payload, reason])
+				command_rejected.emit(tick, cmd, reason)
 		
 		pending_confirmed.erase(tick)
 	

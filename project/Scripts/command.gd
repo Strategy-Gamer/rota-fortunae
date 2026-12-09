@@ -29,6 +29,14 @@ static func make_set_location_owner(location_id: int, country_id: int = -1) -> D
 	return { "type_id": SimWorld.CMD_SET_LOCATION_OWNER, 
 			 "actor_civ": -1,
 			 "payload": {"country_id": country_id, "location_id": location_id } }
+static func make_concede_faction(country_id: int, aim: int) -> Dictionary:
+	return { "type_id": SimWorld.CMD_CONCEDE_FACTION,
+			 "actor_civ": -1,
+			 "payload": {"country_id": country_id, "aim": aim } }
+static func make_inject_grievance(country_id: int, aim: int, amount_milli: int) -> Dictionary:
+	return { "type_id": SimWorld.CMD_INJECT_GRIEVANCE,
+			 "actor_civ": -1,
+			 "payload": {"country_id": country_id, "aim": aim, "amount_milli": amount_milli } }
 
 static func is_valid_submission(cmd: Dictionary, current_player_id: int) -> bool:
 	"""Basic submission validation (format + permission). Separate from execution validation."""

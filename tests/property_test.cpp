@@ -89,6 +89,7 @@ static Draw random_command(const World& w, rota::core::Rng& r) {
     case cmd::CMD_INJECT_GRIEVANCE: put("country_id", 0, slots - 1); put("aim", 0, rc::FACTION_AIM_COUNT - 1); put("amount_milli", -200, 1000); break;
     default: put("anything", 0, 1); break;
     }
+    if (r.below(20) == 0) d.payload["undeclared"] = 0;
     return d;
 }
 
@@ -111,7 +112,7 @@ static std::uint64_t play(std::uint64_t seed, bool check) {
         for (std::uint32_t i = 0; i < commands; i++) {
             const Draw d = random_command(w, r);
             const std::uint64_t before = rota::core::state_hash(w);
-            const bool accepted = cmd::execute_command(w, 0, d.type, d.payload);
+            const bool accepted = cmd::execute_command(w, 0, d.type, d.payload) == cmd::Result::Accepted;
             if (!check) continue;
             if (!accepted) {
                 expect(rota::core::state_hash(w) == before, tag + ": rejected " + describe(d) + " changed the state");
