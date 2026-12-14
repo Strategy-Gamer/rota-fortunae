@@ -35,6 +35,9 @@ Run the following command to download godot-cpp:
     git submodule update --init --recursive""")
     sys.exit(1)
 
+# Worktrees share one object cache (godot-cpp/SConstruct reads SCONS_CACHE), so a new one needn't rebuild godot-cpp
+os.environ.setdefault("SCONS_CACHE", os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "rota-fortunae-scons-cache"))
+
 env = SConscript("godot-cpp/SConstruct", {"env": env, "customs": customs})
 
 sys.path.insert(0, "tools")
