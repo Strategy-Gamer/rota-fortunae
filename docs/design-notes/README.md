@@ -25,6 +25,7 @@ back to the note.
 - **06** — opengs map techniques (MIT GDScript repo, mined). Curved country labels (quadratic regression), GPU JFA→SDF borders/selection/fade, LUT+palette map modes (validates §6.5). Techniques not code — presentation, so float/no determinism. Revisit for labels + the unwired border shader (§9).
 - **07** — Satisfaction & radicalism brief (design brief). Satisfaction drives fertility, Radicalism drives disorder, Security recovers on its own. Distilled into [`../SECULAR_CYCLES.md`](../SECULAR_CYCLES.md) §3–5.
 - **08** — Factions brief (design brief). Aims, exclusive support, exhaustion, government response, coalitions, institutional defection, scenario tests. Distilled into `SECULAR_CYCLES.md` §1, §3–5; the unbuilt parts are its §6 gaps.
+- **09** — Possible roguelite redesign (exploratory discussion, not approved). Replaying the empire-building arc several times in one persistent world, with more direct country play. Not yet distilled.
 
 > Broader game design lives in a separate Google Doc (not on git). The multiplayer
 > chat's generated code is already in the repo, so only the design reasoning was pasted.
