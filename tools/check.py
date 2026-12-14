@@ -27,6 +27,7 @@ HARNESS = REPO / 'tools' / 'cycle_harness'
 sys.path.insert(0, str(HARNESS))
 import analysis  # noqa: E402
 import cycle  # noqa: E402
+import jobs  # noqa: E402
 
 OUT = REPO / 'build' / 'check'
 OBJ = OUT / 'obj'
@@ -94,7 +95,7 @@ def build_tests():
     sim = cycle.sources()
     tests = sorted((REPO / 'tests').glob('*.cpp'))
     tools = [REPO / 'tools' / 'contracts' / 'dump.cpp']
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+    with concurrent.futures.ThreadPoolExecutor(jobs.JOBS) as pool:
         results = dict(zip(sim + tests + tools, pool.map(compile_one, sim + tests + tools)))
     errors = [f'{src.relative_to(REPO)}:\n{err}' for src, (obj, err) in results.items() if obj is None or 'warning' in err]
     if errors:
@@ -184,11 +185,12 @@ def harness():
     """Runs every mode at once in the checked harness; returns {mode: {hashes, metrics}}."""
     cycle.build(checked=True)
     cycle.map_rgb()  # written once here: the modes would race to write it in a fresh checkout
+    env = dict(os.environ, ROTA_JOBS=str(max(1, jobs.JOBS // len(MODES))))  # the modes share the cap
     procs = {mode: subprocess.Popen([sys.executable, str(HARNESS / 'cycle.py'), 'run', f'check-{mode}',
                                      *[a for a in args if '=' in a],  # knobs before flags: older argparse rejects them after
                                      '--checked', '--seeds', str(SEEDS), '--years', str(YEARS), '--countries', str(COUNTRIES),
                                      *[a for a in args if '=' not in a]],
-                                    cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                    cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
              for mode, args in MODES.items()}
     results = {}
     for mode, p in procs.items():
@@ -217,7 +219,7 @@ def compare_baseline(results, digests):
 # --- full --------------------------------------------------------------------------------------
 
 def scons():
-    r = run([sys.executable, '-m', 'SCons', 'platform=windows', 'target=template_debug', f'-j{os.cpu_count()}'])
+    r = run([sys.executable, '-m', 'SCons', 'platform=windows', 'target=template_debug'])  # SConstruct takes its job count from tools/jobs.py
     if r.returncode != 0:
         out = r.stdout + r.stderr
         if re.search(r'Permission denied|being used by another process|cannot open file.*\.dll', out, re.I):
@@ -233,7 +235,7 @@ def clang_tidy():
         raise Failed('clang-tidy: not installed; run `py -m pip install clang-tidy`')
     target = ['--target=x86_64-w64-mingw32', f'--sysroot={Path(cycle.compiler()).parents[1]}'] if os.name == 'nt' else []  # mingw's headers, not MSVC's
     flags = ['-std=c++17', f'-I{REPO / "src"}', *target]
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+    with concurrent.futures.ThreadPoolExecutor(jobs.JOBS) as pool:
         results = list(pool.map(lambda src: run([str(exe), '--quiet', str(src), '--', *flags]), cycle.sources()))
     warnings = sorted({l for r in results for l in (r.stdout + r.stderr).splitlines() if 'warning:' in l or 'error:' in l})
     if warnings or any(r.returncode != 0 for r in results):
@@ -311,6 +313,7 @@ def main():
     if tier == 'stamp-ok':
         return 0 if STAMP.exists() and STAMP.read_text().split()[-1] == fingerprint() else 1
 
+    jobs.lower_priority()
     start = time.time()
     done = []
     try:

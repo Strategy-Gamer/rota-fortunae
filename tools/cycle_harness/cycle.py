@@ -20,6 +20,7 @@ path), by putting VIOLENCE_ON past any radicalism. --checked builds with the sim
 and stops at the first one broken.
 """
 import argparse
+import concurrent.futures
 import os
 import re
 import shutil
@@ -31,6 +32,9 @@ import analysis
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / 'tools'))
+import jobs  # noqa: E402
+
 BUILD = HERE / 'build'
 RUNS = HERE / 'runs'
 EXE = BUILD / ('harness.exe' if os.name == 'nt' else 'harness')
@@ -140,21 +144,23 @@ def cmd_run(args):
                 + ([f'growth={args.growth}'] if args.growth else [])
                 + ([f'grievance={args.grievance}'] if args.grievance else []))
     (out / 'knobs.txt').write_text(''.join(f'{k}={v}\n' for k, v in sorted(overrides.items())) + ''.join(f'{c}\n' for c in controls))
-    procs = [subprocess.Popen([str(exe), str(rgb), width, height, str(LOCATIONS), str(STRAITS), str(seed),
+    def run_seed(seed):
+        return subprocess.run([str(exe), str(rgb), width, height, str(LOCATIONS), str(STRAITS), str(seed),
                                str(args.countries), str(args.years), str(out / f's{seed}.csv'), *controls],
                               env=env, stdout=subprocess.PIPE, text=True)
-             for seed in range(args.seeds)]
+    with concurrent.futures.ThreadPoolExecutor(jobs.JOBS) as pool:
+        results = list(pool.map(run_seed, range(args.seeds)))
     hashes = []
-    for seed, p in enumerate(procs):
-        stdout, _ = p.communicate()
-        if p.returncode != 0:
+    for seed, r in enumerate(results):
+        if r.returncode != 0:
             sys.exit(f'seed {seed} failed')
-        hashes.append(f's{seed} {stdout.strip()}')
+        hashes.append(f's{seed} {r.stdout.strip()}')
     (out / 'hashes.txt').write_text('\n'.join(hashes) + '\n')
     print(analysis.compact(analysis.load(out), args.name))
 
 
 def main():
+    jobs.lower_priority()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
     run = sub.add_parser('run')

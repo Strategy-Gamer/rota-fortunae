@@ -37,13 +37,18 @@ Run the following command to download godot-cpp:
 
 env = SConscript("godot-cpp/SConstruct", {"env": env, "customs": customs})
 
+sys.path.insert(0, "tools")
+import jobs
+
+SetOption("num_jobs", jobs.JOBS)  # after godot-cpp's own default; a -j on the command line still wins
+jobs.lower_priority()
+
 env.Append(CPPPATH=["src/"])
 
 # Objects go to build/scons, out of the source tree
 VariantDir("build/scons/src", "src", duplicate=0)
 
 # The DLL carries a digest of its sources, so a stale DLL can be told apart (tools/build_id.py)
-sys.path.insert(0, "tools")
 import build_id
 
 def write_build_id(target, source, env):
