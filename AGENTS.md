@@ -113,6 +113,9 @@ The tools work but aren't on PATH. Run these from the repo root:
   (x86)/Microsoft Visual Studio/18/BuildTools/VC/Auxiliary/Build/vcvars64.bat"`, which needs
   `C:/Program Files (x86)/Microsoft Visual Studio/Installer` on PATH. `check.py full` does this to
   compare the fixed-point digests with g++'s (`docs/DESIGN.md` §6).
+- **Sharing the machine:** SCons, the harness and `check.py` run below normal priority and start
+  at most `ROTA_JOBS` jobs each (default: every core; [`tools/jobs.py`](tools/jobs.py)). SCons keeps
+  one object cache for every checkout, so a new worktree doesn't rebuild godot-cpp.
 
 ## Verifying
 
@@ -155,8 +158,14 @@ For sim behavior, diagnose with traces before you change a rule.
 
 - `develop` is for everyday work, which may be unfinished or unfun. `main` holds what the dev has
   playtested and accepted.
-- Work on `develop`. Commit there on your own once a change builds and is verified, in small
-  commits that are easy to review.
+- Work on `develop`, or on your own branch if you were started in a worktree. Commit there on your
+  own once a change builds and is verified, in small commits that are easy to review.
+- A worktree branch reaches `develop` only through `py tools/land.py <branch>`, one at a time and
+  when the dev asks. It merges `develop` in, rebuilds the DLL, re-records the baseline if the branch
+  changed behaviour, runs `check.py full` and fast-forwards `develop`. If it stops on a conflict or
+  a failed check, finish the merge in that worktree, commit it, and land again.
+- A command ID becomes a contract when it reaches `develop`. If two branches took the same new ID,
+  the one landing second renumbers its own.
 - Never merge into or push to `main`, force-push, or rewrite history. The dev verifies and
   playtests before promoting anything to `main`.
 - Commit messages are a short summary line in the existing style, plus a body when the why isn't
