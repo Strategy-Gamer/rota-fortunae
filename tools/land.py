@@ -56,7 +56,7 @@ def main():
     if branch not in trees:
         sys.exit(f'land: {branch} is not checked out in any worktree')
     wt, dev = trees[branch], trees['develop']
-    if git('status', '--porcelain', '--untracked-files=no', cwd=wt).stdout.strip():
+    if git('status', '--porcelain', '--untracked-files=no', '--', '.', f':!{DLL_DIR}', cwd=wt).stdout.strip():
         sys.exit(f'land: {wt} has uncommitted changes; have its agent commit or drop them first')
 
     base = git('merge-base', 'develop', branch, cwd=wt).stdout.strip()
@@ -92,8 +92,6 @@ def main():
 
     if git('diff', '--quiet', 'develop', '--', 'src', cwd=wt, check=False).returncode != 0:
         git('add', '-u', '--', DLL_DIR, cwd=wt)  # the DLL tracks the sources it ships with
-    else:
-        git('checkout', '--', DLL_DIR, cwd=wt)
     git('add', '-u', '--', BASELINE, cwd=wt)
     if behind:
         git('commit', '-m', f'Merge develop into {branch}', '-m', '\n\n'.join(notes), cwd=wt)
